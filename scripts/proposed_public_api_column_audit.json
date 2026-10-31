@@ -1,0 +1,2071 @@
+{
+  "review_date": "2026-10-27",
+  "draft": "scripts/proposed_public_api_views.sql",
+  "draft_sha256": "314caf8bc18213bb958957b4c7718bc719b45a0e137407ed560924f5f60dc5c3",
+  "scope": "Every output of all eight exposed views plus unexposed api.detections, including aliases, inherited projections, aggregates, and JSON extractions.",
+  "supplied_scan": {
+    "rows": 200,
+    "last_row": {
+      "table_schema": "public",
+      "table_name": "slick",
+      "column_name": "area",
+      "entirely_null": "false"
+    },
+    "entirely_null_columns": [
+      "public.aoi_i18n.updated_by",
+      "public.aoi_type_i18n.updated_by",
+      "public.aoi_user.aoi_id",
+      "public.aoi_user.create_time",
+      "public.aoi_user.user",
+      "public.cls_i18n.updated_by",
+      "public.filter.hash",
+      "public.filter.id",
+      "public.filter.json",
+      "public.frequency_i18n.updated_by",
+      "public.hitl_request.date_notified",
+      "public.layer.end_time",
+      "public.layer.json",
+      "public.layer.start_time",
+      "public.layer_i18n.updated_by",
+      "public.permission_i18n.updated_by",
+      "public.sessions.impersonatedBy",
+      "public.slick.hitl_cls",
+      "public.slick.notes",
+      "public.slick.precursor_slicks"
+    ]
+  },
+  "live_checks": {
+    "source_type_rows": 4,
+    "source_type_fields_nonnull_in_all_four": [
+      "short_name",
+      "long_name",
+      "citation",
+      "ext_id_name"
+    ],
+    "reviewed_slick_id": 4111397,
+    "centroid_geometry_type": "Point",
+    "nonnull_aoi_arrays_for_that_slick": 2,
+    "association_rows_for_that_slick": 8,
+    "source_review_example_slick_id": 3517386,
+    "source_review_fields_with_nonnull_witnesses": [
+      "hitl_verification",
+      "hitl_time",
+      "hitl_confidence"
+    ],
+    "infrastructure_response_descriptive_nonnull_fields": 0
+  },
+  "producer_sources": [
+    "alembic/versions/cb7ceecc3f87_add_funcs_on_insert.py:45",
+    "cerulean_cloud/cloud_run_orchestrator/handler.py:660",
+    "cerulean_cloud/cloud_function_asa/main.py:115",
+    "cerulean_cloud/cloud_function_asa/main.py:236",
+    "cerulean_cloud/cloud_function_asa/utils/analyzer.py:1173",
+    "cerulean_cloud/cloud_function_asa/utils/analyzer.py:1282",
+    "cerulean_cloud/cloud_function_asa/utils/analyzer.py:1438",
+    "stack/cloud_function_asa.py:84",
+    "../cerulean-ui/pages/api/admin/slicks/sources/[sourceId].ts:24",
+    "alembic/HOLD_1f70e7d0c5b1_add_aoi_access_type_and_dataset_versions.py:575"
+  ],
+  "limitations": [
+    "Exact production SQL counts could not be run: gcloud requires reauthentication; Pulumi requires a passphrase.",
+    "A nonnull live example establishes existence of data, not population completeness.",
+    "Post-cleanup metadata and remaining optional fields need the supplied read-only audit query; they have not been silently labeled populated."
+  ],
+  "removed": [
+    {
+      "base_column": "public.source_infra.ext_name",
+      "public_outputs": [
+        "source_catalog.source_name",
+        "source_associations.source_name"
+      ],
+      "decision": "remove",
+      "evidence": "All six descriptive fields are null in the inspected live INFRA response. Current InfrastructureAnalyzer does not produce any of them; exact whole-table null counts remain unverified."
+    },
+    {
+      "base_column": "public.source_infra.operator",
+      "public_outputs": [
+        "source_catalog.operator"
+      ],
+      "decision": "remove",
+      "evidence": "All six descriptive fields are null in the inspected live INFRA response. Current InfrastructureAnalyzer does not produce any of them; exact whole-table null counts remain unverified."
+    },
+    {
+      "base_column": "public.source_infra.sovereign",
+      "public_outputs": [
+        "source_catalog.sovereign"
+      ],
+      "decision": "remove",
+      "evidence": "All six descriptive fields are null in the inspected live INFRA response. Current InfrastructureAnalyzer does not produce any of them; exact whole-table null counts remain unverified."
+    },
+    {
+      "base_column": "public.source_infra.orig_yr",
+      "public_outputs": [
+        "source_catalog.orig_yr"
+      ],
+      "decision": "remove",
+      "evidence": "All six descriptive fields are null in the inspected live INFRA response. Current InfrastructureAnalyzer does not produce any of them; exact whole-table null counts remain unverified."
+    },
+    {
+      "base_column": "public.source_infra.last_known_status",
+      "public_outputs": [
+        "source_catalog.last_known_status"
+      ],
+      "decision": "remove",
+      "evidence": "All six descriptive fields are null in the inspected live INFRA response. Current InfrastructureAnalyzer does not produce any of them; exact whole-table null counts remain unverified."
+    },
+    {
+      "base_column": "public.source_infra.mmsi",
+      "public_outputs": [
+        "source_catalog.infrastructure_mmsi"
+      ],
+      "decision": "remove",
+      "evidence": "All six descriptive fields are null in the inspected live INFRA response. Current InfrastructureAnalyzer does not produce any of them; exact whole-table null counts remain unverified."
+    },
+    {
+      "base_column": "public.model.name",
+      "public_outputs": [
+        "curated_slicks.model_name"
+      ],
+      "decision": "remove from curated_slicks; retain in detections",
+      "evidence": "User-requested API scope reduction; no assertion that the stored column is empty."
+    },
+    {
+      "base_column": "public.model.type",
+      "public_outputs": [
+        "curated_slicks.model_type"
+      ],
+      "decision": "remove from curated_slicks; retain in detections",
+      "evidence": "User-requested API scope reduction; no assertion that the stored column is empty."
+    },
+    {
+      "base_column": "public.orchestrator_run.git_hash",
+      "public_outputs": [
+        "curated_slicks.processing_git_hash"
+      ],
+      "decision": "remove from curated_slicks; retain in detections",
+      "evidence": "User-requested API scope reduction; no assertion that the stored column is empty."
+    },
+    {
+      "base_column": "public.slick_to_source.coincidence_score",
+      "public_outputs": [
+        "source_associations.source_coincidence_score"
+      ],
+      "decision": "remove from public projection",
+      "evidence": "User-requested API scope reduction; no assertion that the stored column is empty."
+    },
+    {
+      "base_column": "public.source_dark.length_m",
+      "public_outputs": [
+        "source_catalog.dark_length_m"
+      ],
+      "decision": "remove from public projection",
+      "evidence": "User-requested API scope reduction; no assertion that the stored column is empty."
+    }
+  ],
+  "renamed": {
+    "hitl_slick.is_duplicate": "api.detections.slick_hitl_is_event_fragment (view alias; stored column remains is_duplicate)"
+  },
+  "access_scope_correction": {
+    "field": "api.curated_slicks.dataset_versions",
+    "decision": "remove from public projection; retain in unexposed api.detections",
+    "reason": "Full processing metadata may contain private AOI names and storage locations. Public area memberships extract only the version of the public AOI named in that row."
+  },
+  "view_output_counts": {
+    "api.classification_catalog": 4,
+    "api.source_type_catalog": 4,
+    "api.area_type_catalog": 7,
+    "api.area_catalog": 9,
+    "api.detections": 31,
+    "api.curated_slicks": 26,
+    "api.source_associations": 21,
+    "api.source_catalog": 3,
+    "api.area_associations": 8
+  },
+  "reviewed_output_count": 113,
+  "distinct_base_value_column_count": 57,
+  "columns": [
+    {
+      "view": "api.classification_catalog",
+      "column": "short_name",
+      "expression": "c.short_name",
+      "base_value_columns": [
+        "public.cls.short_name"
+      ],
+      "evidence": [
+        {
+          "column": "public.cls.short_name",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.classification_catalog",
+      "column": "name",
+      "expression": "c.long_name",
+      "base_value_columns": [
+        "public.cls.long_name"
+      ],
+      "evidence": [
+        {
+          "column": "public.cls.long_name",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.classification_catalog",
+      "column": "description",
+      "expression": "c.description",
+      "base_value_columns": [
+        "public.cls.description"
+      ],
+      "evidence": [
+        {
+          "column": "public.cls.description",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.classification_catalog",
+      "column": "parent_short_name",
+      "expression": "parent.short_name",
+      "base_value_columns": [
+        "public.cls.short_name"
+      ],
+      "evidence": [
+        {
+          "column": "public.cls.short_name",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Root classifications intentionally have no parent."
+    },
+    {
+      "view": "api.source_type_catalog",
+      "column": "short_name",
+      "expression": "st.short_name",
+      "base_value_columns": [
+        "public.source_type.short_name"
+      ],
+      "evidence": [
+        {
+          "column": "public.source_type.short_name",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.source_type_catalog",
+      "column": "long_name",
+      "expression": "st.long_name",
+      "base_value_columns": [
+        "public.source_type.long_name"
+      ],
+      "evidence": [
+        {
+          "column": "public.source_type.long_name",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.source_type_catalog",
+      "column": "citation",
+      "expression": "st.citation",
+      "base_value_columns": [
+        "public.source_type.citation"
+      ],
+      "evidence": [
+        {
+          "column": "public.source_type.citation",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.source_type_catalog",
+      "column": "ext_id_name",
+      "expression": "st.ext_id_name",
+      "base_value_columns": [
+        "public.source_type.ext_id_name"
+      ],
+      "evidence": [
+        {
+          "column": "public.source_type.ext_id_name",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.area_type_catalog",
+      "column": "short_name",
+      "expression": "at.short_name",
+      "base_value_columns": [
+        "public.aoi_type.short_name"
+      ],
+      "evidence": [
+        {
+          "column": "public.aoi_type.short_name",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.area_type_catalog",
+      "column": "long_name",
+      "expression": "at.long_name",
+      "base_value_columns": [
+        "public.aoi_type.long_name"
+      ],
+      "evidence": [
+        {
+          "column": "public.aoi_type.long_name",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.area_type_catalog",
+      "column": "source_url",
+      "expression": "at.source_url",
+      "base_value_columns": [
+        "public.aoi_type.source_url"
+      ],
+      "evidence": [
+        {
+          "column": "public.aoi_type.source_url",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.area_type_catalog",
+      "column": "citation",
+      "expression": "at.citation",
+      "base_value_columns": [
+        "public.aoi_type.citation"
+      ],
+      "evidence": [
+        {
+          "column": "public.aoi_type.citation",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.area_type_catalog",
+      "column": "update_time",
+      "expression": "at.update_time",
+      "base_value_columns": [
+        "public.aoi_type.update_time"
+      ],
+      "evidence": [
+        {
+          "column": "public.aoi_type.update_time",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.area_type_catalog",
+      "column": "dataset_version",
+      "expression": "at.properties ->> 'dataset_version'",
+      "base_value_columns": [
+        "public.aoi_type.properties"
+      ],
+      "evidence": [
+        {
+          "column": "public.aoi_type.properties",
+          "status": "post_cleanup_metadata_population_unverified",
+          "detail": "Assumed AOI metadata migration and configured accessor properties; JSON subkey population is not established by the supplied scan."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "JSON-key population remains unverified. The audit query checks the extraction itself, not just the parent JSON column."
+    },
+    {
+      "view": "api.area_type_catalog",
+      "column": "slick_to_aoi_buffer_m",
+      "expression": "COALESCE(CAST(at.properties ->> 'slick_to_aoi_buffer_m' AS double precision), 0.0)",
+      "base_value_columns": [
+        "public.aoi_type.properties"
+      ],
+      "evidence": [
+        {
+          "column": "public.aoi_type.properties",
+          "status": "post_cleanup_metadata_population_unverified",
+          "detail": "Assumed AOI metadata migration and configured accessor properties; JSON subkey population is not established by the supplied scan."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.area_catalog",
+      "column": "aoi_type",
+      "expression": "at.short_name",
+      "base_value_columns": [
+        "public.aoi_type.short_name"
+      ],
+      "evidence": [
+        {
+          "column": "public.aoi_type.short_name",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.area_catalog",
+      "column": "aoi_ext_id",
+      "expression": "a.ext_id",
+      "base_value_columns": [
+        "public.aoi.ext_id"
+      ],
+      "evidence": [
+        {
+          "column": "public.aoi.ext_id",
+          "status": "post_cleanup_metadata_population_unverified",
+          "detail": "Existing EEZ/IHO/MPA provider IDs are backfilled into aoi.ext_id by the assumed AOI cleanup."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.area_catalog",
+      "column": "aoi_name",
+      "expression": "a.name",
+      "base_value_columns": [
+        "public.aoi.name"
+      ],
+      "evidence": [
+        {
+          "column": "public.aoi.name",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.area_catalog",
+      "column": "sovereigns",
+      "expression": "eez.sovereigns",
+      "base_value_columns": [
+        "public.aoi_eez.sovereigns"
+      ],
+      "evidence": [
+        {
+          "column": "public.aoi_eez.sovereigns",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Subtype-specific metadata: EEZ attributes are absent on MPAs, and MPA attributes are absent on EEZs. The supplied scan confirms populated subtype columns."
+    },
+    {
+      "view": "api.area_catalog",
+      "column": "designation",
+      "expression": "mpa.desig",
+      "base_value_columns": [
+        "public.aoi_mpa.desig"
+      ],
+      "evidence": [
+        {
+          "column": "public.aoi_mpa.desig",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Subtype-specific metadata: EEZ attributes are absent on MPAs, and MPA attributes are absent on EEZs. The supplied scan confirms populated subtype columns."
+    },
+    {
+      "view": "api.area_catalog",
+      "column": "designation_type",
+      "expression": "mpa.desig_type",
+      "base_value_columns": [
+        "public.aoi_mpa.desig_type"
+      ],
+      "evidence": [
+        {
+          "column": "public.aoi_mpa.desig_type",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Subtype-specific metadata: EEZ attributes are absent on MPAs, and MPA attributes are absent on EEZs. The supplied scan confirms populated subtype columns."
+    },
+    {
+      "view": "api.area_catalog",
+      "column": "status_year",
+      "expression": "mpa.status_yr",
+      "base_value_columns": [
+        "public.aoi_mpa.status_yr"
+      ],
+      "evidence": [
+        {
+          "column": "public.aoi_mpa.status_yr",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Subtype-specific metadata: EEZ attributes are absent on MPAs, and MPA attributes are absent on EEZs. The supplied scan confirms populated subtype columns."
+    },
+    {
+      "view": "api.area_catalog",
+      "column": "management_authority",
+      "expression": "mpa.mang_auth",
+      "base_value_columns": [
+        "public.aoi_mpa.mang_auth"
+      ],
+      "evidence": [
+        {
+          "column": "public.aoi_mpa.mang_auth",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Subtype-specific metadata: EEZ attributes are absent on MPAs, and MPA attributes are absent on EEZs. The supplied scan confirms populated subtype columns."
+    },
+    {
+      "view": "api.area_catalog",
+      "column": "parent_iso",
+      "expression": "mpa.parent_iso",
+      "base_value_columns": [
+        "public.aoi_mpa.parent_iso"
+      ],
+      "evidence": [
+        {
+          "column": "public.aoi_mpa.parent_iso",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Subtype-specific metadata: EEZ attributes are absent on MPAs, and MPA attributes are absent on EEZs. The supplied scan confirms populated subtype columns."
+    },
+    {
+      "view": "api.detections",
+      "column": "id",
+      "expression": "s.id",
+      "base_value_columns": [
+        "public.slick.id"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.id",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.detections",
+      "column": "cls",
+      "base_value_columns": [
+        "public.slick.cls"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.cls",
+          "status": "nonnull_schema_with_active_producer",
+          "detail": "The checked-in schema requires slick.cls. Existing insert-trigger mapping and orchestrator overrides populate the automatic DB class, including LAND and SEA_ICE; no new production population query was executed."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Stored automatic classification is projected only in unexposed api.detections. It is distinct from the expert slick_hitl_* review fields.",
+      "expression": "s.cls"
+    },
+    {
+      "view": "api.detections",
+      "column": "slick_timestamp",
+      "expression": "s.slick_timestamp",
+      "base_value_columns": [
+        "public.slick.slick_timestamp"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.slick_timestamp",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.detections",
+      "column": "geometry",
+      "expression": "CAST(s.geometry AS geometry(multipolygon, 4326))",
+      "base_value_columns": [
+        "public.slick.geometry"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.geometry",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.detections",
+      "column": "created_at",
+      "expression": "s.create_time",
+      "base_value_columns": [
+        "public.slick.create_time"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.create_time",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.detections",
+      "column": "scene_id",
+      "expression": "scene.scene_id",
+      "base_value_columns": [
+        "public.sentinel1_grd.scene_id"
+      ],
+      "evidence": [
+        {
+          "column": "public.sentinel1_grd.scene_id",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.detections",
+      "column": "model_name",
+      "expression": "m.name",
+      "base_value_columns": [
+        "public.model.name"
+      ],
+      "evidence": [
+        {
+          "column": "public.model.name",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.detections",
+      "column": "model_type",
+      "expression": "m.type",
+      "base_value_columns": [
+        "public.model.type"
+      ],
+      "evidence": [
+        {
+          "column": "public.model.type",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.detections",
+      "column": "processing_git_hash",
+      "expression": "r.git_hash",
+      "base_value_columns": [
+        "public.orchestrator_run.git_hash"
+      ],
+      "evidence": [
+        {
+          "column": "public.orchestrator_run.git_hash",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.detections",
+      "column": "processing_git_tag",
+      "expression": "r.git_tag",
+      "base_value_columns": [
+        "public.orchestrator_run.git_tag"
+      ],
+      "evidence": [
+        {
+          "column": "public.orchestrator_run.git_tag",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.detections",
+      "column": "sea_ice_date",
+      "expression": "r.sea_ice_date",
+      "base_value_columns": [
+        "public.orchestrator_run.sea_ice_date"
+      ],
+      "evidence": [
+        {
+          "column": "public.orchestrator_run.sea_ice_date",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.detections",
+      "column": "dataset_versions",
+      "expression": "r.dataset_versions",
+      "base_value_columns": [
+        "public.orchestrator_run.dataset_versions"
+      ],
+      "evidence": [
+        {
+          "column": "public.orchestrator_run.dataset_versions",
+          "status": "post_cleanup_metadata_population_unverified",
+          "detail": "Assumed metadata migration/backfill plus current orchestrator writer; per-AOI resolved_id population requires the population audit."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.detections",
+      "column": "area_m2",
+      "expression": "s.area",
+      "base_value_columns": [
+        "public.slick.area"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.area",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.detections",
+      "column": "length_m",
+      "expression": "s.length",
+      "base_value_columns": [
+        "public.slick.length"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.length",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.detections",
+      "column": "perimeter_m",
+      "expression": "s.perimeter",
+      "base_value_columns": [
+        "public.slick.perimeter"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.perimeter",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.detections",
+      "column": "centroid",
+      "expression": "CAST(s.centroid AS geometry(point, 4326))",
+      "base_value_columns": [
+        "public.slick.centroid"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.centroid",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.detections",
+      "column": "polsby_popper",
+      "expression": "s.polsby_popper",
+      "base_value_columns": [
+        "public.slick.polsby_popper"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.polsby_popper",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.detections",
+      "column": "fill_factor",
+      "expression": "s.fill_factor",
+      "base_value_columns": [
+        "public.slick.fill_factor"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.fill_factor",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.detections",
+      "column": "aspect_ratio_factor",
+      "expression": "s.aspect_ratio_factor",
+      "base_value_columns": [
+        "public.slick.aspect_ratio_factor"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.aspect_ratio_factor",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.detections",
+      "column": "slick_confidence",
+      "expression": "s.geometric_slick_potential",
+      "base_value_columns": [
+        "public.slick.geometric_slick_potential"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.geometric_slick_potential",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.detections",
+      "column": "slick_hitl_cls_short_name",
+      "expression": "review_class.short_name",
+      "base_value_columns": [
+        "public.cls.short_name"
+      ],
+      "evidence": [
+        {
+          "column": "public.cls.short_name",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Review of the slick itself. Review fields are intentionally NULL for unreviewed records; boolean false is populated data."
+    },
+    {
+      "view": "api.detections",
+      "column": "slick_hitl_cls_name",
+      "expression": "review_class.long_name",
+      "base_value_columns": [
+        "public.cls.long_name"
+      ],
+      "evidence": [
+        {
+          "column": "public.cls.long_name",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Review of the slick itself. Review fields are intentionally NULL for unreviewed records; boolean false is populated data."
+    },
+    {
+      "view": "api.detections",
+      "column": "slick_hitl_review_time",
+      "expression": "latest_review.update_time",
+      "base_value_columns": [
+        "public.hitl_slick.update_time"
+      ],
+      "evidence": [
+        {
+          "column": "public.hitl_slick.update_time",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Review of the slick itself. Review fields are intentionally NULL for unreviewed records; boolean false is populated data."
+    },
+    {
+      "view": "api.detections",
+      "column": "slick_hitl_review_confidence",
+      "expression": "latest_review.confidence",
+      "base_value_columns": [
+        "public.hitl_slick.confidence"
+      ],
+      "evidence": [
+        {
+          "column": "public.hitl_slick.confidence",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Review of the slick itself. Review fields are intentionally NULL for unreviewed records; boolean false is populated data."
+    },
+    {
+      "view": "api.detections",
+      "column": "slick_hitl_is_event_fragment",
+      "expression": "latest_review.is_event_fragment",
+      "base_value_columns": [
+        "public.hitl_slick.is_duplicate"
+      ],
+      "evidence": [
+        {
+          "column": "public.hitl_slick.is_duplicate",
+          "status": "populated_in_supplied_scan",
+          "detail": "Supplied scan marks hitl_slick.is_duplicate populated. The view aliases the existing stored column as is_event_fragment; no stored-column rename is required."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Review of the slick itself. Review fields are intentionally NULL for unreviewed records; boolean false is populated data."
+    },
+    {
+      "view": "api.detections",
+      "column": "source_count",
+      "expression": "sources.source_count",
+      "base_value_columns": [],
+      "evidence": [],
+      "decision": "keep",
+      "review_note": "Computed count of active, non-rejected associations; zero is a populated result, not a NULL placeholder."
+    },
+    {
+      "view": "api.detections",
+      "column": "verified_source_count",
+      "expression": "sources.verified_source_count",
+      "base_value_columns": [
+        "public.slick_to_source.hitl_verification"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick_to_source.hitl_verification",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Computed count of active, non-rejected associations; zero is a populated result, not a NULL placeholder."
+    },
+    {
+      "view": "api.detections",
+      "column": "max_source_collated_score",
+      "expression": "sources.max_source_collated_score",
+      "base_value_columns": [
+        "public.slick_to_source.collated_score"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick_to_source.collated_score",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.detections",
+      "column": "source_ids",
+      "expression": "sources.source_ids",
+      "base_value_columns": [
+        "public.source.ext_id",
+        "public.source_type.short_name"
+      ],
+      "evidence": [
+        {
+          "column": "public.source.ext_id",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        },
+        {
+          "column": "public.source_type.short_name",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Computed type-keyed object; {} is intentional when no eligible memberships exist."
+    },
+    {
+      "view": "api.detections",
+      "column": "aoi_ids",
+      "expression": "areas.aoi_ids",
+      "base_value_columns": [
+        "public.aoi.ext_id",
+        "public.aoi_type.short_name"
+      ],
+      "evidence": [
+        {
+          "column": "public.aoi.ext_id",
+          "status": "post_cleanup_metadata_population_unverified",
+          "detail": "Existing EEZ/IHO/MPA provider IDs are backfilled into aoi.ext_id by the assumed AOI cleanup."
+        },
+        {
+          "column": "public.aoi_type.short_name",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Computed type-keyed object; {} is intentional when no eligible memberships exist."
+    },
+    {
+      "view": "api.detections",
+      "column": "slick_url",
+      "expression": "'https://cerulean.skytruth.org/slicks/' || CAST(s.id AS text) || '?slick_id=' || CAST(s.id AS text) || '&utm_source=cerulean_api&utm_medium=referral&utm_campaign=slick_details'",
+      "base_value_columns": [
+        "public.slick.id"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.id",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.curated_slicks",
+      "column": "id",
+      "expression": "d.id",
+      "base_value_columns": [
+        "public.slick.id"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.id",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.curated_slicks",
+      "column": "slick_timestamp",
+      "expression": "d.slick_timestamp",
+      "base_value_columns": [
+        "public.slick.slick_timestamp"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.slick_timestamp",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.curated_slicks",
+      "column": "geometry",
+      "expression": "d.geometry",
+      "base_value_columns": [
+        "public.slick.geometry"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.geometry",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.curated_slicks",
+      "column": "created_at",
+      "expression": "d.created_at",
+      "base_value_columns": [
+        "public.slick.create_time"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.create_time",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.curated_slicks",
+      "column": "scene_id",
+      "expression": "d.scene_id",
+      "base_value_columns": [
+        "public.sentinel1_grd.scene_id"
+      ],
+      "evidence": [
+        {
+          "column": "public.sentinel1_grd.scene_id",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.curated_slicks",
+      "column": "processing_git_tag",
+      "expression": "d.processing_git_tag",
+      "base_value_columns": [
+        "public.orchestrator_run.git_tag"
+      ],
+      "evidence": [
+        {
+          "column": "public.orchestrator_run.git_tag",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.curated_slicks",
+      "column": "sea_ice_date",
+      "expression": "d.sea_ice_date",
+      "base_value_columns": [
+        "public.orchestrator_run.sea_ice_date"
+      ],
+      "evidence": [
+        {
+          "column": "public.orchestrator_run.sea_ice_date",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.curated_slicks",
+      "column": "area_m2",
+      "expression": "d.area_m2",
+      "base_value_columns": [
+        "public.slick.area"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.area",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.curated_slicks",
+      "column": "length_m",
+      "expression": "d.length_m",
+      "base_value_columns": [
+        "public.slick.length"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.length",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.curated_slicks",
+      "column": "perimeter_m",
+      "expression": "d.perimeter_m",
+      "base_value_columns": [
+        "public.slick.perimeter"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.perimeter",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.curated_slicks",
+      "column": "centroid",
+      "expression": "d.centroid",
+      "base_value_columns": [
+        "public.slick.centroid"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.centroid",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.curated_slicks",
+      "column": "polsby_popper",
+      "expression": "d.polsby_popper",
+      "base_value_columns": [
+        "public.slick.polsby_popper"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.polsby_popper",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.curated_slicks",
+      "column": "fill_factor",
+      "expression": "d.fill_factor",
+      "base_value_columns": [
+        "public.slick.fill_factor"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.fill_factor",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.curated_slicks",
+      "column": "aspect_ratio_factor",
+      "expression": "d.aspect_ratio_factor",
+      "base_value_columns": [
+        "public.slick.aspect_ratio_factor"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.aspect_ratio_factor",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.curated_slicks",
+      "column": "slick_confidence",
+      "expression": "d.slick_confidence",
+      "base_value_columns": [
+        "public.slick.geometric_slick_potential"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.geometric_slick_potential",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.curated_slicks",
+      "column": "slick_hitl_cls_short_name",
+      "expression": "d.slick_hitl_cls_short_name",
+      "base_value_columns": [
+        "public.cls.short_name"
+      ],
+      "evidence": [
+        {
+          "column": "public.cls.short_name",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Review of the slick itself. Review fields are intentionally NULL for unreviewed records; boolean false is populated data."
+    },
+    {
+      "view": "api.curated_slicks",
+      "column": "slick_hitl_cls_name",
+      "expression": "d.slick_hitl_cls_name",
+      "base_value_columns": [
+        "public.cls.long_name"
+      ],
+      "evidence": [
+        {
+          "column": "public.cls.long_name",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Review of the slick itself. Review fields are intentionally NULL for unreviewed records; boolean false is populated data."
+    },
+    {
+      "view": "api.curated_slicks",
+      "column": "slick_hitl_review_time",
+      "expression": "d.slick_hitl_review_time",
+      "base_value_columns": [
+        "public.hitl_slick.update_time"
+      ],
+      "evidence": [
+        {
+          "column": "public.hitl_slick.update_time",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Review of the slick itself. Review fields are intentionally NULL for unreviewed records; boolean false is populated data."
+    },
+    {
+      "view": "api.curated_slicks",
+      "column": "slick_hitl_review_confidence",
+      "expression": "d.slick_hitl_review_confidence",
+      "base_value_columns": [
+        "public.hitl_slick.confidence"
+      ],
+      "evidence": [
+        {
+          "column": "public.hitl_slick.confidence",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Review of the slick itself. Review fields are intentionally NULL for unreviewed records; boolean false is populated data."
+    },
+    {
+      "view": "api.curated_slicks",
+      "column": "slick_hitl_is_event_fragment",
+      "expression": "d.slick_hitl_is_event_fragment",
+      "base_value_columns": [
+        "public.hitl_slick.is_duplicate"
+      ],
+      "evidence": [
+        {
+          "column": "public.hitl_slick.is_duplicate",
+          "status": "populated_in_supplied_scan",
+          "detail": "Supplied scan marks hitl_slick.is_duplicate populated. The view aliases the existing stored column as is_event_fragment; no stored-column rename is required."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Review of the slick itself. Review fields are intentionally NULL for unreviewed records; boolean false is populated data."
+    },
+    {
+      "view": "api.curated_slicks",
+      "column": "source_count",
+      "expression": "d.source_count",
+      "base_value_columns": [],
+      "evidence": [],
+      "decision": "keep",
+      "review_note": "Computed count of active, non-rejected associations; zero is a populated result, not a NULL placeholder."
+    },
+    {
+      "view": "api.curated_slicks",
+      "column": "verified_source_count",
+      "expression": "d.verified_source_count",
+      "base_value_columns": [
+        "public.slick_to_source.hitl_verification"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick_to_source.hitl_verification",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Computed count of active, non-rejected associations; zero is a populated result, not a NULL placeholder."
+    },
+    {
+      "view": "api.curated_slicks",
+      "column": "max_source_collated_score",
+      "expression": "d.max_source_collated_score",
+      "base_value_columns": [
+        "public.slick_to_source.collated_score"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick_to_source.collated_score",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.curated_slicks",
+      "column": "source_ids",
+      "expression": "d.source_ids",
+      "base_value_columns": [
+        "public.source.ext_id",
+        "public.source_type.short_name"
+      ],
+      "evidence": [
+        {
+          "column": "public.source.ext_id",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        },
+        {
+          "column": "public.source_type.short_name",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Computed type-keyed object; {} is intentional when no eligible memberships exist."
+    },
+    {
+      "view": "api.curated_slicks",
+      "column": "aoi_ids",
+      "expression": "d.aoi_ids",
+      "base_value_columns": [
+        "public.aoi.ext_id",
+        "public.aoi_type.short_name"
+      ],
+      "evidence": [
+        {
+          "column": "public.aoi.ext_id",
+          "status": "post_cleanup_metadata_population_unverified",
+          "detail": "Existing EEZ/IHO/MPA provider IDs are backfilled into aoi.ext_id by the assumed AOI cleanup."
+        },
+        {
+          "column": "public.aoi_type.short_name",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Computed type-keyed object; {} is intentional when no eligible memberships exist."
+    },
+    {
+      "view": "api.curated_slicks",
+      "column": "slick_url",
+      "expression": "d.slick_url",
+      "base_value_columns": [
+        "public.slick.id"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.id",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.source_associations",
+      "column": "slick_id",
+      "expression": "sts.slick",
+      "base_value_columns": [
+        "public.slick_to_source.slick"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick_to_source.slick",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.source_associations",
+      "column": "source_type",
+      "expression": "st.short_name",
+      "base_value_columns": [
+        "public.source_type.short_name"
+      ],
+      "evidence": [
+        {
+          "column": "public.source_type.short_name",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.source_associations",
+      "column": "source_ext_id",
+      "expression": "src.ext_id",
+      "base_value_columns": [
+        "public.source.ext_id"
+      ],
+      "evidence": [
+        {
+          "column": "public.source.ext_id",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.source_associations",
+      "column": "source_rank",
+      "expression": "sts.rank",
+      "base_value_columns": [
+        "public.slick_to_source.rank"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick_to_source.rank",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.source_associations",
+      "column": "source_collated_score",
+      "expression": "sts.collated_score",
+      "base_value_columns": [
+        "public.slick_to_source.collated_score"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick_to_source.collated_score",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.source_associations",
+      "column": "association_created_at",
+      "expression": "sts.create_time",
+      "base_value_columns": [
+        "public.slick_to_source.create_time"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick_to_source.create_time",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.source_associations",
+      "column": "source_hitl_verification",
+      "expression": "sts.hitl_verification",
+      "base_value_columns": [
+        "public.slick_to_source.hitl_verification"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick_to_source.hitl_verification",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Review of this specific slick-to-source association. Review fields are intentionally NULL for unreviewed records; boolean false is populated data."
+    },
+    {
+      "view": "api.source_associations",
+      "column": "source_hitl_review_time",
+      "expression": "sts.hitl_time",
+      "base_value_columns": [
+        "public.slick_to_source.hitl_time"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick_to_source.hitl_time",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Review of this specific slick-to-source association. Review fields are intentionally NULL for unreviewed records; boolean false is populated data."
+    },
+    {
+      "view": "api.source_associations",
+      "column": "source_hitl_review_confidence",
+      "expression": "sts.hitl_confidence",
+      "base_value_columns": [
+        "public.slick_to_source.hitl_confidence"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick_to_source.hitl_confidence",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Review of this specific slick-to-source association. Review fields are intentionally NULL for unreviewed records; boolean false is populated data."
+    },
+    {
+      "view": "api.source_associations",
+      "column": "git_hash",
+      "expression": "sts.git_hash",
+      "base_value_columns": [
+        "public.slick_to_source.git_hash"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick_to_source.git_hash",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.source_associations",
+      "column": "git_tag",
+      "expression": "sts.git_tag",
+      "base_value_columns": [
+        "public.slick_to_source.git_tag"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick_to_source.git_tag",
+          "status": "active_producer_population_count_unverified",
+          "detail": "ASA explicitly writes GIT_TAG, injected by stack/cloud_function_asa.py. Existing source_plus.git_tag is a hash alias and does not prove this field is populated."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.source_associations",
+      "column": "slick_timestamp",
+      "expression": "d.slick_timestamp",
+      "base_value_columns": [
+        "public.slick.slick_timestamp"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.slick_timestamp",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.source_associations",
+      "column": "scene_id",
+      "expression": "d.scene_id",
+      "base_value_columns": [
+        "public.sentinel1_grd.scene_id"
+      ],
+      "evidence": [
+        {
+          "column": "public.sentinel1_grd.scene_id",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.source_associations",
+      "column": "geometry",
+      "expression": "d.geometry",
+      "base_value_columns": [
+        "public.slick.geometry"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.geometry",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.source_associations",
+      "column": "area_m2",
+      "expression": "d.area_m2",
+      "base_value_columns": [
+        "public.slick.area"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.area",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.source_associations",
+      "column": "slick_confidence",
+      "expression": "d.slick_confidence",
+      "base_value_columns": [
+        "public.slick.geometric_slick_potential"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.geometric_slick_potential",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.source_associations",
+      "column": "slick_hitl_cls_short_name",
+      "expression": "d.slick_hitl_cls_short_name",
+      "base_value_columns": [
+        "public.cls.short_name"
+      ],
+      "evidence": [
+        {
+          "column": "public.cls.short_name",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Review of the slick itself. Review fields are intentionally NULL for unreviewed records; boolean false is populated data."
+    },
+    {
+      "view": "api.source_associations",
+      "column": "slick_hitl_cls_name",
+      "expression": "d.slick_hitl_cls_name",
+      "base_value_columns": [
+        "public.cls.long_name"
+      ],
+      "evidence": [
+        {
+          "column": "public.cls.long_name",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Review of the slick itself. Review fields are intentionally NULL for unreviewed records; boolean false is populated data."
+    },
+    {
+      "view": "api.source_associations",
+      "column": "slick_hitl_review_time",
+      "expression": "d.slick_hitl_review_time",
+      "base_value_columns": [
+        "public.hitl_slick.update_time"
+      ],
+      "evidence": [
+        {
+          "column": "public.hitl_slick.update_time",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Review of the slick itself. Review fields are intentionally NULL for unreviewed records; boolean false is populated data."
+    },
+    {
+      "view": "api.source_associations",
+      "column": "slick_hitl_is_event_fragment",
+      "expression": "d.slick_hitl_is_event_fragment",
+      "base_value_columns": [
+        "public.hitl_slick.is_duplicate"
+      ],
+      "evidence": [
+        {
+          "column": "public.hitl_slick.is_duplicate",
+          "status": "populated_in_supplied_scan",
+          "detail": "Supplied scan marks hitl_slick.is_duplicate populated. The view aliases the existing stored column as is_event_fragment; no stored-column rename is required."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Review of the slick itself. Review fields are intentionally NULL for unreviewed records; boolean false is populated data."
+    },
+    {
+      "view": "api.source_associations",
+      "column": "slick_url",
+      "expression": "d.slick_url",
+      "base_value_columns": [
+        "public.slick.id"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.id",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.source_catalog",
+      "column": "source_type",
+      "expression": "st.short_name",
+      "base_value_columns": [
+        "public.source_type.short_name"
+      ],
+      "evidence": [
+        {
+          "column": "public.source_type.short_name",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.source_catalog",
+      "column": "source_ext_id",
+      "expression": "src.ext_id",
+      "base_value_columns": [
+        "public.source.ext_id"
+      ],
+      "evidence": [
+        {
+          "column": "public.source.ext_id",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.source_catalog",
+      "column": "geometry",
+      "expression": "CAST(COALESCE(infra.geometry, dark.geometry) AS geometry(point, 4326))",
+      "base_value_columns": [
+        "public.source_dark.geometry",
+        "public.source_infra.geometry"
+      ],
+      "evidence": [
+        {
+          "column": "public.source_dark.geometry",
+          "status": "nonnull_schema_with_live_instances",
+          "detail": "Migration/ORM requires nonnull point geometry, and anonymous live source responses establish existing records of this subtype."
+        },
+        {
+          "column": "public.source_infra.geometry",
+          "status": "nonnull_schema_with_live_instances",
+          "detail": "Migration/ORM requires nonnull point geometry, and anonymous live source responses establish existing records of this subtype."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "Expected NULL for vessels; infrastructure/dark point geometry is populated by the producer. This is type-specific sparsity, not an entirely empty field."
+    },
+    {
+      "view": "api.area_associations",
+      "column": "slick_id",
+      "expression": "sta.slick",
+      "base_value_columns": [
+        "public.slick_to_aoi.slick"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick_to_aoi.slick",
+          "status": "nonnull_observed_in_live_api",
+          "detail": "At least one nonnull value was observed in the existing public API on 2026-10-27; this proves the underlying mapped field is not entirely null, without claiming a completeness rate."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.area_associations",
+      "column": "aoi_type",
+      "expression": "at.short_name",
+      "base_value_columns": [
+        "public.aoi_type.short_name"
+      ],
+      "evidence": [
+        {
+          "column": "public.aoi_type.short_name",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.area_associations",
+      "column": "aoi_ext_id",
+      "expression": "a.ext_id",
+      "base_value_columns": [
+        "public.aoi.ext_id"
+      ],
+      "evidence": [
+        {
+          "column": "public.aoi.ext_id",
+          "status": "post_cleanup_metadata_population_unverified",
+          "detail": "Existing EEZ/IHO/MPA provider IDs are backfilled into aoi.ext_id by the assumed AOI cleanup."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.area_associations",
+      "column": "aoi_name",
+      "expression": "a.name",
+      "base_value_columns": [
+        "public.aoi.name"
+      ],
+      "evidence": [
+        {
+          "column": "public.aoi.name",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.area_associations",
+      "column": "slick_timestamp",
+      "expression": "d.slick_timestamp",
+      "base_value_columns": [
+        "public.slick.slick_timestamp"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.slick_timestamp",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.area_associations",
+      "column": "geometry",
+      "expression": "d.geometry",
+      "base_value_columns": [
+        "public.slick.geometry"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.geometry",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.area_associations",
+      "column": "area_m2",
+      "expression": "d.area_m2",
+      "base_value_columns": [
+        "public.slick.area"
+      ],
+      "evidence": [
+        {
+          "column": "public.slick.area",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        }
+      ],
+      "decision": "keep"
+    },
+    {
+      "view": "api.area_associations",
+      "column": "aoi_dataset_version",
+      "expression": "r.dataset_versions -> 'aoi' -> at.short_name ->> 'resolved_id'",
+      "base_value_columns": [
+        "public.aoi_type.short_name",
+        "public.orchestrator_run.dataset_versions"
+      ],
+      "evidence": [
+        {
+          "column": "public.aoi_type.short_name",
+          "status": "populated_in_supplied_scan",
+          "detail": "Exact supplied entirely_null flag; only the 200 provided rows are covered."
+        },
+        {
+          "column": "public.orchestrator_run.dataset_versions",
+          "status": "post_cleanup_metadata_population_unverified",
+          "detail": "Assumed metadata migration/backfill plus current orchestrator writer; per-AOI resolved_id population requires the population audit."
+        }
+      ],
+      "decision": "keep",
+      "review_note": "JSON-key population remains unverified. The audit query checks the extraction itself, not just the parent JSON column."
+    }
+  ],
+  "area_type_filter": "Public area types require permission.short_name = 'any', aoi_type.filter_toggle IS TRUE, and aoi_type.short_name <> 'USER'. The area catalog, detection aoi_ids, and public area memberships inherit this restriction.",
+  "view_renames": {
+    "api.monitoring_area_memberships": "api.area_associations"
+  },
+  "review_column_names": {
+    "slick_review": [
+      "slick_hitl_cls_short_name",
+      "slick_hitl_cls_name",
+      "slick_hitl_review_time",
+      "slick_hitl_review_confidence",
+      "slick_hitl_is_event_fragment"
+    ],
+    "source_association_review": [
+      "source_hitl_verification",
+      "source_hitl_review_time",
+      "source_hitl_review_confidence"
+    ],
+    "verified_source_count": "Count of eligible source associations whose stored hitl_verification IS TRUE."
+  }
+}
