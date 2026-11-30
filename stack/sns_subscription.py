@@ -50,6 +50,7 @@ lambda_sentinel1_topic = aws.lambda_.Function(
     runtime="python3.11",
     code=lambda_package_path,
     handler="handler.lambda_handler",
+    timeout=75,
     role=iam_for_lambda.arn,
     environment=aws.lambda_.FunctionEnvironmentArgs(
         variables={
