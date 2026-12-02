@@ -216,12 +216,32 @@ def test_geodes_failure_after_first_page_does_not_return_partial_results(
     assert [body["page"] for body in calls] == [1, 2, 2, 2]
 
 
-def test_geodes_first_page_bad_request_fails_immediately(geodes):
+@pytest.mark.parametrize(
+    "error, attempts", [("invalid filter", 1), ("Runtime error occured", 3)]
+)
+def test_geodes_first_page_bad_request(geodes, monkeypatch, error, attempts):
     pages, calls = geodes
-    pages[1] = (400, {"error": "invalid filter"})
-    with pytest.raises(RuntimeError, match="page 1 .* failed with HTTP 400$"):
+    monkeypatch.setattr(historical.time, "sleep", lambda _: None)
+    pages[1] = [(400, {"messages": {"error": error}})] * attempts
+    with pytest.raises(RuntimeError, match="page 1 .*HTTP 400$"):
         search()
-    assert len(calls) == 1
+    assert len(calls) == attempts
+
+
+def test_geodes_first_page_recovers_from_runtime_error(geodes, monkeypatch):
+    pages, calls = geodes
+    sleep = Mock()
+    monkeypatch.setattr(historical.time, "sleep", sleep)
+    product = feature(0)
+    pages[1] = [
+        (400, {"messages": {"error": "Runtime error occured"}}),
+        (200, {"features": [product], "context": {"matched": 1}}),
+    ]
+
+    assert search() == (1, [product["properties"]["identifier"]])
+    assert len(calls) == 2
+    assert calls[0] == calls[1]
+    sleep.assert_called_once()
 
 
 @pytest.mark.parametrize("status", [400, 429, 503])

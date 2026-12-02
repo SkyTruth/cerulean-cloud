@@ -62,6 +62,24 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"])
 landmask_gdf = None
 
 
+class _PackedOceanMask:
+    """Store one bit per cell and support the [row, column] lookups used by globe."""
+
+    def __init__(self, mask):
+        self.bits = np.packbits(mask, axis=1, bitorder="little")
+
+    def __getitem__(self, indices):
+        row, column = indices
+        byte = self.bits[row, column // 8]
+        return (byte & (1 << (column % 8))) != 0
+
+
+# Replace the library's 0.87 GiB array once. Its public coordinate and land/ocean
+# functions keep using the same grid, backed by 0.11 GiB for the process lifetime.
+if isinstance(globe._mask, np.ndarray):
+    globe._mask = _PackedOceanMask(globe._mask)
+
+
 def flush_logs():
     """
     Flush all logger handlers.

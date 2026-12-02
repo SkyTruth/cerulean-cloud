@@ -177,6 +177,15 @@ default = gcp.cloudrun.Service(
                             name="FUNCTION_URL",
                             value=cloud_function_asa.fxn.url,
                         ),
+                        # By default glibc raises its mmap threshold, to as much as
+                        # 32 MiB, as large blocks are freed, and keeps freed blocks
+                        # below it in the process. A scene frees hundreds of 5.6 MB
+                        # inference results, so each scene left more memory behind
+                        # than the last. A fixed threshold returns them when freed.
+                        gcp.cloudrun.ServiceTemplateSpecContainerEnvArgs(
+                            name="MALLOC_MMAP_THRESHOLD_",
+                            value="1048576",
+                        ),
                     ],
                     resources=dict(limits=dict(memory="8Gi", cpu="2000m")),
                 ),
