@@ -80,6 +80,13 @@ def fetch_page(plugin, page, criteria, start, end):
                 or status >= 500
                 or (status == 400 and page > 1)
             )
+            if status == 400 and page == 1:
+                try:
+                    retryable = response.json() == {
+                        "messages": {"error": "Runtime error occured"}
+                    }
+                except ValueError:
+                    retryable = False
             if not retryable:
                 raise RuntimeError(f"{label} failed with {reason}") from None
             if attempt == 2:
