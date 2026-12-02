@@ -10,8 +10,10 @@ import geojson
 import geopandas as gpd
 import git
 import httpx
+import numpy as np
 import pytest
 import rasterio
+from global_land_mask import globe
 from rasterio.io import MemoryFile
 from rasterio.plot import reshape_as_image
 from shapely.geometry import LineString, MultiPolygon, Polygon, box, mapping
@@ -217,6 +219,26 @@ def test_from_bounds_get_offset_bounds():
             45.5273437500000568,
         ]
     )
+
+
+def test_packed_ocean_mask_matches_original_grid():
+    with np.load(globe._mask_filename) as dataset:
+        original = dataset["mask"]
+    packed = globe._mask.bits
+    assert packed.nbytes * 8 == original.nbytes
+    # Compare every cell without allocating another full-size mask.
+    for start in range(0, original.shape[0], 128):
+        rows = slice(start, start + 128)
+        np.testing.assert_array_equal(
+            np.unpackbits(packed[rows], axis=1, bitorder="little"), original[rows]
+        )
+
+    rng = np.random.default_rng(0)
+    lat = np.r_[rng.uniform(-90, 90, 2000), -90, 90]
+    lon = np.r_[rng.uniform(-180, 180, 2000), -180, 180]
+    expected = original[globe.lat_to_index(lat), globe.lon_to_index(lon)]
+    np.testing.assert_array_equal(globe.is_ocean(lat, lon), expected)
+    np.testing.assert_array_equal(globe.is_land(lat, lon), ~expected)
 
 
 def test_is_tile_over_water():
