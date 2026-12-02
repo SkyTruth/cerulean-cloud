@@ -560,14 +560,6 @@ async def _orchestrate(
                 model_dict=model_dict,
             )
 
-            # Perform inferences
-            logger.info("Inference starting")
-            tileset_results_list = [
-                await cloud_run_inference.run_parallel_inference(tileset)
-                for tileset in tileset_list
-            ]
-
-            # Stitch inferences
             logger.info(
                 {
                     "message": "Initializing model",
@@ -576,16 +568,19 @@ async def _orchestrate(
             )
             model = get_model(model_dict)
 
-            logger.info("Stitching result")
             tileset_fc_list = []
-            for tileset_results, tileset_bounds in zip(
-                tileset_results_list, tileset_list
-            ):
+            logger.info("Inference starting")
+            for tileset_bounds in tileset_list:
+                tileset_results = await cloud_run_inference.run_parallel_inference(
+                    tileset_bounds
+                )
                 if tileset_results and tileset_bounds:
+                    logger.info("Stitching result")
                     fc = model.postprocess_tileset(
                         tileset_results, [[b] for b in tileset_bounds]
                     )  # extra square brackets needed because each stack only has one tile in it for now XXX HACK
                     tileset_fc_list.append(fc)
+                del tileset_results  # Release raw results before fetching the next set.
 
             # Ensemble inferences
             logger.info("Ensembling results")
