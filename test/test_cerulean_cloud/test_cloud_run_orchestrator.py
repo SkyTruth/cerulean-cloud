@@ -2,9 +2,11 @@ import json
 import math
 import os
 import sys
+import weakref
 from base64 import b64decode
 from datetime import date, datetime
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import geojson
 import geopandas as gpd
@@ -12,12 +14,14 @@ import git
 import httpx
 import pytest
 import rasterio
+import torch
 from rasterio.io import MemoryFile
 from rasterio.plot import reshape_as_image
 from shapely.geometry import LineString, MultiPolygon, Polygon, box, mapping
 
 import cerulean_cloud
 import cerulean_cloud.cloud_run_orchestrator.handler as orchestrator_handler
+from cerulean_cloud import database_schema
 from cerulean_cloud.cloud_run_infer.schema import (
     InferenceResult,
     InferenceResultStack,
@@ -33,7 +37,7 @@ from cerulean_cloud.cloud_run_orchestrator.handler import (
     offset_group_shape_from_base_tiles,
 )
 from cerulean_cloud.cloud_run_orchestrator.schema import OrchestratorInput
-from cerulean_cloud.models import BaseModel, b64_image_to_array
+from cerulean_cloud.models import BaseModel, FASTAIUNETModel, b64_image_to_array
 from cerulean_cloud.roda_sentinelhub_client import RodaSentinelHubClient
 from cerulean_cloud.tiling import TMS, offset_bounds_from_base_tiles
 from cerulean_cloud.titiler_client import TitilerClient
@@ -195,6 +199,96 @@ async def test_orchestrator(
 
     assert res.classification
     assert len(res.classification["features"]) > 1
+
+
+@pytest.mark.asyncio
+async def test_orchestrate_releases_each_tileset_before_fetching_the_next(
+    monkeypatch, fixture_titiler_client, fixture_roda_sentinelhub_client
+):
+    db = MagicMock(spec=orchestrator_handler.DatabaseClient)
+    db.__aenter__.return_value = db
+    db.session = MagicMock()
+    db.get_db_model.return_value = database_schema.Model(
+        type="FASTAIUNET", layers=["VV"], tile_width_px=512, zoom_level=9, scale=2
+    )
+    db.deactivate_stale_slicks_from_scene_id.return_value = 0
+    monkeypatch.setattr(orchestrator_handler, "DatabaseClient", lambda _: db)
+    monkeypatch.setattr(fixture_titiler_client, "get_bounds", mock_get_bounds)
+    monkeypatch.setattr(fixture_titiler_client, "get_statistics", mock_get_statistics)
+    monkeypatch.setattr(
+        fixture_roda_sentinelhub_client, "get_product_info", mock_get_product_info
+    )
+
+    class TileResult:
+        pass
+
+    live_results = weakref.WeakSet()
+    stitched = []
+
+    async def infer(bounds):
+        assert not live_results
+        results = [TileResult() for _ in bounds]
+        live_results.update(results)
+        return results
+
+    def stitch(results, bounds):
+        assert len(results) == len(bounds) > 0
+        assert set(results) == set(live_results)
+        features = geojson.FeatureCollection([])
+        stitched.append(features)
+        return features
+
+    def ensemble(features, min_overlaps_to_keep):
+        assert len(stitched) == 3
+        assert all(a is b for a, b in zip(features, stitched, strict=True))
+        assert not live_results
+        return geojson.FeatureCollection([])
+
+    monkeypatch.setattr(
+        orchestrator_handler,
+        "CloudRunInferenceClient",
+        lambda **_: SimpleNamespace(run_parallel_inference=infer),
+    )
+    monkeypatch.setattr(
+        orchestrator_handler,
+        "get_model",
+        lambda _: SimpleNamespace(
+            postprocess_tileset=stitch, nms_feature_reduction=ensemble
+        ),
+    )
+    result = await _orchestrate(
+        OrchestratorInput(scene_id=S1_ID),
+        TMS,
+        fixture_titiler_client,
+        fixture_roda_sentinelhub_client,
+        None,
+    )
+    assert result.status == "Success"
+
+
+def test_unet_stitch_places_tiles_and_releases_their_payloads():
+    model = FASTAIUNETModel(model_dict={"cls_map": {}})
+    # 1-degree tiles of 2 px; the last overlaps the first two and is stitched last.
+    bounds = [[0, 0, 1, 1], [1, 0, 2, 1], [0, 1, 1, 2], [0.5, 0, 1.5, 1]]
+    results = [
+        InferenceResultStack(
+            stack=[
+                InferenceResult(
+                    json_data=model.serialize(torch.full((1, 2, 2), float(value)))
+                )
+            ]
+        )
+        for value in (1, 2, 3, 4)
+    ]
+    results.insert(2, InferenceResultStack(stack=[]))  # a tile without data
+    bounds.insert(2, [5, 5, 6, 6])
+
+    scene, transform = model.stitch(results, [[b] for b in bounds])
+
+    assert scene.tolist() == [[[3, 3, 0, 0], [3, 3, 0, 0], [1, 4, 4, 2], [1, 4, 4, 2]]]
+    assert transform * (0, 0) == (0, 2) and transform * (4, 4) == (2, 0)
+    # Each payload is 5.6 MB in production and the orchestrator is done with it.
+    assert all(result.json_data == "" for stack in results for result in stack.stack)
 
 
 def test_from_tiles_get_offset_shape():
