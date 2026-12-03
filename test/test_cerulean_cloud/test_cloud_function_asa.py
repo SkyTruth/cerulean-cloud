@@ -32,6 +32,33 @@ def asa_main(monkeypatch):
     return importlib.import_module("cerulean_cloud.cloud_function_asa.main")
 
 
+@pytest.mark.parametrize(
+    "footprint, zone",
+    [
+        # Stored ring of a scene crossing the antimeridian, longitudes wrapped.
+        (
+            [(179.9, 61), (-179.3, 61.2), (-179.4, 62.5), (175.8, 62.9), (175.4, 61.5)],
+            1,
+        ),
+        ([(33.0, 43.3), (36.5, 43.7), (36.1, 45.2), (32.6, 44.8)], 36),
+    ],
+    ids=["antimeridian", "ordinary"],
+)
+def test_analyzer_projects_in_a_utm_zone_at_the_scene(monkeypatch, footprint, zone):
+    from geoalchemy2.shape import from_shape
+    from shapely.geometry import Polygon
+
+    monkeypatch.syspath_prepend(str(Path(queuer.__file__).parent))
+    # Choosing the projection decodes no vector tiles and queries no BigQuery table.
+    for name in ("mapbox_vector_tile", "pandas_gbq"):
+        if importlib.util.find_spec(name) is None:
+            monkeypatch.setitem(sys.modules, name, Mock())
+    scene = SimpleNamespace(geometry=from_shape(Polygon(footprint), srid=4326))
+    analyzer = importlib.import_module("utils.analyzer").SourceAnalyzer(scene)
+
+    assert f"+zone={zone} " in analyzer.crs_meters
+
+
 def test_ais_cutoff_uses_the_latest_published_day(asa_main, monkeypatch):
     monkeypatch.setattr(asa_main, "gfw_credentials", Mock())
     client = Mock()
