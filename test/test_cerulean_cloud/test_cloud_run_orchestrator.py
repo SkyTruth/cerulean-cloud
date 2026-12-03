@@ -229,6 +229,11 @@ async def test_orchestrate_releases_each_tileset_before_fetching_the_next(
 
     async def infer(bounds):
         assert not live_results
+        # Tiles are widened in longitude to be square on the ground (scene is at 44.3 N).
+        for minx, miny, maxx, maxy in bounds:
+            assert (maxx - minx) * math.cos(math.radians(44.2866)) == pytest.approx(
+                maxy - miny
+            )
         results = [TileResult() for _ in bounds]
         live_results.update(results)
         return results

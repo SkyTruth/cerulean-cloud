@@ -10,6 +10,7 @@ needs env vars:
 """
 
 import json
+import math
 import os
 import random
 import signal
@@ -444,12 +445,25 @@ async def _orchestrate(
         }
     )
 
-    base_tiles = list(tiler.tiles(*scene_bounds, [zoom], truncate=False))
+    # Tile on a longitude axis compressed by cos(latitude), then stretch the tile
+    # bounds back out, so every tile spans the same ground distance E-W as N-S.
+    west, south, east, north = scene_bounds
+    lon_scale = math.cos(math.radians((south + north) / 2))
+    base_tiles = list(
+        tiler.tiles(
+            west * lon_scale, south, east * lon_scale, north, [zoom], truncate=False
+        )
+    )
     n_basetiles = len(base_tiles)
 
     offset_amounts = [0.0, 0.33, 0.66]
     tileset_list = [
-        offset_bounds_from_base_tiles(base_tiles, offset_amount=o_a)
+        [
+            (minx / lon_scale, miny, maxx / lon_scale, maxy)
+            for minx, miny, maxx, maxy in offset_bounds_from_base_tiles(
+                base_tiles, offset_amount=o_a
+            )
+        ]
         for o_a in offset_amounts
     ]
 
