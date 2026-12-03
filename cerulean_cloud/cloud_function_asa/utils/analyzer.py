@@ -59,6 +59,9 @@ class SourceAnalyzer:
         self.s1_scene = s1_scene
         geom_shape = to_shape(self.s1_scene.geometry)  # Convert to Shapely geometry
         centroid = geom_shape.centroid
+        if geom_shape.bounds[2] - geom_shape.bounds[0] > 180:
+            # The footprint crosses the antimeridian and its planar centroid is not on it.
+            centroid = Point(-180, centroid.y)
         utm_crs = CRS(
             proj="utm", zone=int((centroid.x + 180) / 6) + 1, south=centroid.y < 0
         )

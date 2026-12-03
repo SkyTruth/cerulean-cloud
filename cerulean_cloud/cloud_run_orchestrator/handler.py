@@ -447,6 +447,10 @@ async def _orchestrate(
     # Upstream returns west > east for wrapped bounds: compress each side of the
     # antimeridian on its own.
     west, south, east, north = scene_bounds
+    if east - west > 180:
+        # Unsplit antimeridian bounds would tile the full width of the world.
+        logger.error("FAILURE - scene bounds span more than 180 degrees of longitude")
+        return OrchestratorResult(status="Scene bounds span more than 180 degrees")
     lon_scale = math.cos(math.radians((south + north) / 2))
     sides = [(west, 180.0), (-180.0, east)] if west > east else [(west, east)]
     base_tiles = [
@@ -489,10 +493,14 @@ async def _orchestrate(
     )
 
     # Filter out land tiles
-    tileset_groups = [
-        [[b for b in tileset if is_tile_over_water(b)] for tileset in group]
-        for group in tileset_groups
-    ]
+    try:
+        tileset_groups = [
+            [[b for b in tileset if is_tile_over_water(b)] for tileset in group]
+            for group in tileset_groups
+        ]
+    except ValueError as e:  # a window reaches past 90 degrees latitude
+        logger.error(f"FAILURE - is_tile_over_water() failed: {e}")
+        return OrchestratorResult(status=str(e))
     logger.info(
         {
             "message": "Removed tiles over land",
@@ -571,9 +579,8 @@ async def _orchestrate(
             model = get_model(model_dict)
 
             final_ensemble = {"type": "FeatureCollection", "features": []}
-            for group, tilesets, envelope in zip(
-                base_tile_groups, tileset_groups, tileset_envelopes
-            ):
+            px_per_degree = scale * 256 * tiler.matrix(zoom).matrixWidth / 360
+            for tilesets, envelope in zip(tileset_groups, tileset_envelopes):
                 if not any(tilesets):
                     continue
                 logger.info("Instantiating inference client")
@@ -582,12 +589,16 @@ async def _orchestrate(
                     titiler_client=titiler_client,
                     scene_id=payload.scene_id,
                     tileset_envelope_bounds=envelope,
-                    image_hw_pixels=offset_group_shape_from_base_tiles(
-                        group, scale=scale
+                    # scale * 256 px per window across the envelope of all offsets.
+                    image_hw_pixels=(
+                        round((envelope[3] - envelope[1]) * px_per_degree),
+                        round((envelope[2] - envelope[0]) * px_per_degree * lon_scale),
                     ),
                     layers=layers,
                     scale=scale,
                     model_dict=model_dict,
+                    # GDAL places the part of a scene east of the antimeridian past +180.
+                    lon_offset=360.0 if west > east and envelope[0] < 0 else 0.0,
                 )
 
                 tileset_fc_list = []
@@ -642,7 +653,10 @@ async def _orchestrate(
                     buffered_geometry = (
                         slick_gdf.to_crs(crs_meters)
                         .buffer(LAND_MASK_BUFFER_M)
-                        .to_crs("4326")
+                        # lon_wrap keeps a buffer that crosses the antimeridian whole.
+                        .to_crs(
+                            f"+proj=longlat +datum=WGS84 +lon_wrap={slick_gdf.total_bounds[0]}"
+                        )
                         .iloc[0]
                     )
 
