@@ -130,6 +130,7 @@ async def test_create_slick(setup_database, engine):
                     dict(feat).get("properties").get("machine_confidence"),
                     None,
                     None,
+                    cls_id=1,  # The ORM fixture omits the classification trigger.
                 )
                 print(f"Added last eez for slick {slick}")
 

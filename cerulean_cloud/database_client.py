@@ -6,7 +6,9 @@ from typing import Any, Mapping, Optional, Sequence
 import pandas as pd
 from dateutil.parser import parse
 from geoalchemy2.shape import from_shape
+from shapely.affinity import translate
 from shapely.geometry import MultiPolygon, Polygon, base, box, shape
+from shapely.ops import unary_union
 from sqlalchemy import and_, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
@@ -662,7 +664,13 @@ class DatabaseClient:
         if isinstance(shape_s1, Polygon):
             geom = from_shape(shape_s1)
         elif isinstance(shape_s1, MultiPolygon):
-            geom = from_shape(shape_s1.geoms[0])
+            # A footprint split at the antimeridian: join its parts past +180.
+            # PostGIS wraps those longitudes when it stores the geography.
+            geom = from_shape(
+                unary_union(
+                    [translate(g, 360 * (g.bounds[0] < 0)) for g in shape_s1.geoms]
+                )
+            )
         s1_grd = await insert(
             self.session,
             db.Sentinel1Grd,

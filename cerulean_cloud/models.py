@@ -880,7 +880,8 @@ class FASTAIUNETModel(BaseModel):
         Stitches together multiple InferenceResultStacks from the FASTAIUNET model.
 
         Args:
-            tileset_results: The list of InferenceResultStacks to stitch together.
+            tileset_results: Tile stacks consumed during stitching. Each decoded
+                result's serialized payload is cleared in place.
         """
         logger.info(
             {
@@ -933,6 +934,7 @@ class FASTAIUNETModel(BaseModel):
                     tile_probs_by_class.append(
                         self.deserialize(inference_result.json_data).detach().numpy()
                     )
+                    inference_result.json_data = ""
                     bounds_list.append(tileset_bounds[i][j])
 
         if len(bounds_list) == 0:
