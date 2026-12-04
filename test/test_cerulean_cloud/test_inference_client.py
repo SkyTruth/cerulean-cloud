@@ -1,6 +1,6 @@
 import asyncio
 from datetime import datetime
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import numpy as np
 import pytest
@@ -44,6 +44,29 @@ async def mock_get_offset_tile(
         img_array = reshape_as_image(src.read())
 
     return img_array
+
+
+def test_fetch_adds_lon_offset_to_the_titiler_request():
+    titiler_client = Mock()
+    titiler_client.get_offset_tile = AsyncMock(
+        return_value=np.zeros((512, 512, 1), dtype="uint8")
+    )
+    client = CloudRunInferenceClient(
+        url="",
+        titiler_client=titiler_client,
+        scene_id="scene",
+        tileset_envelope_bounds=[-180.0, 61.0, -178.5, 62.9],
+        image_hw_pixels=(512, 512),
+        layers=[get_mock_layer("VV")],
+        scale=2,
+        model_dict={},
+        lon_offset=360.0,
+    )
+
+    asyncio.run(client.fetch_and_process_image((-180.0, 61.0, -179.25, 61.35)))
+
+    request = titiler_client.get_offset_tile.call_args
+    assert request.args == ("scene", 180.0, 61.0, 180.75, 61.35)
 
 
 @pytest.fixture

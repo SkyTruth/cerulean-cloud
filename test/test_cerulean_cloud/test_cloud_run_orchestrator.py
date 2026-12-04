@@ -2,22 +2,30 @@ import json
 import math
 import os
 import sys
+import weakref
 from base64 import b64decode
 from datetime import date, datetime
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import geojson
 import geopandas as gpd
 import git
 import httpx
+import numpy as np
 import pytest
 import rasterio
+import torch
+from geoalchemy2.shape import to_shape
+from global_land_mask import globe
 from rasterio.io import MemoryFile
 from rasterio.plot import reshape_as_image
-from shapely.geometry import LineString, MultiPolygon, Polygon, box, mapping
+from shapely.geometry import LineString, MultiPolygon, Polygon, box, mapping, shape
 
 import cerulean_cloud
 import cerulean_cloud.cloud_run_orchestrator.handler as orchestrator_handler
+import cerulean_cloud.database_client as database_client
+from cerulean_cloud import database_schema
 from cerulean_cloud.cloud_run_infer.schema import (
     InferenceResult,
     InferenceResultStack,
@@ -33,7 +41,7 @@ from cerulean_cloud.cloud_run_orchestrator.handler import (
     offset_group_shape_from_base_tiles,
 )
 from cerulean_cloud.cloud_run_orchestrator.schema import OrchestratorInput
-from cerulean_cloud.models import BaseModel, b64_image_to_array
+from cerulean_cloud.models import BaseModel, FASTAIUNETModel, b64_image_to_array
 from cerulean_cloud.roda_sentinelhub_client import RodaSentinelHubClient
 from cerulean_cloud.tiling import TMS, offset_bounds_from_base_tiles
 from cerulean_cloud.titiler_client import TitilerClient
@@ -197,6 +205,102 @@ async def test_orchestrator(
     assert len(res.classification["features"]) > 1
 
 
+@pytest.mark.asyncio
+async def test_orchestrate_releases_each_tileset_before_fetching_the_next(
+    monkeypatch, fixture_titiler_client, fixture_roda_sentinelhub_client
+):
+    db = MagicMock(spec=orchestrator_handler.DatabaseClient)
+    db.__aenter__.return_value = db
+    db.session = MagicMock()
+    db.get_db_model.return_value = database_schema.Model(
+        type="FASTAIUNET", layers=["VV"], tile_width_px=512, zoom_level=9, scale=2
+    )
+    db.get_aoi_access_configs.return_value = []
+    db.deactivate_stale_slicks_from_scene_id.return_value = 0
+    monkeypatch.setattr(orchestrator_handler, "DatabaseClient", lambda _: db)
+    monkeypatch.setattr(fixture_titiler_client, "get_bounds", mock_get_bounds)
+    monkeypatch.setattr(fixture_titiler_client, "get_statistics", mock_get_statistics)
+    monkeypatch.setattr(
+        fixture_roda_sentinelhub_client, "get_product_info", mock_get_product_info
+    )
+
+    class TileResult:
+        pass
+
+    live_results = weakref.WeakSet()
+    stitched = []
+
+    async def infer(bounds):
+        assert not live_results
+        # Tiles are widened in longitude to be square on the ground (scene is at 44.3 N).
+        for minx, miny, maxx, maxy in bounds:
+            assert (maxx - minx) * math.cos(math.radians(44.2866)) == pytest.approx(
+                maxy - miny
+            )
+        results = [TileResult() for _ in bounds]
+        live_results.update(results)
+        return results
+
+    def stitch(results, bounds):
+        assert len(results) == len(bounds) > 0
+        assert set(results) == set(live_results)
+        features = geojson.FeatureCollection([])
+        stitched.append(features)
+        return features
+
+    def ensemble(features, min_overlaps_to_keep):
+        assert len(stitched) == 3
+        assert all(a is b for a, b in zip(features, stitched, strict=True))
+        assert not live_results
+        return geojson.FeatureCollection([])
+
+    monkeypatch.setattr(
+        orchestrator_handler,
+        "CloudRunInferenceClient",
+        lambda **_: SimpleNamespace(run_parallel_inference=infer),
+    )
+    monkeypatch.setattr(
+        orchestrator_handler,
+        "get_model",
+        lambda _: SimpleNamespace(
+            postprocess_tileset=stitch, nms_feature_reduction=ensemble
+        ),
+    )
+    result = await _orchestrate(
+        OrchestratorInput(scene_id=S1_ID),
+        TMS,
+        fixture_titiler_client,
+        fixture_roda_sentinelhub_client,
+        None,
+    )
+    assert result.status == "Success"
+
+
+def test_unet_stitch_places_tiles_and_releases_their_payloads():
+    model = FASTAIUNETModel(model_dict={"cls_map": {}})
+    # 1-degree tiles of 2 px; the last overlaps the first two and is stitched last.
+    bounds = [[0, 0, 1, 1], [1, 0, 2, 1], [0, 1, 1, 2], [0.5, 0, 1.5, 1]]
+    results = [
+        InferenceResultStack(
+            stack=[
+                InferenceResult(
+                    json_data=model.serialize(torch.full((1, 2, 2), float(value)))
+                )
+            ]
+        )
+        for value in (1, 2, 3, 4)
+    ]
+    results.insert(2, InferenceResultStack(stack=[]))  # a tile without data
+    bounds.insert(2, [5, 5, 6, 6])
+
+    scene, transform = model.stitch(results, [[b] for b in bounds])
+
+    assert scene.tolist() == [[[3, 3, 0, 0], [3, 3, 0, 0], [1, 4, 4, 2], [1, 4, 4, 2]]]
+    assert transform * (0, 0) == (0, 2) and transform * (4, 4) == (2, 0)
+    # Each payload is 5.6 MB in production and the orchestrator is done with it.
+    assert all(result.json_data == "" for stack in results for result in stack.stack)
+
+
 def test_from_tiles_get_offset_shape():
     bounds = [32.989094, 43.338009, 36.540836, 45.235191]
     base_tiles = list(TMS.tiles(*bounds, [9], truncate=False))
@@ -217,6 +321,26 @@ def test_from_bounds_get_offset_bounds():
             45.5273437500000568,
         ]
     )
+
+
+def test_packed_ocean_mask_matches_original_grid():
+    with np.load(globe._mask_filename) as dataset:
+        original = dataset["mask"]
+    packed = globe._mask.bits
+    assert packed.nbytes * 8 == original.nbytes
+    # Compare every cell without allocating another full-size mask.
+    for start in range(0, original.shape[0], 128):
+        rows = slice(start, start + 128)
+        np.testing.assert_array_equal(
+            np.unpackbits(packed[rows], axis=1, bitorder="little"), original[rows]
+        )
+
+    rng = np.random.default_rng(0)
+    lat = np.r_[rng.uniform(-90, 90, 2000), -90, 90]
+    lon = np.r_[rng.uniform(-180, 180, 2000), -180, 180]
+    expected = original[globe.lat_to_index(lat), globe.lon_to_index(lon)]
+    np.testing.assert_array_equal(globe.is_ocean(lat, lon), expected)
+    np.testing.assert_array_equal(globe.is_land(lat, lon), ~expected)
 
 
 def test_is_tile_over_water():
@@ -263,6 +387,243 @@ def test_is_tile_over_water():
 
     offset_bounds_over_water = [b for b in offset_tiles_bounds if is_tile_over_water(b)]
     assert len(offset_bounds_over_water) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bounds, expected_groups",
+    [
+        (
+            [
+                175.38292995222957,
+                61.06949078480844,
+                -179.34123633603335,
+                62.88226850489882,
+            ],
+            2,
+        ),
+        ([32.989094, 43.338009, 36.540836, 45.235191], 1),
+    ],
+    ids=["antimeridian", "ordinary"],
+)
+async def test_orchestrator_keeps_inference_regions_compact(
+    monkeypatch, bounds, expected_groups
+):
+    model_config = {
+        "zoom_level": 9,
+        "scale": 2,
+        "tile_width_px": 512,
+        "layers": ["VV"],
+        "type": "MASKRCNN",
+    }
+    db_model = SimpleNamespace(
+        **model_config,
+        __table__=SimpleNamespace(
+            columns=[SimpleNamespace(name=name) for name in model_config]
+        ),
+    )
+    db_client = MagicMock()
+    db_client.__aenter__.return_value = db_client
+    for method, value in {
+        "get_db_model": db_model,
+        "get_cls_subtree_ids": {},
+        "get_trigger": None,
+        "get_layer": SimpleNamespace(short_name="VV"),
+        "get_or_insert_sentinel1_grd": SimpleNamespace(
+            start_time=datetime(2023, 7, 26), scene_id=S1_ID
+        ),
+        "deactivate_stale_slicks_from_scene_id": 0,
+        "add_orchestrator": SimpleNamespace(id=1),
+        "get_aoi_access_configs": [{"short_name": "EEZ"}],
+        "add_slick": SimpleNamespace(id=1),
+        "insert_slick_to_aoi_from_dataframe": 0,
+    }.items():
+        setattr(db_client, method, AsyncMock(return_value=value))
+    monkeypatch.setattr(orchestrator_handler, "DatabaseClient", lambda _: db_client)
+
+    db_client.session.flush = AsyncMock()
+
+    async def match_region(scene_bounds, scene_time, slicks):
+        west, _, east, _ = scene_bounds
+        assert 0 < east - west < 10
+        assert all(west <= geom.centroid.x <= east for geom in slicks.geometry)
+        return [{"EEZ": []} for _ in slicks.geometry]
+
+    accessor = SimpleNamespace(
+        short_name="EEZ",
+        dataset_version="test",
+        dataset_gs_uri=None,
+        matches_for_scene=AsyncMock(side_effect=match_region),
+    )
+    monkeypatch.setattr(
+        orchestrator_handler, "build_aoi_accessor", lambda *args, **kwargs: accessor
+    )
+    clients = []
+    inferred_tilesets = []
+
+    class InferenceClient:
+        def __init__(self, **kwargs):
+            self.envelope = kwargs["tileset_envelope_bounds"]
+            west, _, east, _ = self.envelope
+            assert -180 <= west < east <= 180
+            assert east - west < 10
+            assert kwargs["image_hw_pixels"][1] < 10_000
+            # The reader holds the part of a dateline scene east of 180 at lon + 360.
+            assert kwargs["lon_offset"] == (
+                360 if west < 0 < expected_groups - 1 else 0
+            )
+            self.px_per_degree = [
+                n / (self.envelope[i + 2] - self.envelope[i])
+                for i, n in zip((1, 0), kwargs["image_hw_pixels"])
+            ]
+            clients.append(self)
+
+        async def run_parallel_inference(self, tileset):
+            assert len(tileset) < 150
+            for tile_bounds in tileset:
+                assert box(*self.envelope).covers(box(*tile_bounds))
+                # Auxiliary rasters hold 512 px per window in each direction.
+                west, south, east, north = tile_bounds
+                assert (north - south) * self.px_per_degree[0] == pytest.approx(
+                    512, abs=0.5
+                )
+                assert (east - west) * self.px_per_degree[1] == pytest.approx(
+                    512, abs=0.5
+                )
+            inferred_tilesets.append(tileset)
+            return [InferenceResultStack(stack=[]) for _ in tileset]
+
+    monkeypatch.setattr(
+        orchestrator_handler, "CloudRunInferenceClient", InferenceClient
+    )
+
+    def postprocess(results, nested_bounds):
+        tile_bounds = [b[0] for b in nested_bounds]
+        assert len(results) == len(tile_bounds)
+        envelope = group_bounds_from_list_of_bounds(tile_bounds)
+        assert envelope[2] - envelope[0] < 10
+        west, south, east, north = envelope
+        x, y = (west + east) / 2, (south + north) / 2
+        # Where the region touches the antimeridian, put the slick within 1 km of it.
+        x = 179.985 if east > 179.99 else -179.995 if west < -179.99 else x
+        return geojson.FeatureCollection(
+            [
+                geojson.Feature(
+                    geometry=mapping(box(x, y, x + 0.01, y + 0.01)),
+                    properties={"inf_idx": 1, "machine_confidence": 0.9},
+                )
+            ]
+        )
+
+    model = MagicMock()
+    model.postprocess_tileset.side_effect = postprocess
+    model.nms_feature_reduction.side_effect = lambda features, **_: (
+        geojson.FeatureCollection([f for fc in features for f in fc["features"]])
+    )
+    monkeypatch.setattr(orchestrator_handler, "get_model", lambda _: model)
+    monkeypatch.setattr(
+        orchestrator_handler,
+        "get_landmask_gdf",
+        # Land at the scene's latitudes, far from it in longitude.
+        lambda: gpd.GeoDataFrame(geometry=[box(-10, -90, 10, 90)], crs="EPSG:4326"),
+    )
+    monkeypatch.setattr(
+        orchestrator_handler, "get_sea_ice_mask", lambda _: (None, None)
+    )
+    monkeypatch.setattr(
+        orchestrator_handler, "calculate_centerlines", lambda *_: ({}, 1.0)
+    )
+    monkeypatch.setattr(orchestrator_handler, "add_to_asa_queue", MagicMock())
+    titiler = MagicMock()
+    titiler.get_bounds = AsyncMock(return_value=bounds)
+    titiler.get_statistics = AsyncMock(return_value={})
+    roda = SimpleNamespace(get_product_info=AsyncMock(return_value={}))
+
+    result = await _orchestrate(
+        OrchestratorInput(scene_id=S1_ID), TMS, titiler, roda, None
+    )
+
+    assert result.status == "Success"
+    assert accessor.matches_for_scene.await_count == expected_groups
+    assert len(clients) == expected_groups
+    assert len(inferred_tilesets) == expected_groups * 3
+    assert model.postprocess_tileset.call_count == expected_groups * 3
+    assert model.nms_feature_reduction.call_count == expected_groups
+    saved_geometries = [
+        shape(call.args[2]) for call in db_client.add_slick.call_args_list
+    ]
+    assert len(saved_geometries) == expected_groups * 3
+    assert all(g.bounds[2] - g.bounds[0] < 0.02 for g in saved_geometries)
+    if expected_groups == 2:
+        assert any(g.bounds[0] < -179.99 for g in saved_geometries)
+        assert any(g.bounds[2] > 179.99 for g in saved_geometries)
+    assert db_client.add_orchestrator.return_value.success is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bounds, land_filter_error",
+    [
+        ([-180.0, 61.0, 180.0, 62.0], None),
+        ([32.989094, 43.338009, 36.540836, 45.235191], ValueError("latitude > 90")),
+    ],
+    ids=["unsplit-antimeridian-bounds", "land-filter-error"],
+)
+async def test_orchestrator_returns_a_status_before_any_database_write(
+    monkeypatch, bounds, land_filter_error
+):
+    model_config = {"zoom_level": 9, "scale": 2, "tile_width_px": 512}
+    db_model = SimpleNamespace(
+        **model_config,
+        __table__=SimpleNamespace(
+            columns=[SimpleNamespace(name=name) for name in model_config]
+        ),
+    )
+    db_client = MagicMock()
+    db_client.__aenter__.return_value = db_client
+    db_client.get_db_model = AsyncMock(return_value=db_model)
+    monkeypatch.setattr(orchestrator_handler, "DatabaseClient", lambda _: db_client)
+    water = MagicMock(side_effect=land_filter_error, return_value=True)
+    monkeypatch.setattr(orchestrator_handler, "is_tile_over_water", water)
+    titiler = MagicMock()
+    titiler.get_bounds = AsyncMock(return_value=bounds)
+    titiler.get_statistics = AsyncMock(return_value={})
+    roda = SimpleNamespace(get_product_info=AsyncMock(return_value={}))
+
+    result = await _orchestrate(
+        OrchestratorInput(scene_id=S1_ID), TMS, titiler, roda, None
+    )
+
+    assert result.status != "Success"
+    assert water.call_count == (1 if land_filter_error else 0)
+    db_client.get_or_insert_sentinel1_grd.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_footprint_split_at_the_antimeridian_is_stored_whole(monkeypatch):
+    west, east = box(175.4, 61.1, 180.0, 62.9), box(-180.0, 61.1, -179.3, 62.5)
+    scene_info = {
+        "footprint": mapping(MultiPolygon([west, east])),
+        "absoluteOrbitNumber": 49598,
+        "mode": "IW",
+        "polarization": "DV",
+        "sciHubIngestion": "2023-07-26T20:28:27.549Z",
+        "startTime": "2023-07-26T18:33:02",
+        "stopTime": "2023-07-26T18:33:27",
+    }
+    insert = AsyncMock()
+    monkeypatch.setattr(database_client, "get", AsyncMock(return_value=None))
+    monkeypatch.setattr(database_client, "insert", insert)
+    client = database_client.DatabaseClient(engine=None)
+    client.session = None
+
+    await client.get_or_insert_sentinel1_grd(S1_ID, scene_info, "url")
+
+    footprint = to_shape(insert.call_args.kwargs["geometry"])
+    assert footprint.geom_type == "Polygon"
+    # Longitudes run past +180; PostGIS wraps them on the way into the geography column.
+    assert footprint.bounds == pytest.approx((175.4, 61.1, 180.7, 62.9))
+    assert footprint.area == pytest.approx(west.area + east.area)
 
 
 def custom_response(url, data, timeout):
