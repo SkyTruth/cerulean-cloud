@@ -100,7 +100,16 @@ async def get_processed_scene_ids(scene_ids):
     """Find scenes with any successful inference run in this stack's database."""
     if not scene_ids:
         return set()
-    conn = await asyncpg.connect(os.environ["DB_URL"], timeout=30, command_timeout=30)
+    for attempt in range(3):
+        try:
+            conn = await asyncpg.connect(
+                os.environ["DB_URL"], timeout=30, command_timeout=30
+            )
+            break
+        except (OSError, asyncpg.PostgresConnectionError):
+            if attempt == 2:
+                raise
+            await asyncio.sleep(2**attempt)
     try:
         rows = await conn.fetch(
             """

@@ -1034,6 +1034,23 @@ async def test_processed_lookup_closes_connection_on_success_and_failure(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("failures", [2, 3])
+async def test_processed_lookup_retries_a_reset_connection(monkeypatch, failures):
+    connection = AsyncMock()
+    connection.fetch.return_value = [{"scene_id": "completed"}]
+    monkeypatch.setenv("DB_URL", "postgresql://test-db")
+    connect = AsyncMock(side_effect=[ConnectionResetError()] * failures + [connection])
+    monkeypatch.setattr(historical.asyncpg, "connect", connect)
+    monkeypatch.setattr(historical.asyncio, "sleep", AsyncMock())
+    if failures == 3:
+        with pytest.raises(ConnectionResetError):
+            await historical.get_processed_scene_ids(["completed"])
+    else:
+        assert await historical.get_processed_scene_ids(["completed"]) == {"completed"}
+    assert connect.await_count == 3
+
+
+@pytest.mark.asyncio
 async def test_processed_lookup_requires_any_successful_run(postgresql, monkeypatch):
     # Exercise the real query on local PostgreSQL; inference output is not needed.
     url = (
