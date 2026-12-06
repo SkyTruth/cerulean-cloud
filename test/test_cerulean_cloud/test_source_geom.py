@@ -136,3 +136,99 @@ def test_additive_source_geom(geometry_db):
         {"type": "FeatureCollection", "features": []},
         "review",
     )
+
+
+@pytest.mark.asyncio
+async def test_asa_dual_writes_geometry(geometry_db):
+    from cerulean_cloud.database_client import DatabaseClient, get_engine
+
+    db, _, url = geometry_db
+    db.execute("""
+        INSERT INTO source (id,type,ext_id)
+        SELECT id+100,id,short_name FROM source_type WHERE short_name IN ('INFRA','DARK','NATURAL')
+    """)
+    db.commit()
+    engine = get_engine(url.set(drivername="postgresql+asyncpg"))
+    point = point_fc({})
+    vessel = point_fc(
+        {"timestamp": "2026-01-01T00:00:00", "extrapolated": False, "ssvid": "123"},
+        "first",
+    )
+    match = dict(
+        source=1,
+        active=True,
+        rank=1,
+        collated_score=0.5,
+        coincidence_score=0.5,
+        geojson_fc=vessel,
+        geometry="LINESTRING(1 2,3 4)",
+    )
+    try:
+        async with DatabaseClient(engine) as client:
+            async with client.session.begin():
+                for slick in (1, 2):
+                    await client.insert_slick_to_source(
+                        scene_id=1, slick=slick, **match
+                    )
+                for source, kind in db.execute(
+                    "SELECT s.id,t.short_name FROM source s JOIN source_type t ON t.id=s.type WHERE s.id>100"
+                ):
+                    await client.insert_slick_to_source(
+                        scene_id=None if kind == "NATURAL" else 1,
+                        slick=1,
+                        **(
+                            match
+                            | {
+                                "source": source,
+                                "geometry": "POINT(1 2)",
+                                "geojson_fc": point,
+                            }
+                        ),
+                    )
+            rows = db.execute("""SELECT a.source_geom_id, a.geojson_fc::jsonb, public.source_geom_geojson(g),
+                ST_AsEWKB(a.geometry::geometry)=ST_AsEWKB(g.geometry::geometry), a.hitl_notes
+                FROM slick_to_source a JOIN source_geom g ON g.id=a.source_geom_id
+                WHERE a.source=1 ORDER BY a.slick""").fetchall()
+            assert len(rows) == 2 and rows[0][0] == rows[1][0]
+            assert rows[0][1:] == (vessel, vessel, True, "review")
+            assert db.execute("""SELECT t.short_name,a.source_geom_id IS NOT NULL,a.geojson_fc::jsonb
+                FROM slick_to_source a JOIN source s ON s.id=a.source JOIN source_type t ON t.id=s.type
+                WHERE s.id>100 ORDER BY t.short_name""").fetchall() == [
+                ("DARK", True, point),
+                ("INFRA", True, point),
+                ("NATURAL", False, point),
+            ]
+            edited = point_fc(
+                {
+                    "timestamp": "2026-01-01T00:00:00",
+                    "extrapolated": True,
+                    "ssvid": "123",
+                },
+                "first",
+            )
+            async with client.session.begin():
+                for _ in range(2):
+                    await client.insert_slick_to_source(
+                        scene_id=1,
+                        slick=2,
+                        **(match | {"geojson_fc": edited, "rank": 2}),
+                    )
+            assert db.execute(
+                """SELECT a.source_geom_id<>%s, a.rank, d.geojson_fc, public.source_geom_geojson(g)
+                FROM slick_to_source a JOIN source_geom g ON g.id=a.source_geom_id
+                JOIN slick_source_display d ON d.id=a.id WHERE a.slick=2 AND a.source=1""",
+                (rows[0][0],),
+            ).fetchone() == (True, 2, edited, edited)
+            # A rejected match also rolls back a newly proposed geometry.
+            with pytest.raises(sa.exc.IntegrityError):
+                async with client.session.begin():
+                    await client.insert_slick_to_source(
+                        scene_id=1,
+                        slick=-1,
+                        **(match | {"geometry": "LINESTRING(1 2,5 6)"}),
+                    )
+            assert db.execute(
+                "SELECT count(*) FROM source_geom WHERE source_id=1"
+            ).fetchone() == (2,)
+    finally:
+        await engine.dispose()

@@ -9,7 +9,8 @@ from geoalchemy2.shape import from_shape
 from shapely.affinity import translate
 from shapely.geometry import MultiPolygon, Polygon, base, box, shape
 from shapely.ops import unary_union
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, cast, func, literal, or_, select, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
@@ -320,8 +321,19 @@ class DatabaseClient:
         await self.session.flush()
         return source
 
-    async def insert_slick_to_source(self, **kwargs):
-        """Insert a new slick_to_source, or update it if it already exists."""
+    async def insert_slick_to_source(self, *, scene_id: Optional[int] = None, **kwargs):
+        """Save the match and both geometry representations in the same upsert."""
+        if scene_id is not None:
+            # Share the bound payloads so a large FeatureCollection is sent only once.
+            geometry = literal(kwargs["geometry"], type_=db.SlickToSource.geometry.type)
+            fc = literal(kwargs["geojson_fc"], type_=db.SlickToSource.geojson_fc.type)
+            kwargs.update(
+                geometry=geometry,
+                geojson_fc=fc,
+                source_geom_id=func.public.get_or_create_source_geom(
+                    kwargs["source"], scene_id, geometry, cast(fc, JSONB)
+                ),
+            )
         insert_stmt = pg_insert(db.SlickToSource.__table__).values(**kwargs)
         upsert_stmt = insert_stmt.on_conflict_do_update(
             index_elements=["slick", "source"],
@@ -332,6 +344,7 @@ class DatabaseClient:
                 "coincidence_score": insert_stmt.excluded.coincidence_score,
                 "collated_score": insert_stmt.excluded.collated_score,
                 "rank": insert_stmt.excluded.rank,
+                "source_geom_id": insert_stmt.excluded.source_geom_id,
                 "geojson_fc": insert_stmt.excluded.geojson_fc,
                 "geometry": insert_stmt.excluded.geometry,
             },

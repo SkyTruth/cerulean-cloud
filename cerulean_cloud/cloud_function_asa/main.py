@@ -810,7 +810,12 @@ async def handle_asa_request(request):
                                             )
                                         )
 
+                                        # Vessel, infrastructure, and dark matches have scene geometry.
                                         await db_client.insert_slick_to_source(
+                                            scene_id=s1_scene.id
+                                            if s1_scene is not None
+                                            and source.type in (1, 2, 3)
+                                            else None,
                                             source=source.id,
                                             slick=slick.id,
                                             active=True,
