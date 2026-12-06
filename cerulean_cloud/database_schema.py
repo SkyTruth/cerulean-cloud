@@ -23,7 +23,9 @@ from sqlalchemy import (
     DateTime,
     Double,
     ForeignKeyConstraint,
+    Identity,
     Integer,
+    LargeBinary,
     PrimaryKeyConstraint,
     String,
     Table,
@@ -31,7 +33,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import BIT, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -237,6 +239,9 @@ class Sentinel1Grd(Base):
 
     orchestrator_run: Mapped[list["OrchestratorRun"]] = relationship(
         "OrchestratorRun", back_populates="sentinel1_grd_"
+    )
+    source_geom: Mapped[list["SourceGeom"]] = relationship(
+        "SourceGeom", back_populates="scene"
     )
 
 
@@ -957,6 +962,9 @@ class Source(Base):
     source_type: Mapped["SourceType"] = relationship(
         "SourceType", back_populates="source"
     )
+    source_geom: Mapped[list["SourceGeom"]] = relationship(
+        "SourceGeom", back_populates="source"
+    )
     slick_to_source: Mapped[list["SlickToSource"]] = relationship(
         "SlickToSource", back_populates="source_"
     )
@@ -1340,6 +1348,81 @@ class SourceDark(Source):
     detection_probability: Mapped[Optional[float]] = mapped_column(Double(53))
 
 
+class SourceGeom(Base):
+    __tablename__ = "source_geom"
+    __table_args__ = (
+        CheckConstraint(
+            "original_fc IS NOT NULL AND num_nonnulls(display_points, display_times, extrapolated, ssvid, feature_ids) = 0 OR original_fc IS NULL AND geometrytype(geometry::geometry) = 'POINT'::text AND num_nonnulls(display_points, display_times, extrapolated, ssvid, feature_ids) = 0 OR original_fc IS NULL AND geometrytype(geometry::geometry) = 'LINESTRING'::text AND display_times IS NOT NULL AND extrapolated IS NOT NULL AND ssvid IS NOT NULL AND cardinality(display_times) = length(extrapolated::\"bit\") AND (feature_ids IS NULL OR cardinality(feature_ids) = cardinality(display_times))",
+            name="source_geom_payload",
+        ),
+        ForeignKeyConstraint(
+            ["scene_id"], ["sentinel1_grd.id"], name="source_geom_scene_id_fkey"
+        ),
+        ForeignKeyConstraint(
+            ["source_id"], ["source.id"], name="source_geom_source_id_fkey"
+        ),
+        PrimaryKeyConstraint("id", name="source_geom_pkey"),
+        UniqueConstraint("id", "source_id", name="source_geom_id_source_id_key"),
+        UniqueConstraint(
+            "source_id",
+            "scene_id",
+            "fingerprint",
+            name="source_geom_source_id_scene_id_fingerprint_key",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger,
+        Identity(
+            always=True,
+            start=1,
+            increment=1,
+            minvalue=1,
+            maxvalue=9223372036854775807,
+            cycle=False,
+            cache=1,
+        ),
+        primary_key=True,
+        autoincrement=True,
+    )
+    source_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    scene_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    fingerprint: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    geometry: Mapped[Any] = mapped_column(
+        Geography(
+            srid=4326,
+            dimension=2,
+            spatial_index=False,
+            from_text="ST_GeogFromText",
+            name="geography",
+            nullable=False,
+        ),
+        nullable=False,
+    )
+    display_points: Mapped[Optional[Any]] = mapped_column(
+        Geometry(
+            "MULTIPOINT", 4326, 2, False, from_text="ST_GeomFromEWKT", name="geometry"
+        )
+    )
+    display_times: Mapped[Optional[list[datetime.datetime]]] = mapped_column(
+        ARRAY(DateTime())
+    )
+    extrapolated: Mapped[Optional[Any]] = mapped_column(BIT(varying=True))
+    ssvid: Mapped[Optional[dict]] = mapped_column(JSONB)
+    feature_ids: Mapped[Optional[list[str]]] = mapped_column(ARRAY(Text()))
+    original_fc: Mapped[Optional[dict]] = mapped_column(JSONB)
+
+    scene: Mapped["Sentinel1Grd"] = relationship(
+        "Sentinel1Grd", back_populates="source_geom"
+    )
+    source: Mapped["Source"] = relationship("Source", back_populates="source_geom")
+    slick_to_source: Mapped[list["SlickToSource"]] = relationship(
+        "SlickToSource",
+        back_populates="source_geom",
+        foreign_keys="SlickToSource.source_geom_id",
+    )
+
+
 class SourceInfra(Source):
     __tablename__ = "source_infra"
     __table_args__ = (
@@ -1568,6 +1651,11 @@ class SlickToSource(Base):
         ForeignKeyConstraint(
             ["source"], ["source.id"], name="slick_to_source_source_fkey"
         ),
+        ForeignKeyConstraint(
+            ["source_geom_id", "source"],
+            ["source_geom.id", "source_geom.source_id"],
+            name="slick_to_source_geom_fkey",
+        ),
         PrimaryKeyConstraint("id", name="slick_to_source_pkey"),
         UniqueConstraint("slick", "source", name="uq_slick_to_source_slick_source"),
     )
@@ -1601,8 +1689,13 @@ class SlickToSource(Base):
     hitl_time: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime)
     hitl_notes: Mapped[Optional[str]] = mapped_column(Text)
 
+    source_geom_id: Mapped[Optional[int]] = mapped_column(BigInteger)
+
     users: Mapped[Optional["Users"]] = relationship(
         "Users", back_populates="slick_to_source"
     )
     slick_: Mapped["Slick"] = relationship("Slick", back_populates="slick_to_source")
     source_: Mapped["Source"] = relationship("Source", back_populates="slick_to_source")
+    source_geom: Mapped[Optional["SourceGeom"]] = relationship(
+        "SourceGeom", back_populates="slick_to_source", foreign_keys=[source_geom_id]
+    )
