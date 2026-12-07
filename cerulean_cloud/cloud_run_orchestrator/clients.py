@@ -63,6 +63,7 @@ class CloudRunInferenceClient:
         layers: List,
         scale: int,
         model_dict,
+        lon_offset: float = 0.0,
     ):
         """init"""
         self.url = url
@@ -73,6 +74,7 @@ class CloudRunInferenceClient:
         )
         self.scale = scale  # 1=256, 2=512, 3=...
         self.model_dict = model_dict
+        self.lon_offset = lon_offset  # added to the longitudes requested from titiler
 
     async def fetch_and_process_image(
         self, tile_bounds, rescale=(0, 255), num_channels=1
@@ -91,9 +93,13 @@ class CloudRunInferenceClient:
         """
 
         hw = self.scale * 256
+        minx, miny, maxx, maxy = tile_bounds
         img_array = await self.titiler_client.get_offset_tile(
             self.scene_id,
-            *tile_bounds,
+            minx + self.lon_offset,
+            miny,
+            maxx + self.lon_offset,
+            maxy,
             width=hw,
             height=hw,
             rescale=rescale,

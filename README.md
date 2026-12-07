@@ -2,9 +2,9 @@
 ## Introduction
 For most users, we recommend using the [Cerulean web application](https://cerulean.skytruth.org/), which provides a visual interface for exploring the complete set of Cerulean data layers.
 
-For users who want to directly access and download oil slick detection data, we provide programmatic free access to an [OGC compliant API](api.cerulean.skytruth.org). 
+For users who want to directly access and download potential oil slick detection data, we provide programmatic free access to an [OGC compliant API](https://api.cerulean.skytruth.org/).
 
-We strongly recommend interested users to look at our [developer’s guide](https://colab.research.google.com/drive/1SYWIzPH_2NeqvfqcVzY43y1hv1Ug-YoJ#scrollTo=NW_mI607d6Jq) for some examples of how to use the API.
+Start with the [API guide](https://api.cerulean.skytruth.org/guide) for queries, data definitions and interpretation, or [run the example notebook in Colab](https://colab.research.google.com/github/SkyTruth/cerulean-cloud/blob/main/notebooks/Cerulean%20API%20Guide.ipynb). Automated clients can also use the [Cerulean investigation skill](https://api.cerulean.skytruth.org/skills/cerulean-investigation/SKILL.md). All are maintained in this repository alongside the API.
 
 
 # cerulean-cloud
@@ -126,10 +126,8 @@ pytest test/test_cerulean_cloud/test_tiling.py # run only tests in a specific mo
 pytest test/test_cerulean_cloud/test_tiling.py::test_from_base_tiles_create_infer # run only a specific test
 ```
 
-If you get an error while running tests mentioning that `psycopg` is not installed run:
-```sh
-pip install "psycopg[binary]"
-```
+The PostgreSQL fixtures use Psycopg 3, which is included in `requirements-test.txt`.
+
 ### Pulumi
 #### Check available stages
 ```
@@ -284,13 +282,341 @@ for scene_id in SCENES:
 
 The services deployed by cerulean-cloud that DO NOT require this API key are:
 - tipg Cloud Run
-- Historical run Cloud Function
 - Scene relevancy Cloud Function
 
 
+## Historical processing and scene inventory
+
+Historical-run discovers Sentinel-1 scenes through **EODAG's GEODES catalog**.
+The `eodag` selector takes UTC start/end boundaries and an optional GeoJSON
+FeatureCollection region, searches `S1_SAR_GRD` products containing VV
+(SV `VV` or DV `VV VH`), and retains H/M-resolution scenes intersecting the ocean.
+Discovery uses the same low-resolution ocean mask as live scene relevancy, which
+excludes the Caspian Sea.
+Filtering selects whole scenes; it does not clip inference to the requested region.
+Explicit `scene_ids` or the CLI's `scenes` command accept already selected IDs,
+including CSV input.
+Omit `--geometry` for a global search, or pass `--geometry region.geojson` to
+restrict the region. HTTP requests may omit `geometry` or set it to `null`.
+Global runs store `NULL` in the backfill record's geometry column and use the
+same ocean and scene history filters as regional searches.
+Use `--mode EW --mode IW --mode SM` to select multiple acquisition modes, or
+repeat any subset of those choices. Mode values are case-insensitive in the CLI.
+Omitting `--mode` leaves acquisition mode unrestricted. HTTP requests accept a
+nonempty `modes` list, such as `["EW", "IW", "SM"]`, for EODAG discovery.
+Discovery uses the bundled `geodes.yml`, compatible with the pinned EODAG version.
+Public metadata search requires no GEODES key and does not download imagery.
+Catalog URNs are mapped to Sentinel scene names before queueing.
+Discovery splits date-range searches into seven-day windows and starts up to **32
+GEODES requests at once** across windows and pages. The first page gives the total
+for its window. The runner requests 80 products per page and reuses each worker's
+HTTP connection. Set `GEODES_PAGE_WORKERS` to an integer from 1 to 32 to lower
+concurrency when needed.
+
+The runner makes up to three attempts per page for transient errors. On page 1,
+it retries an HTTP 400 only when GEODES returns its known `Runtime error occured`
+response. Other HTTP 400s on page 1 stop the search immediately.
+On a later page advertised by the catalog,
+the runner retries the same request with backoff. It validates
+page sizes, consistent totals, and unique catalog records within each window before
+submitting tasks. A record on a shared date boundary is counted once. A missing
+or repeated page stops submission.
+
+Every path deduplicates IDs. By default, historical runs exclude scenes with any
+`orchestrator_run.success IS TRUE` in the selected stack's database, including in
+previews and dry runs. Failed or unfinished runs and scene metadata alone remain
+eligible. Use `--overwrite` to skip that lookup and include previously processed
+scenes for either date-range discovery or `scenes`. HTTP requests and direct runner
+calls use `"overwrite": true`. The response's `already_processed_scene_count`
+counts excluded scenes and is zero with `--overwrite` because the lookup is skipped.
+Already queued or running scenes are not atomically reserved, so inspect partial
+failures before resubmitting.
+
+The CLI defaults to EODAG discovery, so the `eodag` selector can be omitted.
+Use `scenes` for explicit IDs or a CSV; the explicit `eodag` selector also works.
+Run `python -m scripts.historical_run eodag --help` for discovery options.
+The CLI uses the deployed historical-run endpoint
+by default, with `CERULEAN_API_KEY` and either `HISTORICAL_RUN_URL`/`--url` or
+Pulumi's `historical_run_url` output for the selected `--stage` stack. Use `--local`
+to run the same Python runner directly, with database access and Cloud Tasks
+credentials. All historical submissions default to dry-run processing:
+
+| CLI option | Processing behavior |
+| --- | --- |
+| Omitted | Dry-run |
+| `--dry-run` or `--dry-run=true` | Dry-run |
+| `--dry-run=false` | Inference enabled |
+
+`--dry-run True` and `--dry-run False` also work. The previous `--no-dry-run`
+flag remains an alias for `--dry-run=false`; supplying both options is rejected.
+Dry-run submissions still create backfill records and queue tasks; the
+orchestrator stops before inference. HTTP requests and direct runner calls also
+default to `dry_run: true`; explicitly pass the JSON boolean `false` to process.
+`--list-only` returns IDs without creating triggers or tasks. Combine it with
+`--overwrite` to preview the selection without a database connection. To rerun
+inference, use `--overwrite --dry-run=false`.
+
+```bash
+# Preview a full UTC day locally through EODAG/GEODES.
+python -m scripts.historical_run --local --stage test --env-file notebooks/.env \
+  --date-start 2025-01-01 --date-end 2025-01-02 \
+  --list-only
+
+# Use a local Cloud SQL proxy on port 5434 with the selected stack's credentials.
+python -m scripts.historical_run --local --stage test --env-file notebooks/.env \
+  --db-host 127.0.0.1 --db-port 5434 \
+  --date-start 2025-01-01 --date-end 2025-01-02 \
+  --list-only
+
+# Queue a month of dry-run tasks for the selected modes (the default is dry-run).
+python -m scripts.historical_run --local --stage test --env-file notebooks/.env \
+  --date-start 2025-01-01 --date-end 2025-02-01 \
+  --mode EW --mode IW --mode SM
+
+# Enable inference explicitly for a CSV with a scene_id column.
+python -m scripts.historical_run --local --stage test --env-file notebooks/.env scenes \
+  --csv notebooks/scene_ids.csv --dry-run=false --manual-trigger
+
+# Process 2022 oldest first; tasks become ready at 90% of 3,200 scenes per hour.
+python -m scripts.historical_run --local --stage test --env-file notebooks/.env \
+  --date-start 2022-01-01 --date-end 2023-01-01 --dry-run=false --throughput 3200
+
+# Queue 2021 to start releasing when the 2022 run's schedule ends.
+python -m scripts.historical_run --local --stage test --env-file notebooks/.env \
+  --date-start 2021-01-01 --date-end 2022-01-01 --dry-run=false --throughput 3200 \
+  --release-start <release_end from the 2022 run>
+```
+
+`python scripts/historical_run.py` supports the same options. EODAG uses time
+boundaries: for a day-long search, pass that day's date and the following date.
+Polarization must include VV (SV `VV` or DV `VV VH`), independently of mode
+selection. Only high (`GRDH`) and medium (`GRDM`) resolution scenes are selected;
+full resolution (`GRDF`) is excluded. These resolution, polarization, and ocean
+filters always apply to date-range discovery.
+
+Local `--env-file` loads the notebook's `STACK_SECRETS` configuration.
+`--stage test`, `staging`, and `prod20240903` select its `TEST`, `STAGING`, and
+`PRODUCTION` entries. With `STACK_SECRETS`, project/region default to
+`cerulean-338116`/`europe-west1` (override with `GCPPROJECT`/`GCPREGION`). Pulumi
+creates one historical queue per stack and exports its name as `historical_run_queue`.
+The CLI, notebook, and deployed endpoint select the queue for their stack:
+
+| Stage | Historical queue |
+| --- | --- |
+| TEST | `orchestrator-backlog-test` |
+| STAGING | `orchestrator-backlog-staging` |
+| PROD | `orchestrator-backlog-prod20240903` |
+
+Each queue has its own dispatch limits and can be purged independently. A
+[purge](https://docs.cloud.google.com/tasks/docs/reference/rest/v2/projects.locations.queues/purge)
+applies to all historical runs in that stage's queue and can take up to a minute.
+The earlier shared `orchestrator-backlog` queue can drain tasks submitted before
+this change.
+Missing or inaccessible queues stop submission. Legacy `QUEUE` and
+`HISTORICAL_QUEUE` settings cannot redirect submissions.
+
+Alternatively, export `DB_URL`, `GCPPROJECT`, `GCPREGION`,
+`ORCHESTRATOR_URL`, and `API_KEY` directly. `HISTORICAL_DB_URL` overrides the DB URL
+for a local proxy; `postgresql+asyncpg://` URLs are normalized for asyncpg.
+With `--local`, `--db-host` and `--db-port` override only the corresponding
+connection settings, preserving the selected URL's credentials, database name,
+and other query parameters. Pass these options before the selector or search
+options. They apply after `HISTORICAL_DB_URL` (when set), replacing matching
+`host`/`port` query parameters so a Cloud SQL socket cannot override the explicit
+TCP destination. Without these flags, existing socket and TCP connections keep
+their current behavior. These options are rejected without `--local`.
+Local previews need DB access unless using `--overwrite`. Queueing needs DB
+access for run tracking and Google application default credentials with permission
+to create tasks in the selected stage's queue.
+No queue-list permission or queue-name secret is needed. The local path uses no
+historical-run endpoint or Pulumi lookup once the stage's queue exists.
+
+Local discovery runs once. Each run submits batches of up to 100 tasks through
+Cloud Tasks' `tasks:batchCreate` API with up to **32 operations in flight**. Set
+`HISTORICAL_BATCH_WORKERS` to an integer from 1 to 32 to lower submission concurrency.
+Workers take the oldest acquisition days first within each Monday–Sunday UTC week.
+Once Cloud Tasks confirms every batch for that week, workers move to the next week.
+Batches within a week can finish in any order, and sparse weeks use fewer workers.
+
+Cloud Tasks dispatches ready tasks in no guaranteed order, so a run whose tasks
+are all ready at once can process later weeks before earlier ones.
+`--throughput SCENES_PER_HOUR` (HTTP: `throughput`) staggers when tasks become
+ready. Prod processed about 3,200 scenes per hour in November 2026. Tasks are
+released at 90% of the stated throughput: each batch's `scheduleTime` is the
+release start plus the scenes ahead of it divided by that release rate, so a week
+with twice the scenes gets twice the time. The 10% margin lets each slot drain
+before the next opens and lets the queue catch up after a slowdown, at the cost of
+about 10% more wall-clock time. If real throughput stays below the release rate,
+ready tasks accumulate and the order loosens; to correct the estimate, purge the
+queue and rerun with a new one, since the history check skips completed scenes.
+
+The release starts when submission starts, unless `--release-start` (HTTP:
+`release_start`, ISO 8601, UTC when it has no offset) sets another time. The output
+reports `release_rate`, `release_start`, and `release_end`; passing one run's
+`release_end` as the next run's `--release-start` releases the second run after the
+first. The schedule follows the clock even while the queue is paused. Cloud Tasks
+accepts a `scheduleTime` at most 30 days ahead, so a schedule ending later is
+rejected before any task is created: split the date range. `--list-only` with
+`--throughput` previews the release window.
+
+The local CLI rechecks scene history before each batch by default, with up to four
+of those checks in flight. All batches share one `HISTORICAL_RUN` trigger.
+On a failed or partial batch, the runner stops launching more batches and lets
+in-flight operations finish reporting their outcomes. It does not retry submissions
+automatically. Tasks carry the trigger ID and a 30-minute execution deadline.
+`manual_trigger: true` gives
+source-association tasks run-specific names. Queue submission success does not
+mean inference has completed. Local stdout contains one final JSON object with
+run IDs and totals. Progress and batch confirmations go to stderr.
+
+Local enqueue records the run in the `historical_run` table: selection, dry-run
+setting, redacted command, Git revision, start and end times, confirmed task count,
+success, and error. The row is inserted before discovery, so a killed run keeps a
+`NULL` end time and a missing table stops submission. Failed submissions leave the
+task total unknown (`NULL`). List-only runs create no history row.
+
+HTTP submission and discovery share a 450-second budget from function entry.
+Local batches have separate 450-second queue-submission budgets, with no overall
+function deadline on local discovery. HTTP requests default to dry-run
+when omitted and record a cloud function log link. Local runs print
+progress locally and leave the trigger log link empty.
+
+`notebooks/TriggerOnDemand.ipynb` triggers short scene lists by hand and does not
+use the local runner. Setup reads the selected stack's entry from `STACK_SECRETS`
+in `.env`; rerun it after changing stacks. Scenes come from an explicit list or a
+CSV with an `s1_scene_id` column, and a second CSV in the same format removes
+scenes from the list. The orchestrator cells either post records in batches of 100
+to the stack's scene relevancy function, which adds them to the orchestrator queue
+that daily scenes use, or post each scene straight to the orchestrator's
+`/orchestrate` endpoint with a 0.1-second timeout and errors ignored. With
+`USE_FAKE_FOOTPRINT = True` (the default), scene relevancy records carry a
+placeholder footprint instead of one read from `productInfo.json` in the
+requester-pays `sentinel-s1-l1c` bucket. Neither route checks whether a scene
+already succeeded, so a scene sent twice runs twice, and neither writes a
+`historical_run` row. The ASA cells create one Cloud Task per scene, post each
+scene to the ASA function, or run one VESSEL batch through the stack's paused
+backlog Scheduler job for unfinished, not-yet-queued runs captured since the
+oldest scene in the list. Other cells download GeoTIFFs, list scene IDs by date
+from the AWS Open Data bucket, and send a date range's scenes to scene
+relevancy. Backfills belong in the CLI above, which skips completed scenes, uses
+the stage's historical queue, and records the run.
+
+### Historical run diagnostics
+
+`scripts/historical_run_diagnostics.py` reports how a historical run is going. It
+only reads: the database session is opened read-only, and the GCP calls are lookups.
+
+```sh
+# Latest non-dry-run historical run on the test stack.
+python scripts/historical_run_diagnostics.py --stage test --env-file notebooks/.env
+
+# A specific run, saved as JSON, with the baseline taken from another database.
+python scripts/historical_run_diagnostics.py --stage test --historical-run-id 12 \
+  --baseline-db-url "$PROD_DB_URL" --json run12.json
+
+# Database sections only (no Google credentials needed).
+python scripts/historical_run_diagnostics.py --stage test --skip-gcp
+```
+
+The database URL comes from `--db-url`, then `STACK_SECRETS` (same stage keys as
+`historical_run.py`), then `HISTORICAL_DB_URL` or `DB_URL`. GCP lookups use Google
+application default credentials and `GCPPROJECT`/`GCPREGION` (defaults
+`cerulean-338116`/`europe-west1`). A run is selected by `--historical-run-id` or
+`--trigger-id` (both repeatable); with neither, the latest non-dry-run
+`historical_run` row is used. Queue lookups default to the selected stage's
+historical queue. Use `--queue orchestrator-backlog` to inspect a run submitted
+to the earlier shared queue.
+
+The report covers:
+
+1. **Run**: IDs, scene dates, scenes found by EODAG, tasks queued, the git hash the
+   run was submitted from, submission start.
+2. **Orchestrator**: scenes succeeded, failed, crashed, and in progress, counted per
+   scene because each retry adds an `orchestrator_run` row; queued scenes that never
+   reached the database (antimeridian, no ocean tiles, dry run); backlog queue depth;
+   earliest start and latest end time. Verdict `RUNNING`, `COMPLETE`, or `IDLE` when
+   the queue was not checked.
+3. **ASA**: queue depth, slicks reached and pending, source associations by type,
+   and slicks reached with no source. ASA records no run of its own, so a slick
+   counts as reached once its `geometric_slick_potential` is set or it has a source.
+   `STALLED` means the queue is empty while slicks are still pending.
+4. **Runtime**: submission start to the last slick, orchestrator end, or source
+   association; provisional until both verdicts are `COMPLETE`.
+5. **Benchmarks**: slicks per scene and sources per slick against live
+   (`SNS_TOPIC`) scenes from the past year (`--baseline-start`/`--baseline-end`),
+   flagged beyond `--tolerance-pct` (default 50). Baselines under 100 scenes are
+   shown but not graded.
+6. **Bottlenecks**: peak orchestrator, inference, and ASA instance counts against
+   their configured limits, peak database connections against `max_connections`,
+   and peak backlog depth, each with the time of the peak. Cloud Monitoring keeps
+   these metrics for about six weeks, so save `--json` output for the record.
+
+Queue depths can include other runs in the same stage. ASA tasks are narrowed to
+the run by the scene date in the task name when the queue holds 5,000 tasks or fewer.
+
+## ASA batch runs
+
+INFRA source association runs right after inference. VESSEL and DARK run in a daily
+batch at 05:00 UTC. A scene is eligible when its AIS window (through six hours
+after capture) ends on or before the latest date in Global Fishing Watch's
+`segs_activity_daily` table. A second Cloud Scheduler job handles the backlog
+at 30 minutes past each hour. Both jobs POST to the ASA Cloud Function using
+the same authorized service account.
+Each deploy pauses staging's daily job. The backlog job starts paused on every stack.
+
+At 09:45 UTC, after the daily job's last possible retry, the `cf-alerts` function
+reads that job's last attempt and posts to the pipeline alerts Slack channel if it
+failed or the day's run never started.
+
+### What you send
+
+The daily job sends every option at its default:
+
+```json
+{"batch": true, "lookback_days": 32, "pivot": null, "retry_incomplete": false}
+```
+
+A one-off run reaching older scenes changes some of them, for example:
+
+```json
+{"batch": true, "lookback_days": 1500, "pivot": "2024-06-01", "retry_incomplete": true}
+```
+
+| Field | Meaning |
+|---|---|
+| `batch` | Required, `true`: a batch run, not a single scene. |
+| `lookback_days` | Whole days back from now to look for scenes. Default 32, the daily run. Above 32 makes a one-off run and allows a `pivot`. |
+| `pivot` | A UTC date, `"YYYY-MM-DD"`. The run lines up scenes oldest to newest, starts at that date's midnight, goes forward, then wraps around to the oldest. It must fall between the lookback start and the latest eligible capture date. Default: a random start. |
+| `retry_incomplete` | Set to `true` to requeue eligible unfinished work immediately, including after a purge. Each force run creates fresh task names, so it can duplicate work still queued or running. With the default `false`, the daily batch waits one hour before retrying and a one-off batch skips previously queued runs. |
+
+A bad value gets HTTP 400 naming the problem, for example
+`pivot must fall from <first date> to <last date>`.
+
+### Working through a backlog
+
+1. Open Cloud Scheduler in project `cerulean-338116`, region `europe-west1`, and
+   select the job whose name starts with `cerulean-cloud-<stack>-cf-asa-backlog-scheduler`.
+2. Check the request body. The default lookback is 2,557 days (about seven years).
+   Choose a lookback longer than 32 days that still covers the oldest intended
+   capture at the expected finish date. Keep `retry_incomplete` false.
+3. Click **Resume** once. Each hourly invocation skips previously queued runs.
+   Each batch considers up to 1,000 runs and limits uncached VESSEL work to 30 AIS dates.
+4. Click **Pause** when you want to stop the hourly runs. Tasks already queued
+   continue processing.
+
+Both jobs take the same database lock before selecting work. A busy hourly job
+skips that tick. The daily job returns HTTP 503 on contention, and Scheduler
+retries failed daily requests up to four times, 30 minutes after each failure. CI
+refreshes Pulumi state and preserves the backlog job's body and pause setting.
+
+The function logs `Created task ...` for each scene queued,
+`Scene <id>: ... failed` for a scene that failed in the batch, and
+`N scenes wait for GFW to publish their AIS` for scenes past GFW's published data.
+Each queued run gets `orchestrator_run.asa_batch_queued_at`.
+
 ## Adding a new Pulumi Stack
 Don't forget to edit the following places:
-- historical_run.py (add the stack name to stage options)
+- Historical-run discovers its URL from the selected stack’s `historical_run_url` output.
 - TODO add other places/steps
 - create a new git branch with the same name
 - copy changes in Git hash 7f1dcda and b55e6c7 (but use more modern yamls as base), commit and push
@@ -337,9 +663,10 @@ Exception: invoke of docker:index/getRegistryImage:getRegistryImage failed: invo
     error: an unhandled error occurred: Program exited with non-zero exit code: 1
 ```
 
-If you want to run tests on the database migrations locally, you can do the following steps:
+The local Compose database uses PostgreSQL 18 with PostGIS and stores its data
+in the `db18-data` volume. To run the database migrations locally:
 1. Launch Docker on your machine
-2. Run 'docker-compose up --build' in the folder where the alembic.ini is
+2. Run `docker compose up --build` in the folder where `alembic.ini` is
 3. Run 'DB_URL=postgresql://user:password@localhost:5432/db alembic upgrade head' (or downgrade base) in the folder where the alembic.ini is (you may have to activate an environment and install dependencies, like tempdbenv)
 4. To connect with pgAdmin, add a new server with these properties:
  - Name: local
@@ -347,6 +674,10 @@ If you want to run tests on the database migrations locally, you can do the foll
  - Port: 5432
  - Username: user
  - Password: password
+
+If you have a container from the old PostgreSQL 14 setup, run
+`docker compose rm --stop --force db` before starting PostgreSQL 18. This
+removes the container and keeps its old data volume.
 
 ## Human in the loop (HITL) workflows using SQL
 
