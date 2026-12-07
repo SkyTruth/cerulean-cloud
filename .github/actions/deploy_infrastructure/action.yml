@@ -113,6 +113,26 @@ runs:
       run: |
         pip install -r requirements.txt && alembic upgrade head
 
+    - name: Provision staff TiPG database reader
+      if: steps.pulumi.outputs.tipg_staff_password_ref != ''
+      shell: bash
+      env:
+        DB_URL: ${{ steps.pulumi.outputs.database_url_alembic }}
+        PASSWORD_REF: ${{ steps.pulumi.outputs.tipg_staff_password_ref }}
+      run: |
+        set -euo pipefail
+        gcloud secrets versions access "$PASSWORD_REF" --out-file=/dev/stdout | python -m scripts.configure_tipg_staff_reader
+
+    - name: Verify staff TiPG access
+      if: steps.pulumi.outputs.cloud_run_tipg_staff_url != ''
+      shell: bash
+      env:
+        TIPG_STAFF_URL: ${{ steps.pulumi.outputs.cloud_run_tipg_staff_url }}
+        KEY_REF: ${{ steps.pulumi.outputs.tipg_staff_key_ref }}
+      run: |
+        set -euo pipefail
+        gcloud secrets versions access "$KEY_REF" --out-file=/dev/stdout | python -m scripts.check_tipg_staff
+
     - name: Verify deployed TiPG guidance
       shell: bash
       env:

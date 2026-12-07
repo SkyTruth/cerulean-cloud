@@ -1,6 +1,7 @@
 """A changed image digest must change TiPG's Cloud Run revision template."""
 
 import importlib.util
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -15,10 +16,27 @@ def _assert_tipg_revision_uses_image_digest(patch, digest):
     sys.path.insert(0, str(root))
     from test.test_stack.conftest import MyMocks
 
-    pulumi.runtime.set_mocks(MyMocks(), project="cerulean-cloud", stack="test")
-    pulumi.runtime.set_all_config(
-        {"gcp:project": "test-project", "gcp:region": "europe-west1"}
-    )
+    class TiPGMocks(MyMocks):
+        def new_resource(self, args):
+            identifier, outputs = super().new_resource(args)
+            if args.typ == "gcp:serviceaccount/account:Account":
+                outputs["email"] = (
+                    f"{outputs['accountId']}@test.iam.gserviceaccount.com"
+                )
+            return identifier, outputs
+
+    pulumi.runtime.set_mocks(TiPGMocks(), project="cerulean-cloud", stack="test")
+    config = {"gcp:project": "test-project", "gcp:region": "europe-west1"}
+    with_staff = digest.startswith("b")
+    if with_staff:
+        config.update(
+            {
+                "tipg-staff:enabled": "true",
+                "tipg-staff:password-version": "2",
+                "tipg-staff:key-version": "3",
+            }
+        )
+    pulumi.runtime.set_all_config(config)
     image_name = "europe-west1-docker.pkg.dev/test-project/images/tipg"
     pinned_image = f"{image_name}@sha256:{digest}"
     patch.setitem(
@@ -59,9 +77,60 @@ def _assert_tipg_revision_uses_image_digest(patch, digest):
         spec.loader.exec_module(module)
 
         def check_template(template):
-            assert template["spec"]["containers"][0]["image"] == pinned_image
+            container = template["spec"]["containers"][0]
+            assert container["image"] == pinned_image
+            assert not container.get("commands")
+            settings = {e["name"]: e["value"] for e in container["envs"]}
+            assert len(json.loads(settings["TIPG_DB_TABLES"])) == 12
+            assert len(json.loads(settings["TIPG_DB_FUNCTIONS"])) == 5
+            assert "public.slick" not in json.loads(settings["TIPG_DB_TABLES"])
+            assert settings["DATABASE_URL"] == "postgresql://test"
+            assert "TIPG_STAFF_KEY" not in settings
 
-        return module.default.template.apply(check_template)
+        public_check = module.default.template.apply(check_template)
+        if not with_staff:
+            assert module.staff_service is None
+            return public_check
+
+        def check_staff(template):
+            container = template["spec"]["containers"][0]
+            assert container["image"] == pinned_image
+            assert container["commands"] == ["python"]
+            assert "cerulean_cloud.cloud_run_tipg.staff:create_app" in container["args"]
+            assert "--factory" in container["args"]
+            settings = {e["name"]: e for e in container["envs"]}
+            assert set(json.loads(settings["TIPG_DB_TABLES"]["value"])) == {
+                f"public.{name}"
+                for name in (
+                    "slick",
+                    "hitl_slick",
+                    "slick_to_source",
+                    "slick_to_aoi",
+                    "source",
+                    "source_vessel",
+                    "source_infra",
+                    "source_dark",
+                    "source_natural",
+                    "orchestrator_run",
+                    "historical_run",
+                    "trigger",
+                )
+            }
+            assert settings["TIPG_DB_FUNCTIONS"]["value"] == "[]"
+            assert settings["DATABASE_URL"]["value"].startswith(
+                "postgresql://cerulean_tipg_staff@/"
+            )
+            for env, suffix, version in (
+                ("TIPG_STAFF_KEY", "key", "3"),
+                ("PGPASSWORD", "db-password", "2"),
+            ):
+                ref = settings[env].value_from.secret_key_ref
+                assert ref.name == f"cerulean-cloud-test-tipg-staff-{suffix}", ref
+                assert ref.key == version, ref
+
+        return pulumi.Output.all(
+            public_check, module.staff_service.template.apply(check_staff)
+        )
 
     check_revision()
 
