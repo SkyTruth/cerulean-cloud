@@ -212,13 +212,16 @@ if staff_config.get_bool("enabled"):
             member=member,
         )
     ]
-    for binding, principal in (
+    key_bindings = [
         (
             "tipg-staff-key-deploy-access",
             "serviceAccount:git-cerulean-cloud@cerulean-338116.iam.gserviceaccount.com",
         ),
         ("cr-tipg-staff-tipg-staff-key-access", member),
-    ):
+    ]
+    for email in staff_config.get_object("key-reader-emails") or []:
+        key_bindings.append((f"tipg-staff-key-access-{email}", f"user:{email}"))
+    for binding, principal in key_bindings:
         dependencies.append(
             gcp.secretmanager.SecretIamMember(
                 construct_name(binding),

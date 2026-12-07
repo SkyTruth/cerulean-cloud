@@ -16,9 +16,21 @@ def _assert_tipg_revision_uses_image_digest(patch, digest):
     sys.path.insert(0, str(root))
     from test.test_stack.conftest import MyMocks
 
+    reader = "analyst@example.org"
+    reader_grants = []
+
     class TiPGMocks(MyMocks):
         def new_resource(self, args):
             identifier, outputs = super().new_resource(args)
+            if outputs.get("member") == f"user:{reader}":
+                reader_grants.append(
+                    (
+                        args.typ,
+                        outputs["project"],
+                        outputs.get("secretId"),
+                        outputs["role"],
+                    )
+                )
             if args.typ == "gcp:serviceaccount/account:Account":
                 outputs["email"] = (
                     f"{outputs['accountId']}@test.iam.gserviceaccount.com"
@@ -38,6 +50,7 @@ def _assert_tipg_revision_uses_image_digest(patch, digest):
     with_staff = digest.startswith("b")
     if with_staff:
         config["tipg-staff:enabled"] = "true"
+    config["tipg-staff:key-reader-emails"] = json.dumps([reader])
     pulumi.runtime.set_all_config(config)
     image_name = "europe-west1-docker.pkg.dev/test-project/images/tipg"
     pinned_image = f"{image_name}@sha256:{digest}"
@@ -130,6 +143,13 @@ def _assert_tipg_revision_uses_image_digest(patch, digest):
         )
 
     check_revision()
+    expected_grant = (
+        "gcp:secretmanager/secretIamMember:SecretIamMember",
+        "test-project",
+        "cerulean-cloud-test-tipg-staff-key",
+        "roles/secretmanager.secretAccessor",
+    )
+    assert reader_grants == ([expected_grant] if with_staff else [])
 
 
 @pytest.mark.parametrize("digest", ["a" * 64, "b" * 64])
