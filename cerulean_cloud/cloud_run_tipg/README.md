@@ -35,7 +35,7 @@ export TIPG_DB_FUNCTIONS='[]'
 
 ## Staff API
 
-The opt-in staff service uses the same image and Cloud SQL database as the public service. Send a bearer key to the staff URL to read the base tables directly, including inactive and not-oil detections in `public.slick`.
+The opt-in staff service uses the same image and Postgres login as the public service. Send a bearer key to the staff URL to read the base tables directly, including inactive and not-oil detections in `public.slick`.
 
 | Purpose | Staff collections in the `public` schema |
 | --- | --- |
@@ -43,15 +43,15 @@ The opt-in staff service uses the same image and Cloud SQL database as the publi
 | Candidate sources | `source`, `source_vessel`, `source_infra`, `source_dark`, `source_natural` |
 | Processing history | `orchestrator_run`, `historical_run`, `trigger` |
 
-One [allowlist](../../stack/tipg_staff_access.py) controls discovery and the reader's table grants. Excluded user and activity tables are `users`, `accounts`, `sessions`, `verifications`, `subscription`, `filter`, `aoi_user` and `hitl_request`. Each approved table includes all its columns, including future additions. Staff can read reviewer IDs, notes, vessel tracks, processing logs, historical-run commands and any slick associations with user-defined AOIs. Use the public URL for the original public catalog.
+The staff [collection allowlist](../../stack/tipg_staff_access.py) controls what TiPG publishes. The shared database login has broader privileges and also runs migrations. The API excludes user and activity tables including `users`, `accounts`, `sessions`, `verifications`, `subscription`, `filter`, `aoi_user` and `hitl_request`. Each approved table includes all its columns, including future additions. Staff can read reviewer IDs, notes, vessel tracks, processing logs, historical-run commands and any slick associations with user-defined AOIs. Use the public URL for the original public catalog.
 
 ### Enable a stack
 
 Set `tipg-staff:enabled` to `"true"` in the stack's configuration. The test stack already enables it. Push the change and run **Test and Deploy** on the feature branch to deploy to test.
 
-The workflow prepares the infrastructure, runs database migrations, provisions the read-only `cerulean_tipg_staff` login, then deploys the staff endpoint. It checks that anonymous access receives `401` and the staff key returns exactly the approved collections. During a repeat deploy the previous revision keeps serving while the database is prepared.
+The workflow prepares the infrastructure, runs database migrations, then deploys the staff endpoint. It checks that anonymous access receives `401` and the staff key returns exactly the approved collections. During a repeat deploy the previous revision keeps serving while migrations run.
 
-Pulumi initializes two Google Secret Manager credentials per stack. The staff key is `cerulean-cloud-<stack>-tipg-staff-key`. The database login uses `cerulean-cloud-<stack>-tipg-staff-db-password`. Each empty secret receives an independent random value. Pulumi records only version references, and subsequent deploys reuse them. If a secret already has a version, initial setup uses the newest version and requires it to be enabled. The GitHub deployment identity needs permission to create secrets and versions, inspect version metadata, and manage their access policies. Pulumi grants the deployment and runtime identities read access on these two secrets.
+Pulumi initializes the staff bearer key in Google Secret Manager as `cerulean-cloud-<stack>-tipg-staff-key`. An empty secret receives a random value. Pulumi records the key's version reference, and subsequent deploys reuse it. If the secret already has a version, initial setup uses the newest version and requires it to be enabled. The GitHub deployment identity needs permission to create the secret and its versions, inspect version metadata, and manage its access policy. Pulumi grants the deployment and staff runtime identities read access to the key.
 
 ### Query, rotate and disable
 
@@ -64,8 +64,8 @@ curl --fail --silent --show-error \
   "${TIPG_STAFF_URL}/collections/public.slick/items?limit=1"
 ```
 
-To rotate a credential, add a new version in Secret Manager and select its numeric version using `tipg-staff:key-version` or `tipg-staff:password-version`. Run the workflow once. For a database password rotation, an older revision can fail to open new connections between the reader update and the new revision becoming ready. Distribute the new bearer key when its revision is ready.
+To rotate the staff key, add a new version in Secret Manager, set `tipg-staff:key-version` to its numeric version, and run the workflow. Distribute the new bearer key when its revision is ready.
 
-To withdraw endpoint access, set `tipg-staff:enabled` to `"false"` and deploy. Secret Manager retains the versions for a later re-enable. For permanent decommissioning, remove any version settings, disable the database login, revoke its grants, and retire the secrets.
+To withdraw endpoint access, set `tipg-staff:enabled` to `"false"` and deploy. Secret Manager retains the staff key for a later re-enable.
 
-The [TiPG integration tests](../../test/test_cerulean_cloud/test_cloud_run_tipg.py) exercise the bearer gate and read-only grants against PostgreSQL with PostGIS. The [Pulumi tests](../../test/test_stack/test_cloud_run_tipg.py) cover public and staff revision configuration.
+The [TiPG integration tests](../../test/test_cerulean_cloud/test_cloud_run_tipg.py) exercise the bearer gate and collection allowlist using a Postgres login that can read the excluded tables. The [Pulumi tests](../../test/test_stack/test_cloud_run_tipg.py) cover public and staff revision configuration.

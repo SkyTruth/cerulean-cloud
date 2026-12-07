@@ -8,7 +8,7 @@ import pulumi_gcp as gcp
 from cloud_run_infer import noauth_iam_policy_data
 from database import instance, sql_instance_url
 from pulumi_command import local
-from tipg_staff_access import READER, STAFF_TABLES
+from tipg_staff_access import STAFF_TABLES
 from utils import construct_name
 
 stack = pulumi.get_stack()
@@ -179,17 +179,15 @@ noauth_iam_policy = gcp.cloudrun.IamPolicy(
 )
 
 staff_config = pulumi.Config("tipg-staff")
-project = pulumi.Config("gcp").require("project")
-
-
-def staff_secret(suffix, version_setting):
-    secret_id = construct_name(f"tipg-staff-{suffix}")
-    version = staff_config.get_int(version_setting)
+staff_service = None
+if staff_config.get_bool("enabled"):
+    project = pulumi.Config("gcp").require("project")
+    secret_id = construct_name("tipg-staff-key")
+    version = staff_config.get_int("key-version")
     if version is not None and version < 1:
-        raise ValueError(f"tipg-staff:{version_setting} must be a positive version")
-    # The command sends fresh bytes directly to Google. Only the version name
-    # comes back into Pulumi state. Existing credentials survive disable/re-enable.
-    resource = local.Command(
+        raise ValueError("tipg-staff:key-version must be a positive version")
+    # Only the bearer key's version name comes back into Pulumi state.
+    key_setup = local.Command(
         secret_id,
         create='cd "$(git rev-parse --show-toplevel)" && python -m scripts.ensure_tipg_staff_secret',
         environment={
@@ -198,31 +196,12 @@ def staff_secret(suffix, version_setting):
             "SECRET_VERSION": str(version) if version else "",
         },
     )
-    ref = resource.stdout.apply(str.strip)
-    gcp.secretmanager.SecretIamMember(
-        construct_name(f"tipg-staff-{suffix}-deploy-access"),
-        project=project,
-        secret_id=secret_id,
-        role="roles/secretmanager.secretAccessor",
-        member="serviceAccount:git-cerulean-cloud@cerulean-338116.iam.gserviceaccount.com",
-        opts=pulumi.ResourceOptions(depends_on=[resource]),
-    )
-    return ref
-
-
-staff_service = None
-staff_enabled = staff_config.get_bool("enabled")
-if staff_enabled or staff_config.get("password-version"):
-    staff_password_ref = staff_secret("db-password", "password-version")
-    pulumi.export("tipg_staff_password_ref", staff_password_ref)
-
-if staff_enabled:
-    staff_key_ref = staff_secret("key", "key-version")
+    staff_key_ref = key_setup.stdout.apply(str.strip)
     pulumi.export("tipg_staff_key_ref", staff_key_ref)
     account = gcp.serviceaccount.Account(
         construct_name("cr-tipg-staff"),
         account_id=f"{stack}-tipg-staff",
-        display_name="Read-only staff Cerulean API",
+        display_name="Staff Cerulean API",
     )
     member = pulumi.Output.concat("serviceAccount:", account.email)
     dependencies = [
@@ -233,16 +212,28 @@ if staff_enabled:
             member=member,
         )
     ]
+    for binding, principal in (
+        (
+            "tipg-staff-key-deploy-access",
+            "serviceAccount:git-cerulean-cloud@cerulean-338116.iam.gserviceaccount.com",
+        ),
+        ("cr-tipg-staff-tipg-staff-key-access", member),
+    ):
+        dependencies.append(
+            gcp.secretmanager.SecretIamMember(
+                construct_name(binding),
+                secret_id=secret_id,
+                project=project,
+                role="roles/secretmanager.secretAccessor",
+                member=principal,
+                opts=pulumi.ResourceOptions(depends_on=[key_setup]),
+            )
+        )
     staff_envs = envs(
         {
             "UVICORN_PORT": "8080",
             "TIPG_NAME": "Cerulean Staff API",
-            "DATABASE_URL": pulumi.Output.concat(
-                f"postgresql://{READER}@/",
-                construct_name("database"),
-                "?host=/cloudsql/",
-                instance.connection_name,
-            ),
+            "DATABASE_URL": sql_instance_url,
             "DB_MAX_CONN_SIZE": "4",
             **catalog_settings,
             "TIPG_DB_SCHEMAS": '["public"]',
@@ -256,34 +247,17 @@ if staff_enabled:
             "TIPG_TABLE_CONFIG__public_slick_to_source__DATETIMECOL": "create_time",
         }
     )
-    for env_name, ref in (
-        ("PGPASSWORD", staff_password_ref),
-        ("TIPG_STAFF_KEY", staff_key_ref),
-    ):
-        # projects/PROJECT/secrets/NAME/versions/NUMBER
-        secret = ref.apply(lambda name: name.split("/")[-3])
-        version = ref.apply(lambda name: name.rsplit("/", 1)[1])
-        dependencies.append(
-            gcp.secretmanager.SecretIamMember(
-                construct_name(
-                    f"cr-tipg-staff-{env_name.lower().replace('_', '-')}-access"
-                ),
-                secret_id=secret,
-                project=project,
-                role="roles/secretmanager.secretAccessor",
-                member=member,
-            )
+    staff_envs.append(
+        gcp.cloudrun.ServiceTemplateSpecContainerEnvArgs(
+            name="TIPG_STAFF_KEY",
+            value_from=gcp.cloudrun.ServiceTemplateSpecContainerEnvValueFromArgs(
+                secret_key_ref=gcp.cloudrun.ServiceTemplateSpecContainerEnvValueFromSecretKeyRefArgs(
+                    name=secret_id,
+                    key=staff_key_ref.apply(lambda ref: ref.rsplit("/", 1)[1]),
+                )
+            ),
         )
-        staff_envs.append(
-            gcp.cloudrun.ServiceTemplateSpecContainerEnvArgs(
-                name=env_name,
-                value_from=gcp.cloudrun.ServiceTemplateSpecContainerEnvValueFromArgs(
-                    secret_key_ref=gcp.cloudrun.ServiceTemplateSpecContainerEnvValueFromSecretKeyRefArgs(
-                        name=secret, key=version
-                    )
-                ),
-            )
-        )
+    )
     staff_service = tipg_service(
         construct_name("cr-tipg-staff"),
         account,

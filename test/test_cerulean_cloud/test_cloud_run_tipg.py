@@ -1,18 +1,15 @@
-"""Public TiPG collections must be explicitly allowlisted."""
+"""Public and staff TiPG collections must be explicitly allowlisted."""
 
 import importlib
 import json
-from contextlib import closing
 from pathlib import Path
 
 import httpx
-import psycopg2
 import pytest
 from alembic import command
 from alembic.config import Config
 
-from scripts.configure_tipg_staff_reader import configure_reader
-from stack.tipg_staff_access import READER, STAFF_TABLES
+from stack.tipg_staff_access import STAFF_TABLES
 
 PRIVATE = (
     "users",
@@ -113,11 +110,11 @@ async def test_staff_auth_precedes_all_routes(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_staff_catalog_with_real_reader(postgresql, monkeypatch):
-    """Serve actual migration-defined tables, exercising the same grants as deployment."""
+async def test_staff_catalog_with_shared_database_login(postgresql, monkeypatch):
+    """Filter collections even when the TiPG login can read every application table."""
     info = postgresql.info
-    db = f"@{info.host}:{info.port}/{info.dbname}"
-    monkeypatch.setenv("DB_URL", f"postgresql://{info.user}{db}")
+    database_url = f"postgresql://{info.user}@{info.host}:{info.port}/{info.dbname}"
+    monkeypatch.setenv("DB_URL", database_url)
     root = Path(__file__).resolve().parents[2]
     command.upgrade(Config(str(root / "alembic.ini")), "3c4693517ef6")
     with postgresql.cursor() as cur:
@@ -141,34 +138,13 @@ async def test_staff_catalog_with_real_reader(postgresql, monkeypatch):
             INSERT INTO source_dark (source_id,geometry) VALUES (3,'POINT(0 0)');
             INSERT INTO source_natural (source_id,geometry) VALUES (4,'POINT(0 0)');
         """)
+        for table in PRIVATE:
+            cur.execute(
+                "SELECT has_table_privilege(%s, 'SELECT')", (f"public.{table}",)
+            )
+            assert cur.fetchone() == (True,), table
     postgresql.commit()
-    with closing(psycopg2.connect(info.dsn)) as admin:
-        configure_reader(admin, "test-password")
-        with admin, admin.cursor() as cur:
-            cur.execute("GRANT SELECT (email) ON public.users TO PUBLIC")
-        with pytest.raises(ValueError, match="users"):
-            configure_reader(admin, "test-password")
-        with admin, admin.cursor() as cur:
-            cur.execute("REVOKE SELECT (email) ON public.users FROM PUBLIC")
-        with admin, admin.cursor() as cur:
-            cur.execute(f"GRANT SELECT ON public.users TO {READER}")
-        configure_reader(admin, "test-password")
-        with admin.cursor() as cur:
-            for table in PRIVATE:
-                cur.execute(
-                    "SELECT has_any_column_privilege(%s,%s,'SELECT')",
-                    (READER, f"public.{table}"),
-                )
-                assert cur.fetchone() == (False,), table
-            for table in STAFF_TABLES:
-                cur.execute(
-                    "SELECT has_table_privilege(%s,%s,'INSERT, UPDATE, DELETE, TRUNCATE')",
-                    (READER, f"public.{table}"),
-                )
-                assert cur.fetchone() == (False,), table
-
-    monkeypatch.setenv("DATABASE_URL", f"postgresql://{READER}{db}")
-    monkeypatch.setenv("PGPASSWORD", "test-password")
+    monkeypatch.setenv("DATABASE_URL", database_url)
     monkeypatch.setenv("TIPG_STAFF_KEY", "staff-test-key")
     monkeypatch.setenv(
         "TIPG_DB_TABLES", json.dumps([f"public.{t}" for t in STAFF_TABLES])
@@ -204,6 +180,8 @@ async def test_staff_catalog_with_real_reader(postgresql, monkeypatch):
                 await client.get(f"/collections/public.{table}/items")
             ).status_code == 404
         path = "/collections/public.slick/items"
+        assert (await client.post(path, json={})).status_code == 405
+        assert (await client.delete(f"{path}/1")).status_code == 405
         features = (
             await client.get(
                 path,

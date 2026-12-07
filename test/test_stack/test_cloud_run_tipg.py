@@ -26,10 +26,10 @@ def _assert_tipg_revision_uses_image_digest(patch, digest):
             if args.typ == "command:local:Command":
                 env = outputs["environment"]
                 assert env["SECRET_VERSION"] == ""
-                num = "2" if env["SECRET_ID"].endswith("db-password") else "3"
+                assert env["SECRET_ID"] == "cerulean-cloud-test-tipg-staff-key"
                 outputs["stdout"] = (
                     f"projects/{env['SECRET_PROJECT']}/secrets/{env['SECRET_ID']}"
-                    f"/versions/{num}\n"
+                    "/versions/3\n"
                 )
             return identifier, outputs
 
@@ -119,16 +119,11 @@ def _assert_tipg_revision_uses_image_digest(patch, digest):
                 )
             }
             assert settings["TIPG_DB_FUNCTIONS"]["value"] == "[]"
-            assert settings["DATABASE_URL"]["value"].startswith(
-                "postgresql://cerulean_tipg_staff@/"
-            )
-            for env, suffix, version in (
-                ("TIPG_STAFF_KEY", "key", "3"),
-                ("PGPASSWORD", "db-password", "2"),
-            ):
-                ref = settings[env].value_from.secret_key_ref
-                assert ref.name == f"cerulean-cloud-test-tipg-staff-{suffix}", ref
-                assert ref.key == version, ref
+            assert settings["DATABASE_URL"]["value"] == "postgresql://test"
+            assert "PGPASSWORD" not in settings
+            ref = settings["TIPG_STAFF_KEY"].value_from.secret_key_ref
+            assert ref.name == "cerulean-cloud-test-tipg-staff-key"
+            assert ref.key == "3"
 
         return pulumi.Output.all(
             public_check, module.staff_service.template.apply(check_staff)

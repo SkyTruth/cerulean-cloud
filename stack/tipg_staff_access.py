@@ -1,6 +1,4 @@
-"""Existing public-schema tables readable through the staff TiPG service."""
-
-READER = "cerulean_tipg_staff"
+"""Public-schema tables published as collections by the staff TiPG service."""
 
 STAFF_TABLES = (
     "slick",

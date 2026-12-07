@@ -98,7 +98,7 @@ runs:
         enabled=$(pulumi config --stack "$STACK" --json | jq -r '."tipg-staff:enabled".value // "false"')
         echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
 
-    - name: Deploy infrastructure and prepare staff credentials
+    - name: Deploy infrastructure and prepare staff API key
       uses: pulumi/actions@v6
       id: pulumi
       env:
@@ -108,7 +108,7 @@ runs:
         pulumi-version: ${{ inputs.pulumi-version }}
         command: up
         stack-name: ${{ inputs.environment }}
-        # Keep any running staff revision until migrations and reader grants succeed.
+        # Start the staff revision against the migrated schema.
         exclude: ${{ steps.staff.outputs.enabled == 'true' && 'urn:pulumi:*::cerulean-cloud::gcp:cloudrun/service:Service::*-cr-tipg-staff' || '' }}
         exclude-dependents: ${{ steps.staff.outputs.enabled == 'true' }}
         refresh: true
@@ -126,16 +126,6 @@ runs:
         DB_URL: ${{ steps.pulumi.outputs.database_url_alembic }}
       run: |
         pip install -r requirements.txt && alembic upgrade head
-
-    - name: Provision staff TiPG database reader
-      if: steps.staff.outputs.enabled == 'true' || steps.pulumi.outputs.tipg_staff_password_ref != ''
-      shell: bash
-      env:
-        DB_URL: ${{ steps.pulumi.outputs.database_url_alembic }}
-        PASSWORD_REF: ${{ steps.pulumi.outputs.tipg_staff_password_ref }}
-      run: |
-        set -euo pipefail
-        gcloud secrets versions access "$PASSWORD_REF" --out-file=/dev/stdout | python -m scripts.configure_tipg_staff_reader
 
     - name: Deploy staff TiPG
       if: steps.staff.outputs.enabled == 'true'

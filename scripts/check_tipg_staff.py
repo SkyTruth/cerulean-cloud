@@ -17,7 +17,7 @@ def main():
         if client.get(path).status_code != 401:
             raise RuntimeError("Staff catalog did not reject anonymous access")
         client.headers["Authorization"] = f"Bearer {key}"
-        # A revision can have started before the post-migration grants changed.
+        # Refresh the catalog after migrations, including on a reused revision.
         client.get("/register").raise_for_status()
         response = client.get(path)
         response.raise_for_status()
