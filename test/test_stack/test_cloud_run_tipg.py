@@ -23,19 +23,21 @@ def _assert_tipg_revision_uses_image_digest(patch, digest):
                 outputs["email"] = (
                     f"{outputs['accountId']}@test.iam.gserviceaccount.com"
                 )
+            if args.typ == "command:local:Command":
+                env = outputs["environment"]
+                assert env["SECRET_VERSION"] == ""
+                num = "2" if env["SECRET_ID"].endswith("db-password") else "3"
+                outputs["stdout"] = (
+                    f"projects/{env['SECRET_PROJECT']}/secrets/{env['SECRET_ID']}"
+                    f"/versions/{num}\n"
+                )
             return identifier, outputs
 
     pulumi.runtime.set_mocks(TiPGMocks(), project="cerulean-cloud", stack="test")
     config = {"gcp:project": "test-project", "gcp:region": "europe-west1"}
     with_staff = digest.startswith("b")
     if with_staff:
-        config.update(
-            {
-                "tipg-staff:enabled": "true",
-                "tipg-staff:password-version": "2",
-                "tipg-staff:key-version": "3",
-            }
-        )
+        config["tipg-staff:enabled"] = "true"
     pulumi.runtime.set_all_config(config)
     image_name = "europe-west1-docker.pkg.dev/test-project/images/tipg"
     pinned_image = f"{image_name}@sha256:{digest}"

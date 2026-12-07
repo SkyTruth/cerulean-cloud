@@ -5,4 +5,5 @@ pulumi-docker==4.5.4
 pulumi-command==0.11.1
 docker
 google-cloud-storage
+google-cloud-secret-manager==2.20.2
 GitPython

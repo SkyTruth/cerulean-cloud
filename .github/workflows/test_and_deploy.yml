@@ -137,7 +137,7 @@ jobs:
         uses: ./.github/actions/deploy_infrastructure
         with:
           environment: test
-          pulumi-version: 3.121.0
+          pulumi-version: 3.160.0
           pulumi-stack-passphrase: test
 
   deploy-staging:
@@ -160,7 +160,7 @@ jobs:
         uses: ./.github/actions/deploy_infrastructure
         with:
           environment: staging
-          pulumi-version: 3.121.0
+          pulumi-version: 3.160.0
           pulumi-stack-passphrase: staging
 
   deploy-production:
@@ -183,5 +183,5 @@ jobs:
         uses: ./.github/actions/deploy_infrastructure
         with:
           environment: prod20240903
-          pulumi-version: 3.121.0
+          pulumi-version: 3.160.0
           pulumi-stack-passphrase: prod20240903

@@ -87,8 +87,19 @@ runs:
         cp cerulean_cloud/centerlines.py  cerulean_cloud/cloud_function_asa/cerulean_cloud/centerlines.py
         cp cerulean_cloud/__init__.py cerulean_cloud/cloud_function_asa/cerulean_cloud/__init__.py
 
-    - name: Deploy Infrastructure
-      uses: pulumi/actions@v5
+    - name: Check whether staff TiPG is enabled
+      id: staff
+      shell: bash
+      env:
+        STACK: ${{ inputs.environment }}
+        PULUMI_CONFIG_PASSPHRASE: ${{ inputs.pulumi-stack-passphrase }}
+      run: |
+        set -euo pipefail
+        enabled=$(pulumi config --stack "$STACK" --json | jq -r '."tipg-staff:enabled".value // "false"')
+        echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
+
+    - name: Deploy infrastructure and prepare staff credentials
+      uses: pulumi/actions@v6
       id: pulumi
       env:
         PULUMI_CONFIG_PASSPHRASE: ${{ inputs.pulumi-stack-passphrase }}
@@ -97,6 +108,9 @@ runs:
         pulumi-version: ${{ inputs.pulumi-version }}
         command: up
         stack-name: ${{ inputs.environment }}
+        # Keep any running staff revision until migrations and reader grants succeed.
+        exclude: ${{ steps.staff.outputs.enabled == 'true' && 'urn:pulumi:*::cerulean-cloud::gcp:cloudrun/service:Service::*-cr-tipg-staff' || '' }}
+        exclude-dependents: ${{ steps.staff.outputs.enabled == 'true' }}
         refresh: true
         diff: true
         comment-on-summary: true
@@ -114,7 +128,7 @@ runs:
         pip install -r requirements.txt && alembic upgrade head
 
     - name: Provision staff TiPG database reader
-      if: steps.pulumi.outputs.tipg_staff_password_ref != ''
+      if: steps.staff.outputs.enabled == 'true' || steps.pulumi.outputs.tipg_staff_password_ref != ''
       shell: bash
       env:
         DB_URL: ${{ steps.pulumi.outputs.database_url_alembic }}
@@ -123,12 +137,25 @@ runs:
         set -euo pipefail
         gcloud secrets versions access "$PASSWORD_REF" --out-file=/dev/stdout | python -m scripts.configure_tipg_staff_reader
 
+    - name: Deploy staff TiPG
+      if: steps.staff.outputs.enabled == 'true'
+      id: staff-deploy
+      uses: pulumi/actions@v6
+      env:
+        PULUMI_CONFIG_PASSPHRASE: ${{ inputs.pulumi-stack-passphrase }}
+        MODEL: ${{ steps.pulumi-images.outputs.model }}
+      with:
+        pulumi-version: ${{ inputs.pulumi-version }}
+        command: up
+        stack-name: ${{ inputs.environment }}
+        comment-on-summary: true
+
     - name: Verify staff TiPG access
-      if: steps.pulumi.outputs.cloud_run_tipg_staff_url != ''
+      if: steps.staff.outputs.enabled == 'true'
       shell: bash
       env:
-        TIPG_STAFF_URL: ${{ steps.pulumi.outputs.cloud_run_tipg_staff_url }}
-        KEY_REF: ${{ steps.pulumi.outputs.tipg_staff_key_ref }}
+        TIPG_STAFF_URL: ${{ steps.staff-deploy.outputs.cloud_run_tipg_staff_url }}
+        KEY_REF: ${{ steps.staff-deploy.outputs.tipg_staff_key_ref }}
       run: |
         set -euo pipefail
         gcloud secrets versions access "$KEY_REF" --out-file=/dev/stdout | python -m scripts.check_tipg_staff

@@ -7,6 +7,7 @@ import pulumi
 import pulumi_gcp as gcp
 from cloud_run_infer import noauth_iam_policy_data
 from database import instance, sql_instance_url
+from pulumi_command import local
 from tipg_staff_access import READER, STAFF_TABLES
 from utils import construct_name
 
@@ -177,27 +178,47 @@ noauth_iam_policy = gcp.cloudrun.IamPolicy(
     policy_data=noauth_iam_policy_data.policy_data,
 )
 
-# Set the password version to provision the reader before enabling Cloud Run.
 staff_config = pulumi.Config("tipg-staff")
-password_version = staff_config.get_int("password-version")
-staff_password_secret = construct_name("tipg-staff-db-password")
-staff_key_secret = construct_name("tipg-staff-key")
 project = pulumi.Config("gcp").require("project")
-if password_version is not None:
-    if password_version < 1:
-        raise ValueError("tipg-staff:password-version must be a positive version")
-    pulumi.export(
-        "tipg_staff_password_ref",
-        f"projects/{project}/secrets/{staff_password_secret}/versions/{password_version}",
+
+
+def staff_secret(suffix, version_setting):
+    secret_id = construct_name(f"tipg-staff-{suffix}")
+    version = staff_config.get_int(version_setting)
+    if version is not None and version < 1:
+        raise ValueError(f"tipg-staff:{version_setting} must be a positive version")
+    # The command sends fresh bytes directly to Google. Only the version name
+    # comes back into Pulumi state. Existing credentials survive disable/re-enable.
+    resource = local.Command(
+        secret_id,
+        create='cd "$(git rev-parse --show-toplevel)" && python -m scripts.ensure_tipg_staff_secret',
+        environment={
+            "SECRET_PROJECT": project,
+            "SECRET_ID": secret_id,
+            "SECRET_VERSION": str(version) if version else "",
+        },
     )
+    ref = resource.stdout.apply(str.strip)
+    gcp.secretmanager.SecretIamMember(
+        construct_name(f"tipg-staff-{suffix}-deploy-access"),
+        project=project,
+        secret_id=secret_id,
+        role="roles/secretmanager.secretAccessor",
+        member="serviceAccount:git-cerulean-cloud@cerulean-338116.iam.gserviceaccount.com",
+        opts=pulumi.ResourceOptions(depends_on=[resource]),
+    )
+    return ref
+
 
 staff_service = None
-if staff_config.get_bool("enabled"):
-    key_version = staff_config.require_int("key-version")
-    if not password_version or key_version < 1:
-        raise ValueError(
-            "Staff TiPG needs positive password-version and key-version settings"
-        )
+staff_enabled = staff_config.get_bool("enabled")
+if staff_enabled or staff_config.get("password-version"):
+    staff_password_ref = staff_secret("db-password", "password-version")
+    pulumi.export("tipg_staff_password_ref", staff_password_ref)
+
+if staff_enabled:
+    staff_key_ref = staff_secret("key", "key-version")
+    pulumi.export("tipg_staff_key_ref", staff_key_ref)
     account = gcp.serviceaccount.Account(
         construct_name("cr-tipg-staff"),
         account_id=f"{stack}-tipg-staff",
@@ -235,10 +256,13 @@ if staff_config.get_bool("enabled"):
             "TIPG_TABLE_CONFIG__public_slick_to_source__DATETIMECOL": "create_time",
         }
     )
-    for env_name, secret, version in (
-        ("PGPASSWORD", staff_password_secret, password_version),
-        ("TIPG_STAFF_KEY", staff_key_secret, key_version),
+    for env_name, ref in (
+        ("PGPASSWORD", staff_password_ref),
+        ("TIPG_STAFF_KEY", staff_key_ref),
     ):
+        # projects/PROJECT/secrets/NAME/versions/NUMBER
+        secret = ref.apply(lambda name: name.split("/")[-3])
+        version = ref.apply(lambda name: name.rsplit("/", 1)[1])
         dependencies.append(
             gcp.secretmanager.SecretIamMember(
                 construct_name(
@@ -255,7 +279,7 @@ if staff_config.get_bool("enabled"):
                 name=env_name,
                 value_from=gcp.cloudrun.ServiceTemplateSpecContainerEnvValueFromArgs(
                     secret_key_ref=gcp.cloudrun.ServiceTemplateSpecContainerEnvValueFromSecretKeyRefArgs(
-                        name=secret, key=str(version)
+                        name=secret, key=version
                     )
                 ),
             )
@@ -273,8 +297,4 @@ if staff_config.get_bool("enabled"):
         project=staff_service.project,
         service=staff_service.name,
         policy_data=noauth_iam_policy_data.policy_data,
-    )
-    pulumi.export(
-        "tipg_staff_key_ref",
-        f"projects/{project}/secrets/{staff_key_secret}/versions/{key_version}",
     )

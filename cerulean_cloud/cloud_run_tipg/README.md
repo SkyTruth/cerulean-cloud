@@ -47,11 +47,11 @@ One [allowlist](../../stack/tipg_staff_access.py) controls discovery and the rea
 
 ### Enable a stack
 
-1. In the stack's Google Cloud project, create two Secret Manager secrets named `cerulean-cloud-<stack>-tipg-staff-db-password` and `cerulean-cloud-<stack>-tipg-staff-key`. Generate independent random values per stack. Store a printable ASCII bearer token and a database password without trailing newlines. Give the deployment identity access to both secret versions. Pulumi grants the staff service account access to these two secrets.
-2. Set `tipg-staff:password-version` to the numeric database secret version. Run the normal deployment with the service disabled (the default). After Alembic, the deploy action provisions the `cerulean_tipg_staff` login and reconciles its table grants. This first pass also works on a new database.
-3. Set `tipg-staff:key-version` to the numeric bearer secret version and `tipg-staff:enabled` to `true`. Run the deployment again. The staff Cloud Run service starts with the reader credential. The deploy action checks that anonymous requests receive `401` and that the staff key returns exactly the approved collections. Start with the manual test-stack workflow, then use the usual staging and production releases.
+Set `tipg-staff:enabled` to `"true"` in the stack's configuration. The test stack already enables it. Push the change and run **Test and Deploy** on the feature branch to deploy to test.
 
-For example, to configure the first pass on the test stack, run `pulumi config set tipg-staff:password-version 1 --stack test`. For the second pass, set `tipg-staff:key-version` and `tipg-staff:enabled` the same way. Substitute the actual secret versions. Only version numbers belong in stack configuration.
+The workflow prepares the infrastructure, runs database migrations, provisions the read-only `cerulean_tipg_staff` login, then deploys the staff endpoint. It checks that anonymous access receives `401` and the staff key returns exactly the approved collections. During a repeat deploy the previous revision keeps serving while the database is prepared.
+
+Pulumi initializes two Google Secret Manager credentials per stack. The staff key is `cerulean-cloud-<stack>-tipg-staff-key`. The database login uses `cerulean-cloud-<stack>-tipg-staff-db-password`. Each empty secret receives an independent random value. Pulumi records only version references, and subsequent deploys reuse them. If a secret already has a version, initial setup uses the newest version and requires it to be enabled. The GitHub deployment identity needs permission to create secrets and versions, inspect version metadata, and manage their access policies. Pulumi grants the deployment and runtime identities read access on these two secrets.
 
 ### Query, rotate and disable
 
@@ -64,8 +64,8 @@ curl --fail --silent --show-error \
   "${TIPG_STAFF_URL}/collections/public.slick/items?limit=1"
 ```
 
-To rotate the bearer key, create a new key version, update `tipg-staff:key-version` and deploy. Distribute the new value for the new revision. For a database password change, disable the staff service and deploy with the new password version, then re-enable it after the reader is provisioned.
+To rotate a credential, add a new version in Secret Manager and select its numeric version using `tipg-staff:key-version` or `tipg-staff:password-version`. Run the workflow once. For a database password rotation, an older revision can fail to open new connections between the reader update and the new revision becoming ready. Distribute the new bearer key when its revision is ready.
 
-To withdraw access, set `tipg-staff:enabled` to `false` and deploy. For decommissioning, also remove `tipg-staff:password-version` so future deployments stop provisioning the reader. Disable the database login and revoke its table grants as a database administrator.
+To withdraw endpoint access, set `tipg-staff:enabled` to `"false"` and deploy. Secret Manager retains the versions for a later re-enable. For permanent decommissioning, remove any version settings, disable the database login, revoke its grants, and retire the secrets.
 
 The [TiPG integration tests](../../test/test_cerulean_cloud/test_cloud_run_tipg.py) exercise the bearer gate and read-only grants against PostgreSQL with PostGIS. The [Pulumi tests](../../test/test_stack/test_cloud_run_tipg.py) cover public and staff revision configuration.
