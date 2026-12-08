@@ -68,7 +68,9 @@ class BaseModel:
         """
         try:
             if self.model is None:
-                self.model = torch.jit.load(self.model_path_local, map_location="cpu")
+                self.model = torch.jit.load(
+                    self.model_path_local, map_location=self.device
+                )
                 self.model.eval()
         except Exception as e:
             logger.error(
@@ -1321,7 +1323,7 @@ def tensor_to_base64(tensor):
         str: A base64 encoded string of the tensor.
     """
     buffer = BytesIO()
-    torch.save(tensor.clone(), buffer)
+    torch.save(tensor.cpu().clone(), buffer)
     # PYTHON BUG If you don't clone() the tensor, then the (1, 512, 512) tensor will be recorded in N times the amount of memory, where N is the number of output predictions this tensor was extracted from?!? This causes N predictions to be require NxN (N^2) data for storing!
     buffer.seek(0)
     return b64encode(buffer.read()).decode("utf-8")
