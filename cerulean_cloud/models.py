@@ -33,6 +33,7 @@ from cerulean_cloud.cloud_run_infer.schema import (
 )
 
 logger = logging.getLogger("cerulean_cloud")
+_loaded = {}  # TorchScript modules by path, kept for the life of the process
 
 
 class BaseModel:
@@ -68,9 +69,11 @@ class BaseModel:
         """
         try:
             if self.model is None:
-                self.model = torch.jit.load(
-                    self.model_path_local, map_location=self.device
-                )
+                if self.model_path_local not in _loaded:
+                    _loaded[self.model_path_local] = torch.jit.load(
+                        self.model_path_local, map_location=self.device
+                    )
+                self.model = _loaded[self.model_path_local]
                 self.model.eval()
         except Exception as e:
             logger.error(
