@@ -1,5 +1,5 @@
 {
-  "checked_at": "2026-11-06",
+  "checked_at": "2026-12-07",
   "collections": [
     "public.aoi",
     "public.aoi_eez",
@@ -141,6 +141,7 @@
     "ids": [
       3935019,
       4110801,
+      4111347,
       4111397,
       4112995,
       4112997
@@ -156,23 +157,27 @@
     "mrgid": 5682,
     "aoi_id": 224,
     "ids": [
+      3928990,
       3935019,
       4110801,
+      4111347,
       4111397,
       4112995,
       4112997,
+      4135543,
       4136202
     ]
   },
   "vessel": {
     "mmsi": "215371000",
-    "rows": 32,
+    "rows": 46,
     "screened_ids": [
       3517386,
       4111397,
       4255584,
       4261997,
-      4261999
+      4261999,
+      6345931
     ]
   },
   "detail": {
@@ -192,8 +197,8 @@
     "geometry_prefix": "SRID=4326;"
   },
   "coverage": {
-    "matched": 91,
-    "scenes": 91,
+    "matched": 92,
+    "scenes": 92,
     "properties": [
       "absolute_orbit_number",
       "end_time",
