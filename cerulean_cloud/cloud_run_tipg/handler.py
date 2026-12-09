@@ -10,18 +10,16 @@ Make sure to set in your environment:
 
 """
 
-import json
 import logging
-import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any, List, Optional
 
 import jinja2
 import pydantic_settings
 from fastapi import FastAPI
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse
 from mangum import Mangum
-from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 from starlette.templating import Jinja2Templates
@@ -31,93 +29,20 @@ from tipg.collections import register_collection_catalog
 from tipg.database import close_db_connection, connect_to_db
 from tipg.errors import DEFAULT_STATUS_CODES, add_exception_handlers
 from tipg.factory import Endpoints
-from tipg.middleware import CacheControlMiddleware, CatalogUpdateMiddleware
+from tipg.middleware import CacheControlMiddleware
 from tipg.settings import APISettings, DatabaseSettings
+
+from cerulean_cloud.cloud_run_tipg.agent_docs import (
+    AgentDiscoveryMiddleware,
+    DocumentationCatalogMiddleware,
+    router as agent_docs_router,
+)
 
 settings = APISettings()
 db_settings = DatabaseSettings()
-
-
-def extract_table_from_request(request: Request) -> Optional[str]:
-    """
-    Extract the collection ID (table name) from the URL path of an incoming HTTP request.
-
-    Args:
-        request (Request): The incoming FastAPI request object.
-
-    Returns:
-        Optional[str]: The collection ID if present in the URL path; otherwise, None.
-
-    Example:
-        Given a request object with URL 'http://localhost:8000/collections/my_table/items',
-        this function will return 'my_table'.
-    """
-    path_parts = request.url.path.split("/")
-
-    # Check if the request is related to collections
-    if "collections" in path_parts:
-        idx = path_parts.index("collections")
-
-        # The 'collectionId' should be the segment immediately following 'collections'
-        if len(path_parts) > idx + 1:
-            return path_parts[idx + 1]
-
-    # Return None if 'collectionId' is not found
-    return None
-
-
-def get_env_list(env_var: str, default: List[str] = None) -> List[str]:
-    """
-    Turn a list of strings in the .env into a list of strings in the code
-    """
-    raw_value = os.environ.get(env_var)
-    if raw_value is None:
-        return default if default is not None else []
-    try:
-        return json.loads(raw_value)
-    except json.JSONDecodeError:
-        return raw_value.split(",")
-
-
-class AccessControlMiddleware(BaseHTTPMiddleware):
-    """
-    Middleware to handle access control based on the collection ID and an API key.
-
-    This middleware calls `extract_table_from_request` to determine the collection ID
-    from the request. It then checks if this collection is in the list of excluded collections.
-    If so, it verifies the API key in the request headers. If the API key is invalid,
-    it raises an HTTP 403 exception.
-    """
-
-    async def dispatch(self, request: Request, call_next):
-        """
-        The dispatch method to handle the request and execute the middleware logic.
-
-        Args:
-            request (Request): The incoming FastAPI request object.
-            call_next: The next middleware or endpoint in the processing pipeline.
-
-        Raises:
-            HTTPException: If the collection is restricted and an invalid API key is provided.
-
-        Returns:
-            Response: The outgoing FastAPI response object.
-        """
-        table = extract_table_from_request(request)
-        excluded_collections = get_env_list("RESTRICTED_COLLECTIONS")
-        if table in excluded_collections:
-            # Use something like "from auth import api_key_auth" instead?
-            api_key = request.headers.get("X-API-Key")
-            if api_key != os.environ.get("SECRET_API_KEY"):
-                return JSONResponse(
-                    status_code=403,
-                    content={
-                        "message": f"Access to {table} is restricted.",
-                        "request_key": api_key,
-                    },
-                )
-        response = await call_next(request)
-        return response
+# Missing allowlists expose no collections. TiPG otherwise discovers everything.
+db_settings.tables = db_settings.tables or []
+db_settings.functions = db_settings.functions or []
 
 
 class PostgresSettings(pydantic_settings.BaseSettings):
@@ -177,6 +102,7 @@ app = FastAPI(
     version=tipg_version,
     openapi_url="/api",
     docs_url="/api.html",
+    description="Read the [API guide](/guide) for query examples, data definitions and interpretation guidance.",
     lifespan=lifespan,
 )
 
@@ -189,10 +115,13 @@ templates_location: List[Any] = [
 
 templates = Jinja2Templates(directory="cerulean_cloud/cloud_run_tipg/templates/")
 templates.env.loader = jinja2.ChoiceLoader(templates_location)
+app.state.guide_templates = templates
 
 # Register endpoints.
 endpoints = Endpoints(title=settings.name, templates=templates)
 app.include_router(endpoints.router)
+app.include_router(agent_docs_router)
+app.add_middleware(AgentDiscoveryMiddleware)
 
 
 # Set all CORS enabled origins
@@ -201,17 +130,15 @@ if settings.cors_origins:
         CORSMiddleware,
         allow_origins=settings.cors_origins,
         allow_credentials=True,
-        allow_methods=["GET"],
+        allow_methods=["GET", "HEAD"],
         allow_headers=["*"],
+        expose_headers=["Link", "ETag"],
     )
-
-# Custom API key checking for restricted access
-app.add_middleware(AccessControlMiddleware)
 
 app.add_middleware(CacheControlMiddleware, cachecontrol=settings.cachecontrol)
 app.add_middleware(CompressionMiddleware)
 app.add_middleware(
-    CatalogUpdateMiddleware,
+    DocumentationCatalogMiddleware,
     func=register_collection_catalog,
     ttl=300,  # 5 minutes, or adjust as needed
     db_settings=db_settings,  # passed as **kwargs
@@ -236,7 +163,7 @@ def get_robots_txt():
     Returns:
         FileResponse: The robots.txt file content
     """
-    return FileResponse("robots.txt")
+    return FileResponse(Path(__file__).resolve().parents[1] / "robots.txt")
 
 
 logging.getLogger("mangum.lifespan").setLevel(logging.ERROR)

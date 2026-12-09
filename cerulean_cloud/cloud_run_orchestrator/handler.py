@@ -10,6 +10,7 @@ needs env vars:
 """
 
 import json
+import math
 import os
 import random
 import signal
@@ -48,7 +49,7 @@ from cerulean_cloud.structured_logger import (
     configure_structured_logger,
     context_dict_var,
 )
-from cerulean_cloud.tiling import TMS, offset_bounds_from_base_tiles
+from cerulean_cloud.tiling import TMS, group_tiles_by_x, offset_bounds_from_base_tiles
 from cerulean_cloud.titiler_client import TitilerClient
 
 # Configure logger
@@ -60,6 +61,24 @@ app = FastAPI(title="Cloud Run orchestrator", dependencies=[Depends(api_key_auth
 app.add_middleware(CORSMiddleware, allow_origins=["*"])
 
 landmask_gdf = None
+
+
+class _PackedOceanMask:
+    """Store one bit per cell and support the [row, column] lookups used by globe."""
+
+    def __init__(self, mask):
+        self.bits = np.packbits(mask, axis=1, bitorder="little")
+
+    def __getitem__(self, indices):
+        row, column = indices
+        byte = self.bits[row, column // 8]
+        return (byte & (1 << (column % 8))) != 0
+
+
+# Replace the library's 0.87 GiB array once. Its public coordinate and land/ocean
+# functions keep using the same grid, backed by 0.11 GiB for the process lifetime.
+if isinstance(globe._mask, np.ndarray):
+    globe._mask = _PackedOceanMask(globe._mask)
 
 
 def flush_logs():
@@ -324,9 +343,13 @@ def get_roda_sentinelhub_client():
     return RodaSentinelHubClient()
 
 
-def get_database_engine():
+async def get_database_engine():
     """get database engine"""
-    return get_engine(db_url=os.getenv("DB_URL"))
+    engine = get_engine(db_url=os.getenv("DB_URL"))
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
 
 
 @app.get("/", description="Health Check", tags=["Health Check"])
@@ -403,9 +426,6 @@ async def _orchestrate(
             }
         )
 
-    # WARNING: until this is resolved https://github.com/cogeotiff/rio-tiler-pds/issues/77
-    # When scene traverses the anti-meridian, scene_bounds are nonsensical
-    # Example: S1A_IW_GRDH_1SDV_20230726T183302_20230726T183327_049598_05F6CA_31E7 >>> [-180.0, 61.06949078480844, 180.0, 62.88226850489882]
     logger.info("Getting scene bounds")
     scene_bounds = await titiler_client.get_bounds(payload.scene_id)
 
@@ -426,18 +446,48 @@ async def _orchestrate(
         }
     )
 
-    base_tiles = list(tiler.tiles(*scene_bounds, [zoom], truncate=False))
+    # Tile on a longitude axis compressed by cos(latitude), then stretch the tile
+    # bounds back out, so every tile spans the same ground distance E-W as N-S.
+    # Upstream returns west > east for wrapped bounds: compress each side of the
+    # antimeridian on its own.
+    west, south, east, north = scene_bounds
+    if east - west > 180:
+        # Unsplit antimeridian bounds would tile the full width of the world.
+        logger.error("FAILURE - scene bounds span more than 180 degrees of longitude")
+        return OrchestratorResult(status="Scene bounds span more than 180 degrees")
+    lon_scale = math.cos(math.radians((south + north) / 2))
+    sides = [(west, 180.0), (-180.0, east)] if west > east else [(west, east)]
+    base_tiles = [
+        tile
+        for side_west, side_east in sides
+        for tile in tiler.tiles(
+            side_west * lon_scale,
+            south,
+            side_east * lon_scale,
+            north,
+            [zoom],
+            truncate=False,
+        )
+    ]
     n_basetiles = len(base_tiles)
+    # Keep the two sides separate through auxiliary raster loading, stitching,
+    # and ensembling.
+    base_tile_groups = group_tiles_by_x(base_tiles)
 
     offset_amounts = [0.0, 0.33, 0.66]
-    tileset_list = [
-        offset_bounds_from_base_tiles(base_tiles, offset_amount=o_a)
-        for o_a in offset_amounts
+    tileset_groups = [
+        [
+            offset_bounds_from_base_tiles(group, offset_amount=o_a, lon_scale=lon_scale)
+            for o_a in offset_amounts
+        ]
+        for group in base_tile_groups
     ]
 
-    n_offsettiles = len(tileset_list[0])
-    tileset_hw_pixels = offset_group_shape_from_base_tiles(base_tiles, scale=scale)
-    tileset_envelope_bounds = group_bounds_from_list_of_bounds(tileset_list[0])
+    n_offsettiles = sum(len(tilesets[0]) for tilesets in tileset_groups)
+    tileset_envelopes = [
+        group_bounds_from_list_of_bounds([b for tileset in group for b in tileset])
+        for group in tileset_groups
+    ]
 
     logger.info(
         {
@@ -448,27 +498,21 @@ async def _orchestrate(
 
     # Filter out land tiles
     try:
-        tileset_list = [
-            [b for b in tileset if is_tile_over_water(b)] for tileset in tileset_list
+        tileset_groups = [
+            [[b for b in tileset if is_tile_over_water(b)] for tileset in group]
+            for group in tileset_groups
         ]
-        logger.info(
-            {
-                "message": "Removed tiles over land",
-                "n_tilesets": len(tileset_list[0]),
-            }
-        )
-    except ValueError as e:
-        # XXX BUG is_tile_over_water throws ValueError if the scene crosses or is close to the antimeridian. Example: S1A_IW_GRDH_1SDV_20230726T183302_20230726T183327_049598_05F6CA_31E7
-
-        logger.error(
-            {
-                "message": "FAILURE - scene touches antimeridian, and is_tile_over_water() failed!",
-                "traceback": traceback.format_exc(),
-            }
-        )
+    except ValueError as e:  # a window reaches past 90 degrees latitude
+        logger.error(f"FAILURE - is_tile_over_water() failed: {e}")
         return OrchestratorResult(status=str(e))
+    logger.info(
+        {
+            "message": "Removed tiles over land",
+            "n_tilesets": sum(len(group[0]) for group in tileset_groups),
+        }
+    )
 
-    if not any(set for set in tileset_list):
+    if not any(tileset for group in tileset_groups for tileset in group):
         # There are actually no tiles to be processed! This is because the scene relevancy ocean mask is coarser than globe.is_ocean().
         # WARNING this will return success, but there will be not trace in the DB of your request (i.e. in S1 or Orchestrator tables)
         # XXX TODO
@@ -530,26 +574,6 @@ async def _orchestrate(
         success = True
         sea_ice_date = None
         try:
-            logger.info("Instantiating inference client")
-            cloud_run_inference = CloudRunInferenceClient(
-                url=os.getenv("INFERENCE_URL"),
-                titiler_client=titiler_client,
-                scene_id=payload.scene_id,
-                tileset_envelope_bounds=tileset_envelope_bounds,
-                image_hw_pixels=tileset_hw_pixels,
-                layers=layers,
-                scale=scale,
-                model_dict=model_dict,
-            )
-
-            # Perform inferences
-            logger.info("Inference starting")
-            tileset_results_list = [
-                await cloud_run_inference.run_parallel_inference(tileset)
-                for tileset in tileset_list
-            ]
-
-            # Stitch inferences
             logger.info(
                 {
                     "message": "Initializing model",
@@ -558,22 +582,51 @@ async def _orchestrate(
             )
             model = get_model(model_dict)
 
-            logger.info("Stitching result")
-            tileset_fc_list = []
-            for tileset_results, tileset_bounds in zip(
-                tileset_results_list, tileset_list
-            ):
-                if tileset_results and tileset_bounds:
+            final_ensemble = {"type": "FeatureCollection", "features": []}
+            px_per_degree = scale * 256 * tiler.matrix(zoom).matrixWidth / 360
+            for tilesets, envelope in zip(tileset_groups, tileset_envelopes):
+                if not any(tilesets):
+                    continue
+                logger.info("Instantiating inference client")
+                cloud_run_inference = CloudRunInferenceClient(
+                    url=os.getenv("INFERENCE_URL"),
+                    titiler_client=titiler_client,
+                    scene_id=payload.scene_id,
+                    tileset_envelope_bounds=envelope,
+                    # scale * 256 px per window across the envelope of all offsets.
+                    image_hw_pixels=(
+                        round((envelope[3] - envelope[1]) * px_per_degree),
+                        round((envelope[2] - envelope[0]) * px_per_degree * lon_scale),
+                    ),
+                    layers=layers,
+                    scale=scale,
+                    model_dict=model_dict,
+                    # GDAL places the part of a scene east of the antimeridian past +180.
+                    lon_offset=360.0 if west > east and envelope[0] < 0 else 0.0,
+                )
+
+                tileset_fc_list = []
+                for tileset in tilesets:
+                    if not tileset:
+                        continue
+                    logger.info("Inference starting")
+                    tileset_results = await cloud_run_inference.run_parallel_inference(
+                        tileset
+                    )
+                    logger.info("Stitching result")
                     fc = model.postprocess_tileset(
-                        tileset_results, [[b] for b in tileset_bounds]
+                        tileset_results, [[b] for b in tileset]
                     )  # extra square brackets needed because each stack only has one tile in it for now XXX HACK
                     tileset_fc_list.append(fc)
+                    del (
+                        tileset_results
+                    )  # Release raw results before fetching the next set.
 
-            # Ensemble inferences
-            logger.info("Ensembling results")
-            final_ensemble = model.nms_feature_reduction(
-                features=tileset_fc_list, min_overlaps_to_keep=1
-            )
+                logger.info("Ensembling results")
+                ensemble = model.nms_feature_reduction(
+                    features=tileset_fc_list, min_overlaps_to_keep=1
+                )
+                final_ensemble["features"].extend(ensemble.get("features", []))
             features = final_ensemble.get("features", [])
             n_features = len(features)
 
@@ -604,7 +657,10 @@ async def _orchestrate(
                     buffered_geometry = (
                         slick_gdf.to_crs(crs_meters)
                         .buffer(LAND_MASK_BUFFER_M)
-                        .to_crs("4326")
+                        # lon_wrap keeps a buffer that crosses the antimeridian whole.
+                        .to_crs(
+                            f"+proj=longlat +datum=WGS84 +lon_wrap={slick_gdf.total_bounds[0]}"
+                        )
                         .iloc[0]
                     )
 
@@ -663,8 +719,10 @@ async def _orchestrate(
                         logger.info("Added slick")
 
                 logger.info("Queueing up Automatic Source Association")
+                # VESSEL and DARK wait for GFW publication in the daily ASA batch.
                 add_to_asa_queue(
                     sentinel1_grd.scene_id,
+                    run_flags=["INFRA"],
                     task_suffix=f"run-{orchestrator_run.id}"
                     if payload.manual_trigger
                     else None,
