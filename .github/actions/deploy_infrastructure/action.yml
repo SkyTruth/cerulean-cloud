@@ -19,6 +19,9 @@ inputs:
     description: |-
       The passphrahse to encrypt secrets in the Pulumi stack
     required: true
+  infer-gpus:
+    description: Max L4 inference instances. Use 0 for CPU inference.
+    default: '0'
 
 runs:
   using: "composite"
@@ -100,6 +103,19 @@ runs:
         refresh: true
         diff: true
         comment-on-summary: true
+
+    - name: Enable L4 inference
+      if: inputs.infer-gpus != '0'
+      shell: bash
+      env:
+        CERULEAN_ENV: ${{ inputs.environment }}
+        INFER_GPUS: ${{ inputs.infer-gpus }}
+      run: |
+        gcloud run services update "cerulean-cloud-${CERULEAN_ENV}-cr-infer" \
+          --project cerulean-338116 --region europe-west1 --quiet \
+          --gpu 1 --gpu-type nvidia-l4 --no-gpu-zonal-redundancy --no-cpu-throttling \
+          --cpu 4 --memory 16Gi --concurrency 1000 --max-instances "${INFER_GPUS}" \
+          --update-env-vars WEB_CONCURRENCY=4,PREDICT_SLOTS=1,OMP_NUM_THREADS=1
 
     - name: Start Google Cloud SQL Proxy
       uses: wagnerpereira/gce-cloudsql-proxy-action@v2
