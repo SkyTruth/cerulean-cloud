@@ -6,7 +6,7 @@ Open `https://cerulean.skytruth.org`. Searching needs no account. SkyTruth's gui
 
 ## Default filters
 
-The map opens with these URL parameters. Keep them unless a deliberate, recorded change is part of the question, and save the final URL.
+The map opens with these URL parameters. Keep them unless a deliberate, recorded change is part of the question, and save the final URL. They are not the API's [quality screen](api.md#quality-screen): the map adds the 0.7 `min_confidence` threshold, hides detections without a qualifying candidate and counts only candidates ranked 1–3, so counts from the two routes differ.
 
 | URL parameter | Default | Meaning |
 |---|---|---|
@@ -23,7 +23,7 @@ The map opens with these URL parameters. Keep them unless a deliberate, recorded
 
 The map reads URL bbox values as integers (`bbox=11_36_20_43`). `lat`, `lon` and `zoom` move the camera and do not filter.
 
-[This example search](https://cerulean.skytruth.org/?area=0_Infinity&classes=2_3_4_5_6_7_8&date_range=2025-05-01_2025-05-08&hitl_classes=2_3_4_5_6_7_8_9&hitl_review=0_1&min_confidence=0.7&slick_confidence=0.8&source_limit=3&source_score=0_Infinity&sources=1_2_3&bbox=11_36_20_43) (11–20°E 36–43°N, 1–8 May 2025) shows "5 Slicks | 7 km²". That summary is a record count and a rounded sum of polygon areas, not spills or contaminated area.
+[This example search](https://cerulean.skytruth.org/?area=0_Infinity&classes=2_3_4_5_6_7_8&date_range=2025-05-01_2025-05-08&hitl_classes=2_3_4_5_6_7_8_9&hitl_review=0_1&min_confidence=0.7&slick_confidence=0.8&source_limit=3&source_score=0_Infinity&sources=1_2_3&bbox=11_36_20_43) (11–20°E 36–43°N, 1–8 May 2025) shows "5 Slicks | 7 km²"; the API quality screen returns 6 detections for the same box and week. That summary is a record count and a rounded sum of polygon areas, not spills or contaminated area.
 
 ## Tasks
 
