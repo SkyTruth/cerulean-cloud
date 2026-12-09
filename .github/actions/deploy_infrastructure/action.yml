@@ -90,19 +90,8 @@ runs:
         cp cerulean_cloud/centerlines.py  cerulean_cloud/cloud_function_asa/cerulean_cloud/centerlines.py
         cp cerulean_cloud/__init__.py cerulean_cloud/cloud_function_asa/cerulean_cloud/__init__.py
 
-    - name: Check whether staff TiPG is enabled
-      id: staff
-      shell: bash
-      env:
-        STACK: ${{ inputs.environment }}
-        PULUMI_CONFIG_PASSPHRASE: ${{ inputs.pulumi-stack-passphrase }}
-      run: |
-        set -euo pipefail
-        enabled=$(pulumi config --stack "$STACK" --json | jq -r '."tipg-staff:enabled".value // "false"')
-        echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
-
-    - name: Deploy infrastructure and prepare staff API key
-      uses: pulumi/actions@v6
+    - name: Deploy Infrastructure
+      uses: pulumi/actions@v5
       id: pulumi
       env:
         PULUMI_CONFIG_PASSPHRASE: ${{ inputs.pulumi-stack-passphrase }}
@@ -111,9 +100,6 @@ runs:
         pulumi-version: ${{ inputs.pulumi-version }}
         command: up
         stack-name: ${{ inputs.environment }}
-        # Start the staff revision against the migrated schema.
-        exclude: ${{ steps.staff.outputs.enabled == 'true' && 'urn:pulumi:*::cerulean-cloud::gcp:cloudrun/service:Service::*-cr-tipg-staff' || '' }}
-        exclude-dependents: ${{ steps.staff.outputs.enabled == 'true' }}
         refresh: true
         diff: true
         comment-on-summary: true
@@ -129,29 +115,6 @@ runs:
         DB_URL: ${{ steps.pulumi.outputs.database_url_alembic }}
       run: |
         pip install -r requirements.txt && alembic upgrade head
-
-    - name: Deploy staff TiPG
-      if: steps.staff.outputs.enabled == 'true'
-      id: staff-deploy
-      uses: pulumi/actions@v6
-      env:
-        PULUMI_CONFIG_PASSPHRASE: ${{ inputs.pulumi-stack-passphrase }}
-        MODEL: ${{ steps.pulumi-images.outputs.model }}
-      with:
-        pulumi-version: ${{ inputs.pulumi-version }}
-        command: up
-        stack-name: ${{ inputs.environment }}
-        comment-on-summary: true
-
-    - name: Verify staff TiPG access
-      if: steps.staff.outputs.enabled == 'true'
-      shell: bash
-      env:
-        TIPG_STAFF_URL: ${{ steps.staff-deploy.outputs.cloud_run_tipg_staff_url }}
-        KEY_REF: ${{ steps.staff-deploy.outputs.tipg_staff_key_ref }}
-      run: |
-        set -euo pipefail
-        gcloud secrets versions access "$KEY_REF" --out-file=/dev/stdout | python -m scripts.check_tipg_staff
 
     - name: Enable L4 inference
       if: inputs.infer-gpus != '0'
@@ -186,3 +149,33 @@ runs:
           --data-urlencode 'utm_medium=agentic' --data-urlencode 'utm_source=skytruth-deploy-check' \
           -o "${DOC_CHECK_DIR}/SKILL.md"
         cmp docs/agent-skills/cerulean-investigation/SKILL.md "${DOC_CHECK_DIR}/SKILL.md"
+
+    - name: Mint staff TiPG identity token
+      id: staff-token
+      if: steps.pulumi.outputs.cloud_run_tipg_staff_url != ''
+      uses: google-github-actions/auth@v2
+      with:
+        workload_identity_provider: "projects/734798842681/locations/global/workloadIdentityPools/my-pool/providers/gh-provider"
+        service_account: "git-cerulean-cloud@cerulean-338116.iam.gserviceaccount.com"
+        token_format: id_token
+        id_token_audience: ${{ steps.pulumi.outputs.cloud_run_tipg_staff_url }}
+        create_credentials_file: false
+        export_environment_variables: false
+
+    - name: Verify staff TiPG access
+      if: steps.pulumi.outputs.cloud_run_tipg_staff_url != ''
+      shell: bash
+      env:
+        TIPG_STAFF_URL: ${{ steps.pulumi.outputs.cloud_run_tipg_staff_url }}
+        AUTH: "Authorization: Bearer ${{ steps.staff-token.outputs.id_token }}"
+      run: |
+        anonymous="$(curl -s -o /dev/null -w '%{http_code}' "${TIPG_STAFF_URL}/collections")"
+        [[ "${anonymous}" == 40[13] ]] || { echo "Anonymous request got ${anonymous}"; exit 1; }
+        # A new invoker grant can take minutes to propagate; /register refreshes the catalog after migrations.
+        curl --fail -sS --retry 10 --retry-delay 30 --retry-all-errors -H "${AUTH}" "${TIPG_STAFF_URL}/register" > /dev/null
+        curl --fail -sS -H "${AUTH}" "${TIPG_STAFF_URL}/collections?f=json&limit=100" | python -c '
+        import json, sys
+        from stack.tipg_staff_access import STAFF_TABLES
+        ids = {c["id"] for c in json.load(sys.stdin)["collections"]}
+        diff = ids ^ {f"public.{t}" for t in STAFF_TABLES}
+        sys.exit(f"Unexpected staff catalog: {diff}" if diff else 0)'

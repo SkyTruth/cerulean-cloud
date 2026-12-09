@@ -35,7 +35,7 @@ export TIPG_DB_FUNCTIONS='[]'
 
 ## Staff API
 
-The opt-in staff service uses the same image and Postgres login as the public service. Send a bearer key to the staff URL to read the base tables directly, including inactive and not-oil detections in `public.slick`.
+The opt-in staff service uses the public TiPG service account, image and Postgres login. Any SkyTruth Google account can read the base tables directly, including inactive and not-oil detections in `public.slick`. Cloud Run checks the caller's Google identity token before a request reaches TiPG.
 
 | Purpose | Staff collections in the `public` schema |
 | --- | --- |
@@ -47,25 +47,25 @@ The staff [collection allowlist](../../stack/tipg_staff_access.py) controls what
 
 ### Enable a stack
 
-Set `tipg-staff:enabled` to `"true"` in the stack's configuration. The test stack already enables it. Push the change and run **Test and Deploy** on the feature branch to deploy to test.
+Set `tipg-staff:enabled` to `"true"` and list the allowed callers in `tipg-staff:readers` as IAM members. The test stack already enables it with `domain:skytruth.org`, which admits every account in SkyTruth's Google Workspace. Add `user:` or `group:` entries for people outside the domain. Push the change and run **Test and Deploy** on the feature branch to deploy to test.
 
-The workflow prepares the infrastructure, runs database migrations, then deploys the staff endpoint. It checks that anonymous access receives `401` and the staff key returns exactly the approved collections. During a repeat deploy the previous revision keeps serving while migrations run.
+Pulumi grants `roles/run.invoker` on the staff service to the readers and the GitHub deployment account. That policy replaces other grants on the service; project-level roles that include `run.routes.invoke` still apply. Pulumi refuses `allUsers` and `allAuthenticatedUsers` as readers. The workflow deploys the staff service with the rest of the stack and runs database migrations. The smoke check verifies that a request without a token is rejected, then uses an identity token for the deployment account to call `/register` and check that the catalog lists exactly the approved collections.
 
-Pulumi initializes the staff bearer key in Google Secret Manager as `cerulean-cloud-<stack>-tipg-staff-key`. An empty secret receives a random value. Pulumi records the key's version reference, and subsequent deploys reuse it. If the secret already has a version, initial setup uses the newest version and requires it to be enabled. The GitHub deployment identity needs permission to create the secret and its versions, inspect version metadata, and manage its access policy. Pulumi grants the deployment and staff runtime identities read access to the key.
+### Query and revoke
 
-### Query, rotate and disable
-
-Distribute the bearer key through SkyTruth's staff secret-sharing process. With the key in `TIPG_STAFF_KEY`, a staff user can fetch a detection sample with:
+Sign in with `gcloud auth login` using a SkyTruth account, then fetch a detection sample:
 
 ```sh
-TIPG_STAFF_URL="$(pulumi stack output cloud_run_tipg_staff_url --stack test)"
+TIPG_STAFF_URL=https://cerulean-cloud-test-cr-tipg-staff-734798842681.europe-west1.run.app
 curl --fail --silent --show-error \
-  -H "Authorization: Bearer ${TIPG_STAFF_KEY}" \
+  -H "Authorization: Bearer $(gcloud auth print-identity-token)" \
   "${TIPG_STAFF_URL}/collections/public.slick/items?limit=1"
 ```
 
-To rotate the staff key, add a new version in Secret Manager, set `tipg-staff:key-version` to its numeric version, and run the workflow. Distribute the new bearer key when its revision is ready.
+Identity tokens expire after an hour. Browsers do not attach them, so use `curl`, Python or the [staff notebook](../../notebooks/Staff%20TiPG%20Query.ipynb), which gets a token from `gcloud`.
 
-To withdraw endpoint access, set `tipg-staff:enabled` to `"false"` and deploy. Secret Manager retains the staff key for a later re-enable.
+`public.slick_to_aoi` has no single-column key, so its feature IDs repeat. Query its `/items` endpoint with `?slick=<id>` or `?aoi=<id>` to filter the associations.
 
-The [TiPG integration tests](../../test/test_cerulean_cloud/test_cloud_run_tipg.py) exercise the bearer gate and collection allowlist using a Postgres login that can read the excluded tables. The [Pulumi tests](../../test/test_stack/test_cloud_run_tipg.py) cover public and staff revision configuration.
+Access follows the Google account. Suspending or deleting a SkyTruth account ends its access when its current token expires, within an hour. To withdraw access for everyone, set `tipg-staff:enabled` to `"false"` and deploy.
+
+The [TiPG integration tests](../../test/test_cerulean_cloud/test_cloud_run_tipg.py) exercise the collection allowlist and private caching using a Postgres login that can read the excluded tables. The [Pulumi tests](../../test/test_stack/test_cloud_run_tipg.py) cover public and staff revision configuration and the staff invoker policy.

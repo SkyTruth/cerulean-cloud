@@ -1,4 +1,4 @@
-"""Public-schema tables published as collections by the staff TiPG service."""
+"""Staff TiPG access: the published public-schema tables and who may invoke the service."""
 
 STAFF_TABLES = (
     "slick",
@@ -14,3 +14,14 @@ STAFF_TABLES = (
     "historical_run",
     "trigger",
 )
+
+
+def staff_invoker_members(readers):
+    """Readers plus the deploy account, which runs the smoke check."""
+    public = {"allUsers", "allAuthenticatedUsers"} & set(readers)
+    if public:
+        raise ValueError(f"tipg-staff:readers must not include {sorted(public)}")
+    return [
+        *readers,
+        "serviceAccount:git-cerulean-cloud@cerulean-338116.iam.gserviceaccount.com",
+    ]

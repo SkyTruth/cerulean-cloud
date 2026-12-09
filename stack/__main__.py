@@ -20,12 +20,8 @@ pulumi.export(
 )
 pulumi.export("cloud_run_tipg_url", cloud_run_tipg.default.statuses[0].url)
 if cloud_run_tipg.staff_service is not None:
-    # The first update deliberately skips this service on a new stack.
     pulumi.export(
-        "cloud_run_tipg_staff_url",
-        cloud_run_tipg.staff_service.statuses.apply(
-            lambda statuses: statuses[0].url if statuses else None
-        ),
+        "cloud_run_tipg_staff_url", cloud_run_tipg.staff_service.statuses[0].url
     )
 pulumi.export("database_url", database.sql_instance_url)
 pulumi.export("database_instance_name", database.instance.connection_name)

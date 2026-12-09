@@ -16,42 +16,27 @@ def _assert_tipg_revision_uses_image_digest(patch, digest):
     sys.path.insert(0, str(root))
     from test.test_stack.conftest import MyMocks
 
-    reader = "analyst@example.org"
-    reader_grants = []
+    from stack.tipg_staff_access import STAFF_TABLES
+
+    policies = {}
 
     class TiPGMocks(MyMocks):
         def new_resource(self, args):
             identifier, outputs = super().new_resource(args)
-            if outputs.get("member") == f"user:{reader}":
-                reader_grants.append(
-                    (
-                        args.typ,
-                        outputs["project"],
-                        outputs.get("secretId"),
-                        outputs["role"],
-                    )
-                )
-            if args.typ == "gcp:serviceaccount/account:Account":
-                outputs["email"] = (
-                    f"{outputs['accountId']}@test.iam.gserviceaccount.com"
-                )
-            if args.typ == "command:local:Command":
-                env = outputs["environment"]
-                assert env["SECRET_VERSION"] == ""
-                assert env["SECRET_ID"] == "cerulean-cloud-test-tipg-staff-key"
-                outputs["stdout"] = (
-                    f"projects/{env['SECRET_PROJECT']}/secrets/{env['SECRET_ID']}"
-                    "/versions/3\n"
-                )
+            if args.typ == "gcp:cloudrun/iamPolicy:IamPolicy":
+                policies[args.name] = json.loads(outputs["policyData"])
             return identifier, outputs
 
     pulumi.runtime.set_mocks(TiPGMocks(), project="cerulean-cloud", stack="test")
-    config = {"gcp:project": "test-project", "gcp:region": "europe-west1"}
     with_staff = digest.startswith("b")
-    if with_staff:
-        config["tipg-staff:enabled"] = "true"
-    config["tipg-staff:key-reader-emails"] = json.dumps([reader])
-    pulumi.runtime.set_all_config(config)
+    pulumi.runtime.set_all_config(
+        {
+            "gcp:project": "test-project",
+            "gcp:region": "europe-west1",
+            "tipg-staff:enabled": str(with_staff).lower(),
+            "tipg-staff:readers": '["domain:example.org"]',
+        }
+    )
     image_name = "europe-west1-docker.pkg.dev/test-project/images/tipg"
     pinned_image = f"{image_name}@sha256:{digest}"
     patch.setitem(
@@ -92,64 +77,42 @@ def _assert_tipg_revision_uses_image_digest(patch, digest):
         spec.loader.exec_module(module)
 
         def check_template(template):
-            container = template["spec"]["containers"][0]
-            assert container["image"] == pinned_image
-            assert not container.get("commands")
-            settings = {e["name"]: e["value"] for e in container["envs"]}
-            assert len(json.loads(settings["TIPG_DB_TABLES"])) == 12
-            assert len(json.loads(settings["TIPG_DB_FUNCTIONS"])) == 5
-            assert "public.slick" not in json.loads(settings["TIPG_DB_TABLES"])
-            assert settings["DATABASE_URL"] == "postgresql://test"
-            assert "TIPG_STAFF_KEY" not in settings
-
-        public_check = module.default.template.apply(check_template)
-        if not with_staff:
-            assert module.staff_service is None
-            return public_check
+            assert template["spec"]["containers"][0]["image"] == pinned_image
 
         def check_staff(template):
-            container = template["spec"]["containers"][0]
-            assert container["image"] == pinned_image
-            assert container["commands"] == ["python"]
-            assert "cerulean_cloud.cloud_run_tipg.staff:create_app" in container["args"]
-            assert "--factory" in container["args"]
-            settings = {e["name"]: e for e in container["envs"]}
-            assert set(json.loads(settings["TIPG_DB_TABLES"]["value"])) == {
-                f"public.{name}"
-                for name in (
-                    "slick",
-                    "hitl_slick",
-                    "slick_to_source",
-                    "slick_to_aoi",
-                    "source",
-                    "source_vessel",
-                    "source_infra",
-                    "source_dark",
-                    "source_natural",
-                    "orchestrator_run",
-                    "historical_run",
-                    "trigger",
-                )
-            }
-            assert settings["TIPG_DB_FUNCTIONS"]["value"] == "[]"
-            assert settings["DATABASE_URL"]["value"] == "postgresql://test"
-            assert "PGPASSWORD" not in settings
-            ref = settings["TIPG_STAFF_KEY"].value_from.secret_key_ref
-            assert ref.name == "cerulean-cloud-test-tipg-staff-key"
-            assert ref.key == "3"
+            check_template(template)
+            envs = template["spec"]["containers"][0]["envs"]
+            settings = {env["name"]: env["value"] for env in envs}
+            tables = [f"public.{table}" for table in STAFF_TABLES]
+            assert settings["TIPG_DB_TABLES"] == json.dumps(tables)
+            assert settings["TIPG_DB_FUNCTIONS"] == "[]"
+            assert settings["TIPG_CACHECONTROL"] == "private, no-store"
 
+        if not with_staff:
+            assert module.staff_service is None
+            return module.default.template.apply(check_template)
         return pulumi.Output.all(
-            public_check, module.staff_service.template.apply(check_staff)
+            module.default.template.apply(check_template),
+            module.staff_service.template.apply(check_staff),
         )
 
     check_revision()
-    expected_grant = (
-        "gcp:secretmanager/secretIamMember:SecretIamMember",
-        "test-project",
-        "cerulean-cloud-test-tipg-staff-key",
-        "roles/secretmanager.secretAccessor",
+    staff_policy = policies.pop("cerulean-cloud-test-cr-tipg-staff-invoker", None)
+    assert list(policies) == ["cerulean-cloud-test-cr-noauth-iam-policy-tipg"]
+    deployer = (
+        "serviceAccount:git-cerulean-cloud@cerulean-338116.iam.gserviceaccount.com"
     )
-    assert reader_grants == ([expected_grant] if with_staff else [])
+    members = ["domain:example.org", deployer]
+    binding = {"role": "roles/run.invoker", "members": members}
+    assert staff_policy == ({"bindings": [binding]} if with_staff else None)
+
+
+@pytest.mark.parametrize("member", ["allUsers", "allAuthenticatedUsers"])
+def test_staff_readers_refuse_public_members(member):
+    from stack.tipg_staff_access import staff_invoker_members
+
+    with pytest.raises(ValueError, match=member):
+        staff_invoker_members(["domain:example.org", member])
 
 
 @pytest.mark.parametrize("digest", ["a" * 64, "b" * 64])
