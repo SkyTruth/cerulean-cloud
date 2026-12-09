@@ -14,7 +14,7 @@ Source matching is a second model. It compares each detection with AIS vessel tr
 |---|---|---|
 | Radar image and polygon | A dark surface pattern at a place and time | Oil, volume, source, one distinct event |
 | Model class `cls` | Nothing; ignore it | — |
-| `machine_confidence` | The map's 0.7 threshold | Any ranking or interpretation |
+| `machine_confidence` | Nothing; the quality screen does not use it | Any filter, ranking or interpretation |
 | Geometric score | Screening detections that have no source match | Oil, source, probability |
 | Collated source score | Ranking candidate sources for review | Responsibility, probability |
 | Latest human class | "Human-classified apparent oil", ambiguous, or not oil | Independent confirmation; the reviewer saw the same imagery |
@@ -25,7 +25,7 @@ For a possible origin label or a search/count by source type, use [origin.md](or
 
 ## Recent data
 
-The FAQ describes imagery arriving 6–12 hours after acquisition and vessel data up to about 72 hours later. Source matches can take longer: two examples were computed 10 and 28 days after their images. Recent detections without a source match are provisional. Keep them separate, record image and retrieval times, and recheck later. Never promise completion within 72 hours.
+The FAQ describes imagery arriving 6–12 hours after acquisition and vessel data up to about 72 hours later. Among 2,000 sampled detections imaged 1–14 October 2026 that have a source match, the first match was computed a median 3.2 days after the image: 16% within 3 days and 97% within 7 days, while the other 3% took more than 14 days, up to 64. A detection from the last 7 days can therefore still lack a collated score, and it then passes the quality screen only on its geometric score. Recent detections without a source match are provisional. Keep them separate, record image and retrieval times, and recheck later. Never promise completion within 72 hours.
 
 ## Coverage context
 

@@ -8,7 +8,7 @@ Use `curl -sS --get URL --data-urlencode 'name=value' ...` so filters are encode
 
 ## Quick start
 
-Run this in a terminal to download potential slick detections in a Mediterranean bounding box for 1–8 May 2025. The filter approximates the map's default [quality screen](#quality-screen); it does not confirm oil or a source.
+Run this in a terminal to download potential slick detections in a Mediterranean bounding box for 1–8 May 2025. The filter is SkyTruth's recommended [quality screen](#quality-screen); it does not confirm oil or a source.
 
 ```sh
 API=https://api.cerulean.skytruth.org/collections
@@ -19,14 +19,14 @@ curl -sS --get "$API/public.slick_plus/items" \
   --data-urlencode "utm_source=$CERULEAN_UTM_SOURCE" \
   --data-urlencode 'bbox=11,36,20,43' \
   --data-urlencode 'datetime=2025-05-01T00:00:00Z/2025-05-08T23:59:59Z' \
-  --data-urlencode 'filter=machine_confidence >= 0.7 AND max_source_collated_score >= 0' \
+  --data-urlencode 'filter=max_source_collated_score > 0 OR (max_source_collated_score IS NULL AND slick_confidence > 0.8)' \
   --data-urlencode 'limit=10000' \
   -o slicks.geojson -w 'HTTP %{http_code}\n'
 ```
 
 For human use, the examples use `utm_medium=api-guide`. **Agents must set `CERULEAN_UTM_MEDIUM='agentic'` and choose `CERULEAN_UTM_SOURCE` under the [skill's attribution rules](../SKILL.md#identify-agentic-use-and-the-user).** Keep both fields as separate URL parameters on every request, page and retry, never inside a CQL filter. They identify usage, not authentication or candidate pollution sources. Bare API URLs below are templates; add the parameters when using them.
 
-Check the HTTP status before opening `slicks.geojson`. A download is complete only when the unique detections received across all pages equal `numberMatched`; see [query rules](#query-rules). On 2026-11-06 this example returned 5 detections, matching the map for the same area and period. Consult [interpretation guidance](methodology.md) before drawing conclusions from the results.
+Check the HTTP status before opening `slicks.geojson`. A download is complete only when the unique detections received across all pages equal `numberMatched`; see [query rules](#query-rules). On 2026-12-07 this example returned 6 detections. Consult [interpretation guidance](methodology.md) before drawing conclusions from the results.
 
 ## Collections
 
@@ -48,28 +48,37 @@ Check the HTTP status before opening `slicks.geojson`. A download is complete on
 
 ## Query rules
 
-- **bbox:** `west,south,east,north` in degrees. It matches polygons that intersect the box, and polygons are not clipped. Split boxes that cross 180°.
+- **bbox:** `west,south,east,north` in degrees. It matches polygons that intersect the box, and polygons are not clipped. Longitude outside ±180 or latitude outside ±90 returns HTTP 422, so clamp latitude at the poles. A box whose west is greater than its east does not wrap across 180°: it returns HTTP 200 for the rest of the latitude band. For 2025 with the quality screen, `175,-20,-175,-10` matched 171 detections, the same number as `-175,-20,175,-10`, while its two halves `175,-20,180,-10` and `-180,-20,-175,-10` matched 3 and 0. Split a box that crosses 180° into two requests and merge the results by `id`.
 - **datetime:** `start/end` in UTC with times, inclusive, applied to `slick_timestamp` on `slick_plus` and to acquisition `start_time` on `sentinel1_grd`. Dates without times return HTTP 500.
 - **filter:** CQL2 text. `=`, `>=`, `IN`, `AND`, `OR`, `IS NULL` and `S_INTERSECTS(geometry, POLYGON((lon lat, ...)))` work. `IS NOT NULL` returns the null rows; use a comparison such as `>= -1000` instead. Array columns cannot be filtered: filter the `*_ids` arrays after download.
-- **limit:** default 10, maximum 50,000. If `numberReturned` is below `numberMatched`, raise `limit` or page with `offset` and `sortby=id` until the unique IDs received equal `numberMatched`.
+- **limit:** default 10, maximum 50,000. It applies after `filter`, so put every condition the API can evaluate in `filter`: filtering a capped page after download drops matching rows. If `numberReturned` is below `numberMatched`, raise `limit` or page with `offset` and `sortby=id` until the unique IDs received equal `numberMatched`. To page newest first, use `sortby=-slick_timestamp,-id`: detections from one scene share a timestamp, and `id` keeps their order stable between pages.
+- **Counts:** `limit=1` still returns `numberMatched`, so one small request gives the count for an area and period without downloading its rows.
 - **ids:** at most 900 IDs per `ids=`; 950 returned HTTP 500. For more, use `filter=id IN (...)`.
 - **Smaller responses:** `properties=id,slick_timestamp,...` keeps only the named fields, and `bbox-only=true` replaces each geometry with its bounding box.
 - **Scope every request** by time, bbox or IDs. Unfiltered requests took 20–60 s or timed out.
-- **Errors:** retry 429, 502, 503 and 504 a few times with growing waits. Correct a query that returns 400, 422 or 500 instead of repeating it. An error page, malformed JSON or a missing count is never zero detections.
+- **Errors:** retry 429, 502, 503 and 504 a few times with growing waits. Correct a query that returns 400, 422 or 500 instead of repeating it. An error page, malformed JSON or a missing count is never zero detections: in an interface, show a failed request as a failed load, not as an empty result.
+- **Apps and pipelines:** serve users from the API on demand instead of storing large parts of the dataset on your side, where it goes stale as detections are matched and reviewed. Vessel and dark-vessel matches are computed in a daily batch, so re-check a detection's sources at most once a day.
 
 ## Quality screen
 
-`machine_confidence >= 0.7 AND max_source_collated_score >= 0` approximates the map's default filters: at least one candidate source with a collated score of 0 or more, plus the map's legacy 0.7 threshold. The API cannot see three map rules: the map counts only candidates ranked 1–3, admits reviewer-verified candidates at any rank or score, and, in vessel and structure searches, drops reviewer-rejected ones. For 11–20°E 36–43°N, 1–8 May 2025 both returned the same 5 detections; worldwide for those dates the map showed 110 and the API 109. Use the map when results must match it exactly.
+`max_source_collated_score > 0 OR (max_source_collated_score IS NULL AND slick_confidence > 0.8)` is SkyTruth's recommended screen. A detection passes on either condition:
 
-Recent detections can wait days for source matching. For a requested review of recent data, run a separate query with `machine_confidence >= 0.7 AND max_source_collated_score IS NULL AND (slick_confidence >= 0.8 OR slick_confidence IS NULL)` (plus your bbox and dates), which applies the map's rules for detections without a candidate, and label its results provisional.
+- at least one candidate source, at any rank, has a collated score above 0: the stronger indicator;
+- no collated score exists and the geometric score (`slick_confidence`) is above 0.8: the backup indicator.
 
-This screen defines the retrieval population; [possible origin estimation](origin.md) is a separate step. Its candidate threshold is strictly `source_collated_score > 0`, applied to each row, and it considers all available ranks and types. A screen match at score zero does not establish a possible origin. The default screen omits no-source detections: include the separate provisional population when the requested scope needs those detections, recording the filter change and counts.
+The screen does not use `machine_confidence`. Put the screen in parentheses before joining another condition to it with `AND`.
+
+Worldwide for 1–8 May 2025 the screen returned 215 detections on 2026-12-07: 144 on the collated score and 71 on the geometric score. The map's default filters select differently: they add a 0.7 `machine_confidence` threshold, hide detections without a candidate source and count only candidates ranked 1–3. On 2026-10-26 the map showed 110 detections for that week, and 5 for the quick-start box where the screen returns 6. Use the [map route](computer-use.md) when a result must match what the map shows, and name the route with every count.
+
+Source matching [takes days](methodology.md#recent-data), so a detection from the last 7 days can still lack a collated score and pass on the geometric score alone. Report those detections separately and label them provisional.
+
+This screen defines the retrieval population; [possible origin estimation](origin.md) is a separate step. It applies `source_collated_score > 0` to each candidate row, across all ranks and types. A detection that passes only on the geometric score has no positive-scoring candidate.
 
 ## Recipes
 
 Set `API`, `CERULEAN_UTM_MEDIUM` and `CERULEAN_UTM_SOURCE` as in the [quick start](#quick-start).
 
-**Area and period.** Use the quick start above. For a polygon, add `AND S_INTERSECTS(geometry, POLYGON((14 36, 15 36, 15 37, 14 37, 14 36)))` to the filter, as closed rings of `lon lat` pairs. For 1–8 May 2025 this polygon returned 4111397.
+**Area and period.** Use the quick start above. For a polygon, put the screen in parentheses and add `AND S_INTERSECTS(geometry, POLYGON((14 36, 15 36, 15 37, 14 37, 14 36)))` to the filter, as closed rings of `lon lat` pairs. For 1–8 May 2025 this polygon returned 4111397.
 
 **One detection.**
 
@@ -112,9 +121,9 @@ curl -sS --get --data-urlencode "utm_medium=$CERULEAN_UTM_MEDIUM" --data-urlenco
   --data-urlencode 'bbox-only=true' --data-urlencode 'limit=10000' -o vessel-215371000.geojson
 ```
 
-Keep rows with `source_rank <= 3` and `source_collated_score >= 0`. Then fetch those detections with `ids=`, `filter=machine_confidence >= 0.7` and `properties=id,slick_timestamp,hitl_cls_name` to get their image dates and to drop IDs that are missing from `slick_plus` or below the map's 0.7 threshold.
+Keep rows with `source_collated_score > 0`. Then fetch those detections with `ids=` and `properties=id,slick_timestamp,hitl_cls_name` to get their image dates and to drop IDs that are missing from `slick_plus`.
 
-- For MMSI 215371000 this gave 32 rows and 5 screened detections, 2 of them since 2024-01-01: 3517386 and 4111397.
+- On 2026-12-07 MMSI 215371000 had 46 rows, 6 of them with a positive score. All 6 detections are in `slick_plus`, 2 of them imaged since 2024-01-01: 3517386 and 4111397.
 - The map's vessel view shows only 4111397 for that period, which is consistent with a reviewer rejecting the 3517386 association. The API cannot show rejections.
 - Report screened rows as candidate associations, and check the vessel on the map before relying on any of them.
 
@@ -124,13 +133,15 @@ Keep rows with `source_rank <= 3` and `source_collated_score >= 0`. Then fetch t
 curl -sS --get --data-urlencode "utm_medium=$CERULEAN_UTM_MEDIUM" --data-urlencode "utm_source=$CERULEAN_UTM_SOURCE" "$API/public.aoi_eez/items" --data-urlencode 'mrgid=5682' -o aoi.geojson   # Italy: aoi_id 224
 ```
 
-Look up an IHO sea area in `public.aoi_iho` by `mrgid`, or an MPA in `public.aoi_mpa` by `wdpaid`. Query `slick_plus` for the period with the screen and `properties=id,aoi_type_N_ids`, where N is 1 for an EEZ, 2 for an IHO sea area or 3 for an MPA, adding a rough bbox around the area if you know one, to shrink the download. Keep the features whose `aoi_type_N_ids` contains the `aoi_id`. Italy's EEZ, 1–8 May 2025: 6 detections, the same 6 the map shows with that EEZ selected. Membership is Cerulean's precomputed intersection.
+Look up an IHO sea area in `public.aoi_iho` by `mrgid`, or an MPA in `public.aoi_mpa` by `wdpaid`. Query `slick_plus` for the period with the screen and `properties=id,aoi_type_N_ids`, where N is 1 for an EEZ, 2 for an IHO sea area or 3 for an MPA, adding a rough bbox around the area if you know one, to shrink the download. Keep the features whose `aoi_type_N_ids` contains the `aoi_id`. Italy's EEZ, 1–8 May 2025: 9 detections on 2026-12-07. Membership is Cerulean's precomputed intersection.
 
 ## Coverage context
 
 Use `curl` against `$API/public.sentinel1_grd/items` with the same bbox (for a named area, the bounding box of its `public.aoi` outline) and UTC `datetime` interval, `datetime-column=start_time` (the collection's default, kept explicit), `f=geojson`, `sortby=id`, `limit=100`, and both UTM fields. This selects by acquisition start, not ingestion time. Fetch all pages, deduplicate `scene_id`, and retain `start_time`, `end_time`, `absolute_orbit_number` and full geometry. Include scenes with no detected slicks; apply no slick quality filters.
 
 Intersect footprints with the AOI outline (the bbox, your polygon, or the `public.aoi` geometry), union the intersections, and divide their geodesic or equal-area projected area by AOI area, for example with shapely and pyproj: the **fraction intersected at least once**. Do not use `bbox-only=true` or sum overlapping scene areas. Without a geometry library, report the scenes, acquisition dates and gaps, and state that the fraction was not computed. Report acquisition dates and gaps, including the period's ends; inspect intersections by date when timing matters. Overlapping slices from one pass are not separate visits.
+
+For counts binned by time, such as a monthly chart, count the scenes in each bin with the same bbox (`limit=1` and `numberMatched` are enough), show them beside the detections, and mark a bin with no scenes as no imagery, not as zero detections.
 
 Label this **Cerulean inventory footprint coverage**, subject to the [processing and interpretation limits](methodology.md#coverage-context). Query syntax and full-geometry return verified on 2026-11-06.
 

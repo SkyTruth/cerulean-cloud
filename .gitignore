@@ -118,6 +118,9 @@ venv.bak/
 # Rope project settings
 .ropeproject
 
+# VS Code workspace settings
+.vscode/
+
 # mkdocs documentation
 /site
 

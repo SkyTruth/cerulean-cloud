@@ -91,7 +91,7 @@ default = gcp.cloudrun.Service(
                             value=git_sha,
                         ),
                     ],
-                    resources=dict(limits=dict(memory="8Gi", cpu="2000m")),
+                    resources=dict(limits=dict(memory="4Gi", cpu="2000m")),
                 ),
             ],
             timeout_seconds=300,

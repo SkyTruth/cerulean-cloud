@@ -481,16 +481,25 @@ function deadline on local discovery. HTTP requests default to dry-run
 when omitted and record a cloud function log link. Local runs print
 progress locally and leave the trigger log link empty.
 
-`notebooks/TriggerOnDemand.ipynb` uses the same local runner. Choose one scene
-source: EODAG date/region search, an explicit list, or a CSV. EODAG applies catalog,
-H/M resolution, and ocean filters; lists and CSVs provide already selected IDs.
-Common options support an additional exclusion CSV and deduplication. CSV input/exclusion accepts
-`scene_id` or legacy `s1_scene_id`. Setup uses `STACK_SECRETS`, `GCP_PROJECT`, and
-`GCP_REGION`; rerun it after changing stacks. The orchestration cell checks the DB
-and passes the selected scenes to the same concurrent runner. Set `OVERWRITE = True`
-to skip the scene history lookup. `DRY_RUN` must be `True` or `False` (default:
-`True`). All batches share one trigger and confirmations are printed as they arrive.
-The ASA and imagery download utilities have their own execution paths.
+`notebooks/TriggerOnDemand.ipynb` triggers short scene lists by hand and does not
+use the local runner. Setup reads the selected stack's entry from `STACK_SECRETS`
+in `.env`; rerun it after changing stacks. Scenes come from an explicit list or a
+CSV with an `s1_scene_id` column, and a second CSV in the same format removes
+scenes from the list. The orchestrator cells either post records in batches of 100
+to the stack's scene relevancy function, which adds them to the orchestrator queue
+that daily scenes use, or post each scene straight to the orchestrator's
+`/orchestrate` endpoint with a 0.1-second timeout and errors ignored. With
+`USE_FAKE_FOOTPRINT = True` (the default), scene relevancy records carry a
+placeholder footprint instead of one read from `productInfo.json` in the
+requester-pays `sentinel-s1-l1c` bucket. Neither route checks whether a scene
+already succeeded, so a scene sent twice runs twice, and neither writes a
+`historical_run` row. The ASA cells create one Cloud Task per scene, post each
+scene to the ASA function, or run one VESSEL batch through the stack's paused
+backlog Scheduler job for unfinished, not-yet-queued runs captured since the
+oldest scene in the list. Other cells download GeoTIFFs, list scene IDs by date
+from the AWS Open Data bucket, and send a date range's scenes to scene
+relevancy. Backfills belong in the CLI above, which skips completed scenes, uses
+the stage's historical queue, and records the run.
 
 ### Historical run diagnostics
 
