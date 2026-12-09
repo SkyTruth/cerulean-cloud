@@ -100,7 +100,16 @@ async def get_processed_scene_ids(scene_ids):
     """Find scenes with any successful inference run in this stack's database."""
     if not scene_ids:
         return set()
-    conn = await asyncpg.connect(os.environ["DB_URL"], timeout=30, command_timeout=30)
+    for attempt in range(3):
+        try:
+            conn = await asyncpg.connect(
+                os.environ["DB_URL"], timeout=30, command_timeout=30
+            )
+            break
+        except (OSError, asyncpg.PostgresConnectionError):
+            if attempt == 2:
+                raise
+            await asyncio.sleep(2**attempt)
     try:
         rows = await conn.fetch(
             """
@@ -271,6 +280,45 @@ def main(request):
         abort(400, description=str(exc))
 
 
+def print_scene_selection(request_json, summary, candidate_count):
+    """Explain the selection before any tasks are submitted."""
+    total = summary["scene_count"]
+    if "scene_ids" in request_json:
+        source = f"Scene IDs supplied (including repeats): {total:,}"
+        candidates = f"Unique scene IDs supplied: {candidate_count:,}"
+    else:
+        source = f"GEODES catalog records matching the search: {total:,}"
+        candidates = (
+            "Unique high- or medium-resolution scenes with footprints "
+            f"intersecting the ocean: {candidate_count:,}"
+        )
+    if request_json.get("overwrite"):
+        history = "Scenes skipped due to processing history: 0 (overwrite enabled)"
+    else:
+        history = (
+            "Scenes skipped because this stack already recorded a successful "
+            f"inference run: {summary['already_processed_scene_count']:,}"
+        )
+    lines = [
+        "Historical scene selection",
+        source,
+        candidates,
+        history,
+        f"Scenes eligible to queue: {summary['filtered_scene_count']:,}",
+    ]
+    if "release_rate" in summary:
+        lines.extend(
+            [
+                f"Planned release rate: {summary['release_rate']:,g} scenes/hour "
+                f"({RELEASE_HEADROOM:.0%} of the requested "
+                f"{request_json['throughput']:,g} scenes/hour)",
+                f"Planned task release window: {summary['release_start']} "
+                f"to {summary['release_end']}",
+            ]
+        )
+    print("\n  ".join(lines), flush=True)
+
+
 async def run_historical(request_json, *, logs_url="", deadline=None, trigger_id=None):
     """Run selection, DB exclusion, tracking, and queueing locally or over HTTP.
 
@@ -286,6 +334,7 @@ async def run_historical(request_json, *, logs_url="", deadline=None, trigger_id
     total_scenes, filtered_scenes = handle_search(request_json)
     # Submit each scene once, even when a catalog or supplied list repeats it.
     filtered_scenes = list(dict.fromkeys(filtered_scenes))
+    candidate_count = len(filtered_scenes)
     filtered_scenes, already_processed_scene_count = await exclude_processed_scenes(
         filtered_scenes, overwrite=request_json.get("overwrite", False)
     )
@@ -306,7 +355,7 @@ async def run_historical(request_json, *, logs_url="", deadline=None, trigger_id
         summary["release_rate"] = release_rate
         summary["release_start"] = release_start.isoformat(timespec="seconds")
         summary["release_end"] = release_end.isoformat(timespec="seconds")
-    print(f"Historical scene selection: {summary}")
+    print_scene_selection(request_json, summary, candidate_count)
     if list_only:
         return {**summary, "scene_ids": filtered_scenes}
 

@@ -72,6 +72,10 @@ def test_local_eodag_discovery_filters_db_and_queues_selected_scenes(
     assert summary["scene_count"] == 3
     assert summary["already_processed_scene_count"] == 1
     assert summary["queued_count"] == 1
+    assert "GEODES catalog records matching the search: 3" in result.stderr
+    assert "footprints intersecting the ocean: 2" in result.stderr
+    assert "already recorded a successful inference run: 1" in result.stderr
+    assert "Scenes eligible to queue: 1" in result.stderr
     assert queue.call_args.args[0] == ["S1A_IW_GRDH_new"]
     trigger.assert_not_awaited()  # Local batches reuse the history record's trigger.
     assert queue.call_args.args[1] == summary["trigger_id"]
@@ -208,6 +212,9 @@ def test_local_csv_batches_and_rechecks_db_before_each_batch(
     assert summary["scene_count"] == 207
     assert summary["already_processed_scene_count"] == 2
     assert summary["filtered_scene_count"] == summary["queued_count"] == 204
+    assert "Scene IDs supplied (including repeats): 207" in result.stderr
+    assert "Unique scene IDs supplied: 206" in result.stderr
+    assert "Scenes eligible to queue: 205" in result.stderr
     assert summary["dry_run"] is dry_run
     assert "batches" not in summary
     record = client.save_historical_run.await_args.args[0]
@@ -251,6 +258,10 @@ def test_local_throughput_spaces_batches_and_reports_window(local_execution, tmp
     assert summary["release_rate"] == 3600
     assert summary["release_start"] == start.isoformat()
     assert summary["release_end"] == (start + timedelta(seconds=205)).isoformat()
+    assert "3,600 scenes/hour (90% of the requested 4,000 scenes/hour)" in result.stderr
+    assert (
+        f"Planned task release window: {summary['release_start']} to {summary['release_end']}"
+    ) in result.stderr
     calls = sorted(queue.call_args_list, key=lambda call: call.kwargs["batch_number"])
     assert [call.kwargs["schedule_time"] for call in calls] == [
         start + timedelta(seconds=seconds) for seconds in (0, 100, 200)
@@ -690,6 +701,7 @@ def test_local_overwrite_skips_history_in_discovery_and_every_batch(
     assert result.exit_code == 0, result.output
     summary = json.loads(result.stdout)
     assert summary["already_processed_scene_count"] == 0
+    assert "processing history: 0 (overwrite enabled)" in result.stderr
     assert summary["queued_count"] == 101
     calls = sorted(queue.call_args_list, key=lambda call: call.kwargs["batch_number"])
     assert [call.args[0] for call in calls] == [

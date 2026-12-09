@@ -1089,3 +1089,14 @@ def test_calculate_centerlines():
     # ax.set_title("Original Polygons and Calculated centerline")
     # ax.legend()
     # plt.show()
+
+
+@pytest.mark.asyncio
+async def test_database_engine_is_disposed_after_an_error(monkeypatch):
+    engine = MagicMock(dispose=AsyncMock())
+    monkeypatch.setattr(orchestrator_handler, "get_engine", lambda db_url: engine)
+    dependency = orchestrator_handler.get_database_engine()
+    assert await dependency.__anext__() is engine
+    with pytest.raises(RuntimeError):
+        await dependency.athrow(RuntimeError())
+    engine.dispose.assert_awaited_once()

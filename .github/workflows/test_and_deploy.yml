@@ -148,6 +148,7 @@ jobs:
           environment: test
           pulumi-version: 3.121.0
           pulumi-stack-passphrase: test
+          infer-gpus: '1'
 
   deploy-staging:
     name: Deploy [STAGING]
@@ -194,3 +195,4 @@ jobs:
           environment: prod20240903
           pulumi-version: 3.121.0
           pulumi-stack-passphrase: prod20240903
+          infer-gpus: '3'
