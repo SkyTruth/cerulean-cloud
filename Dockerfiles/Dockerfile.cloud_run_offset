@@ -5,6 +5,7 @@ WORKDIR /app
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 COPY cerulean_cloud/cloud_run_infer/requirements.txt ./requirements.txt
+RUN sed -i 's#whl/cpu#whl/cu126#' requirements.txt
 
 RUN pip install \
       --no-input \

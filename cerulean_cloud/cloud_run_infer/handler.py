@@ -2,6 +2,8 @@
 Ref: https://github.com/python-engineer/ml-deployment/tree/main/google-cloud-run
 """
 
+import os
+import threading
 from typing import Dict
 
 from fastapi import Depends, FastAPI
@@ -30,6 +32,9 @@ add_timing_middleware(app, prefix="app")
 # Configure the logger once at startup
 configure_structured_logger("cerulean_cloud")
 
+# Requests beyond this many per worker process wait here instead of all running the model at once
+predict_slots = threading.BoundedSemaphore(int(os.getenv("PREDICT_SLOTS", "1")))
+
 
 @app.get("/", description="Health Check", tags=["Health Check"])
 def ping() -> Dict:
@@ -51,4 +56,5 @@ def predict(request: Request, payload: PredictPayload) -> InferenceResultStack:
     model = get_model(payload.model_dict)
     record_timing(request, note="Model loaded")
 
-    return model.predict(payload.inf_stack)
+    with predict_slots:
+        return model.predict(payload.inf_stack)
