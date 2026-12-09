@@ -111,6 +111,11 @@ def upgrade() -> None:
         ),
         sa.Column("model", sa.Integer, sa.ForeignKey("model.id"), nullable=False),
         sa.Column("sentinel1_grd", sa.BigInteger, sa.ForeignKey("sentinel1_grd.id")),
+        sa.Column("asa_vessel_time", sa.DateTime),
+        sa.Column("asa_infra_time", sa.DateTime),
+        sa.Column("asa_dark_time", sa.DateTime),
+        sa.Column("asa_natural_time", sa.DateTime),
+        sa.Column("asa_batch_queued_at", sa.DateTime),
     )
 
     op.create_table(
@@ -202,8 +207,10 @@ def upgrade() -> None:
     op.create_table(
         "filter",
         sa.Column("id", sa.BigInteger, primary_key=True),
-        sa.Column("json", sa.JSON, nullable=False),
-        sa.Column("hash", sa.Text),
+        sa.Column("url", sa.Text, nullable=False),
+        sa.Column("name", sa.Text),
+        sa.Column("create_time", sa.DateTime, server_default=sa.func.now()),
+        sa.Column("update_time", sa.DateTime, server_default=sa.func.now()),
     )
 
     op.create_table(
@@ -497,9 +504,32 @@ def upgrade() -> None:
         "uq_hitl_request_slick_user", "hitl_request", ["slick", "user"]
     )
 
+    op.create_table(
+        "historical_run",
+        sa.Column("id", sa.BigInteger, primary_key=True),
+        sa.Column(
+            "trigger", sa.BigInteger, sa.ForeignKey("trigger.id"), nullable=False
+        ),
+        sa.Column("cli_command", sa.Text, nullable=False),
+        sa.Column("date_start", sa.Date, nullable=False),
+        sa.Column("date_end", sa.Date, nullable=False),
+        sa.Column("geometry", Geography("MULTIPOLYGON")),
+        sa.Column("dry_run", sa.Boolean, nullable=False),
+        sa.Column("eodag_count", sa.Integer),
+        sa.Column("queued_task_count", sa.Integer),
+        sa.Column("submission_start_time", sa.DateTime(timezone=True), nullable=False),
+        # NULL until the submission attempt ends, so an interrupted run stays visible.
+        sa.Column("submission_end_time", sa.DateTime(timezone=True)),
+        sa.Column("git_hash", sa.Text),
+        sa.Column("git_tag", sa.Text),
+        sa.Column("submission_success", sa.Boolean),
+        sa.Column("submission_error", sa.Text),
+    )
+
 
 def downgrade() -> None:
     """drop tables"""
+    op.drop_table("historical_run")
     op.drop_constraint("uq_hitl_request_slick_user", "hitl_request", type_="unique")
     op.drop_table("hitl_request")
     op.drop_table("hitl_slick")

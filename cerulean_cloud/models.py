@@ -33,6 +33,7 @@ from cerulean_cloud.cloud_run_infer.schema import (
 )
 
 logger = logging.getLogger("cerulean_cloud")
+_loaded = {}  # TorchScript modules by path, kept for the life of the process
 
 
 class BaseModel:
@@ -68,7 +69,11 @@ class BaseModel:
         """
         try:
             if self.model is None:
-                self.model = torch.jit.load(self.model_path_local, map_location="cpu")
+                if self.model_path_local not in _loaded:
+                    _loaded[self.model_path_local] = torch.jit.load(
+                        self.model_path_local, map_location=self.device
+                    )
+                self.model = _loaded[self.model_path_local]
                 self.model.eval()
         except Exception as e:
             logger.error(
@@ -880,7 +885,8 @@ class FASTAIUNETModel(BaseModel):
         Stitches together multiple InferenceResultStacks from the FASTAIUNET model.
 
         Args:
-            tileset_results: The list of InferenceResultStacks to stitch together.
+            tileset_results: Tile stacks consumed during stitching. Each decoded
+                result's serialized payload is cleared in place.
         """
         logger.info(
             {
@@ -933,6 +939,7 @@ class FASTAIUNETModel(BaseModel):
                     tile_probs_by_class.append(
                         self.deserialize(inference_result.json_data).detach().numpy()
                     )
+                    inference_result.json_data = ""
                     bounds_list.append(tileset_bounds[i][j])
 
         if len(bounds_list) == 0:
@@ -1319,7 +1326,7 @@ def tensor_to_base64(tensor):
         str: A base64 encoded string of the tensor.
     """
     buffer = BytesIO()
-    torch.save(tensor.clone(), buffer)
+    torch.save(tensor.cpu().clone(), buffer)
     # PYTHON BUG If you don't clone() the tensor, then the (1, 512, 512) tensor will be recorded in N times the amount of memory, where N is the number of output predictions this tensor was extracted from?!? This causes N predictions to be require NxN (N^2) data for storing!
     buffer.seek(0)
     return b64encode(buffer.read()).decode("utf-8")
