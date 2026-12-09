@@ -18,7 +18,10 @@ import urllib.request
 from pathlib import Path
 
 API = "https://api.cerulean.skytruth.org/collections"
-SCREEN = "machine_confidence >= 0.7 AND max_source_collated_score >= 0"
+SCREEN = (
+    "max_source_collated_score > 0 "
+    "OR (max_source_collated_score IS NULL AND slick_confidence > 0.8)"
+)
 EXPECTED = json.loads(
     (Path(__file__).resolve().parent / "expected_contract.json").read_text()
 )
@@ -177,7 +180,7 @@ def screen_example():
 @check("polygon example")
 def polygon_example():
     polygon = EXPECTED["polygon"]
-    spatial = f"{SCREEN} AND S_INTERSECTS(geometry, {polygon['wkt']})"
+    spatial = f"({SCREEN}) AND S_INTERSECTS(geometry, {polygon['wkt']})"
     found = rows("public.slick_plus", **example_window(filter=spatial, properties="id"))
     return polygon["ids"], sorted(r["id"] for r in found)
 
@@ -285,7 +288,7 @@ def aoi():
     return (expected["aoi_id"], expected["ids"]), (aoi_id, members)
 
 
-@check("vessel candidate rows passing rank and score screen")
+@check("vessel candidate rows with a positive score")
 def vessel():
     v = EXPECTED["vessel"]
     candidates = rows(
@@ -296,11 +299,7 @@ def vessel():
         **{"bbox-only": "true"},
     )
     screened = sorted(
-        {
-            r["slick_id"]
-            for r in candidates
-            if r["source_rank"] <= 3 and r["source_collated_score"] >= 0
-        }
+        {r["slick_id"] for r in candidates if (r["source_collated_score"] or 0) > 0}
     )
     return (v["rows"], v["screened_ids"]), (len(candidates), screened)
 
