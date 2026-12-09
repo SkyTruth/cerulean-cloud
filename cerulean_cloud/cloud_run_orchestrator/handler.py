@@ -343,9 +343,13 @@ def get_roda_sentinelhub_client():
     return RodaSentinelHubClient()
 
 
-def get_database_engine():
+async def get_database_engine():
     """get database engine"""
-    return get_engine(db_url=os.getenv("DB_URL"))
+    engine = get_engine(db_url=os.getenv("DB_URL"))
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
 
 
 @app.get("/", description="Health Check", tags=["Health Check"])
