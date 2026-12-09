@@ -169,27 +169,26 @@ class CloudRunInferenceClient:
             inf_stack=inf_stack, model_dict=self.model_dict, scene_id=self.scene_id
         )
 
-        max_retries = 2  # Total attempts including the first try
-        retry_delay = 5  # Delay in seconds between retries
-
-        for attempt in range(1, max_retries + 1):
+        # Allow time for a GPU cold start, including a fresh image pull.
+        for attempt, delay in enumerate((5, 10, 20, 40, 60, None), start=1):
             try:
                 res = await http_client.post(
                     self.url + "/predict", json=payload.dict(), timeout=None
                 )
                 if res.status_code == 200:
                     return InferenceResultStack(**res.json())
+                retryable = res.status_code in (429, 500, 503)
                 logger.warning(_status_code_warning(attempt, res.status_code))
             except Exception as e:
+                retryable = isinstance(e, httpx.TransportError)
                 logger.warning(_exception_warning(attempt, e))
 
-            if attempt < max_retries:
-                await asyncio.sleep(retry_delay)  # Wait before retrying
-            else:
-                logger.error("Failed to get inference")
+            if delay is None or (attempt >= 2 and not retryable):
+                break
+            await asyncio.sleep(delay)
 
-        # If all attempts fail, raise an exception
-        raise Exception(f"All attempts failed after {max_retries} retries.")
+        logger.error("Failed to get inference")
+        raise Exception(f"All inference attempts failed ({attempt} attempts).")
 
     async def get_tile_inference(self, http_client, tile_bounds, rescale=(0, 255)):
         """
