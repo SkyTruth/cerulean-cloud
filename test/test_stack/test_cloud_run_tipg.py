@@ -1,6 +1,7 @@
 """A changed image digest must change TiPG's Cloud Run revision template."""
 
 import importlib.util
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -15,9 +16,26 @@ def _assert_tipg_revision_uses_image_digest(patch, digest):
     sys.path.insert(0, str(root))
     from test.test_stack.conftest import MyMocks
 
-    pulumi.runtime.set_mocks(MyMocks(), project="cerulean-cloud", stack="test")
+    from stack.tipg_staff_access import STAFF_TABLES
+
+    policies = {}
+
+    class TiPGMocks(MyMocks):
+        def new_resource(self, args):
+            identifier, outputs = super().new_resource(args)
+            if args.typ == "gcp:cloudrun/iamPolicy:IamPolicy":
+                policies[args.name] = json.loads(outputs["policyData"])
+            return identifier, outputs
+
+    pulumi.runtime.set_mocks(TiPGMocks(), project="cerulean-cloud", stack="test")
+    with_staff = digest.startswith("b")
     pulumi.runtime.set_all_config(
-        {"gcp:project": "test-project", "gcp:region": "europe-west1"}
+        {
+            "gcp:project": "test-project",
+            "gcp:region": "europe-west1",
+            "tipg-staff:enabled": str(with_staff).lower(),
+            "tipg-staff:readers": '["domain:example.org"]',
+        }
     )
     image_name = "europe-west1-docker.pkg.dev/test-project/images/tipg"
     pinned_image = f"{image_name}@sha256:{digest}"
@@ -61,9 +79,40 @@ def _assert_tipg_revision_uses_image_digest(patch, digest):
         def check_template(template):
             assert template["spec"]["containers"][0]["image"] == pinned_image
 
-        return module.default.template.apply(check_template)
+        def check_staff(template):
+            check_template(template)
+            envs = template["spec"]["containers"][0]["envs"]
+            settings = {env["name"]: env["value"] for env in envs}
+            tables = [f"public.{table}" for table in STAFF_TABLES]
+            assert settings["TIPG_DB_TABLES"] == json.dumps(tables)
+            assert settings["TIPG_DB_FUNCTIONS"] == "[]"
+            assert settings["TIPG_CACHECONTROL"] == "private, no-store"
+
+        if not with_staff:
+            assert module.staff_service is None
+            return module.default.template.apply(check_template)
+        return pulumi.Output.all(
+            module.default.template.apply(check_template),
+            module.staff_service.template.apply(check_staff),
+        )
 
     check_revision()
+    staff_policy = policies.pop("cerulean-cloud-test-cr-tipg-staff-invoker", None)
+    assert list(policies) == ["cerulean-cloud-test-cr-noauth-iam-policy-tipg"]
+    deployer = (
+        "serviceAccount:git-cerulean-cloud@cerulean-338116.iam.gserviceaccount.com"
+    )
+    members = ["domain:example.org", deployer]
+    binding = {"role": "roles/run.invoker", "members": members}
+    assert staff_policy == ({"bindings": [binding]} if with_staff else None)
+
+
+@pytest.mark.parametrize("member", ["allUsers", "allAuthenticatedUsers"])
+def test_staff_readers_refuse_public_members(member):
+    from stack.tipg_staff_access import staff_invoker_members
+
+    with pytest.raises(ValueError, match=member):
+        staff_invoker_members(["domain:example.org", member])
 
 
 @pytest.mark.parametrize("digest", ["a" * 64, "b" * 64])

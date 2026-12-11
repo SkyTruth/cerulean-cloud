@@ -1,5 +1,8 @@
 encryptionsalt: v1:5bZrZv+vt08=:v1:2g/MGwZygH99RO1o:/SYBjfvFWKhefeTSbupB2bXA3G8wsg==
 config:
+  tipg-staff:enabled: "true"
+  tipg-staff:readers:
+    - domain:skytruth.org
   ais:credentials: world-fishing-827-service-account-json
   aws:region: eu-central-1
   cerulean-cloud:dryrun_asa: "" # Make empty "" to turn on Automatic Source Association

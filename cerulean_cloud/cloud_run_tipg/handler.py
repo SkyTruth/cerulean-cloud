@@ -144,7 +144,10 @@ add_exception_handlers(app, DEFAULT_STATUS_CODES)
 @app.get("/register", include_in_schema=False)
 async def register_table(request: Request):
     """Manually register tables"""
-    await _initialize_db(request.app)
+    if getattr(request.app.state, "pool", None) is None:
+        await _initialize_db(request.app)
+    else:
+        await register_collection_catalog(request.app, db_settings=db_settings)
     return {
         "status": "ok",
         "registered": list(request.app.state.collection_catalog.keys()),
