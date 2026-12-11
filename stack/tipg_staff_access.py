@@ -9,7 +9,6 @@ STAFF_TABLES = (
     "source_vessel",
     "source_infra",
     "source_dark",
-    "source_natural",
     "orchestrator_run",
     "historical_run",
     "trigger",
