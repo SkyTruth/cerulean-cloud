@@ -40,7 +40,7 @@ The opt-in staff service uses the public TiPG service account, image and Postgre
 | Purpose | Staff collections in the `public` schema |
 | --- | --- |
 | Detections, reviews and associations | `slick`, `hitl_slick`, `slick_to_source`, `slick_to_aoi` |
-| Candidate sources | `source`, `source_vessel`, `source_infra`, `source_dark`, `source_natural` |
+| Candidate sources | `source`, `source_vessel`, `source_infra`, `source_dark` |
 | Processing history | `orchestrator_run`, `historical_run`, `trigger` |
 
 The staff [collection allowlist](../../stack/tipg_staff_access.py) controls what TiPG publishes. The shared database login has broader privileges and also runs migrations. The API excludes user and activity tables including `users`, `accounts`, `sessions`, `verifications`, `subscription`, `filter`, `aoi_user` and `hitl_request`. Each approved table includes all its columns, including future additions. Staff can read reviewer IDs, notes, vessel tracks, processing logs, historical-run commands and any slick associations with user-defined AOIs. Use the public URL for the original public catalog.
