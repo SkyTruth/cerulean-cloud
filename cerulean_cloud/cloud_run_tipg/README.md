@@ -47,7 +47,7 @@ The staff [collection allowlist](../../stack/tipg_staff_access.py) controls what
 
 ### Enable a stack
 
-Set `tipg-staff:enabled` to `"true"` and list the allowed callers in `tipg-staff:readers` as IAM members. The test stack already enables it with `domain:skytruth.org`, which admits every account in SkyTruth's Google Workspace. Add `user:` or `group:` entries for people outside the domain. Push the change and run **Test and Deploy** on the feature branch to deploy to test.
+Set `tipg-staff:enabled` to `"true"` and list the allowed callers in `tipg-staff:readers` as IAM members. The test, staging and `prod20240903` stacks enable it with `domain:skytruth.org`, which admits every account in SkyTruth's Google Workspace. Add `user:` or `group:` entries for people outside the domain. Push the change and run **Test and Deploy** on the feature branch to deploy to test.
 
 Pulumi grants `roles/run.invoker` on the staff service to the readers and the GitHub deployment account. That policy replaces other grants on the service; project-level roles that include `run.routes.invoke` still apply. Pulumi refuses `allUsers` and `allAuthenticatedUsers` as readers. The workflow deploys the staff service with the rest of the stack and runs database migrations. The smoke check verifies that a request without a token is rejected, then uses an identity token for the deployment account to call `/register` and check that the catalog lists exactly the approved collections.
 
