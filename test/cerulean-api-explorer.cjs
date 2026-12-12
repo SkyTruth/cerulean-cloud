@@ -76,7 +76,7 @@ async function check(browser) {
     ),
     ["400", "500", "700"],
   )
-  const logo = page.getByRole("link", { name: "SkyTruth Cerulean documentation" }).locator("svg")
+  const logo = page.locator('use[href="#wordmark"]:visible')
   const marker = quick.locator("[data-point] circle:last-child").first()
   for (const [colorScheme, ink, slick] of [
     ["dark", "rgb(255, 255, 255)", "rgb(255, 163, 0)"],
@@ -164,8 +164,9 @@ async function check(browser) {
       await inspect(legacy, key)
     }
   }
-  for (const width of [320, 375, 728, 960, 1440]) {
+  for (const width of [320, 375, 655, 656, 728, 960, 1440, 1600]) {
     await page.setViewportSize({ width, height: 800 })
+    assert.equal(await logo.count(), 1, "one visible Cerulean logo at " + width)
     assert(
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
       "overflow at " + width,
