@@ -1,5 +1,6 @@
 """Public and staff TiPG collections must be explicitly allowlisted."""
 
+import asyncio
 import importlib
 import json
 from pathlib import Path
@@ -106,6 +107,8 @@ async def test_curated_collections(postgresql, monkeypatch):
             INSERT INTO sentinel1_grd (id, scene_id, start_time, end_time, url, geometry)
             SELECT n, 'SCENE-' || n, '2025-05-01', '2025-05-02', 'private',
                    ST_MakeEnvelope(0,0,2,2,4326) FROM generate_series(1,5) n;
+            UPDATE sentinel1_grd SET geometry =
+                'POLYGON((179 61,-179 61,-179 62,179 62,179 61))' WHERE id=5;
             INSERT INTO orchestrator_run (inference_start_time, inference_end_time,
                 trigger, model, inference_run_logs, geometry, asa_vessel_time, sentinel1_grd, success)
             SELECT now(), now(), (SELECT min(id) FROM trigger), min(id), '',
@@ -124,6 +127,8 @@ async def test_curated_collections(postgresql, monkeypatch):
             CROSS JOIN (VALUES (11,2,false), (12,2,true), (13,3,true),
                                (14,3,false), (15,4,NULL)) v(id,scene,success);
             UPDATE slick SET precursor_slicks = ARRAY[6] WHERE id=1;
+            UPDATE slick SET geometry = ST_Multi(ST_MakeEnvelope(5,5,6,6,4326)) WHERE id=3;
+            UPDATE orchestrator_run SET asa_infra_time = '1970-01-01' WHERE id=12;
             INSERT INTO users (email) VALUES ('review@example.org');
             INSERT INTO hitl_slick (id, slick, "user", cls, update_time)
             SELECT h.id, h.slick, u.id, c.id, '2025-05-03'
@@ -188,10 +193,8 @@ async def test_curated_collections(postgresql, monkeypatch):
             }
         ),
     )
-    monkeypatch.setenv(
-        "TIPG_DB_TABLES",
-        json.dumps([f"api.{k}" for k in items] + ["api.check_access", "public.cls"]),
-    )
+    tables = [f"api.{k}" for k in items] + ["api.check_access", "public.cls"]
+    monkeypatch.setenv("TIPG_DB_TABLES", json.dumps(tables))
     from cerulean_cloud.cloud_run_tipg import handler
 
     handler = importlib.reload(handler)
@@ -222,7 +225,7 @@ async def test_curated_collections(postgresql, monkeypatch):
             )
             result = await client.get(f"api.{name}/items/{key}")
             assert result.json()["id"] == key
-        result = await client.get("api.curated_slicks/items?bbox=0,0,1,1")
+        result = await client.get("api.curated_slicks/items?bbox=0,0,6,6")
         slicks = result.json()["features"]
         assert [row["id"] for row in slicks] == [1, 3]
         props = slicks[0]["properties"]
@@ -234,10 +237,18 @@ async def test_curated_collections(postgresql, monkeypatch):
             props["vessel_analyzed_at"] and props["infrastructure_analyzed_at"] is None
         )
         assert slicks[1]["properties"]["source_ids"] == {}
+        for predicate, expected_id in [
+            ("classification IS NULL", 3),
+            ("classification IS NOT NULL AND id > 0", 1),
+        ]:
+            result = await client.get(
+                "api.curated_slicks/items", params={"filter": predicate}
+            )
+            assert [f["id"] for f in result.json()["features"]] == [expected_id]
         window = "2025-05-01T00:00:00Z/2025-05-02T00:00:00Z"
         result = await client.get(
             "api.raw_detections/items",
-            params={"datetime": window, "bbox": "0,0,1,1", "sortby": "id"},
+            params={"datetime": window, "bbox": "0,0,6,6", "sortby": "id"},
         )
         raw = [f["properties"] for f in result.json()["features"]]
         assert [p["exclusion_reason"] for p in raw] == [
@@ -265,7 +276,7 @@ async def test_curated_collections(postgresql, monkeypatch):
         assert {f["id"] for f in result.json()["features"]} == {2, 4, 5, 7}
         result = await client.get(
             "api.scene_inventory/items",
-            params={"datetime": window, "bbox": "0,0,1,1", "sortby": "id"},
+            params={"datetime": window, "sortby": "id"},
         )
         scenes = [f["properties"] for f in result.json()["features"]]
         assert [s["processing_status"] for s in scenes] == [
@@ -279,6 +290,26 @@ async def test_curated_collections(postgresql, monkeypatch):
         assert scenes[0]["analysis_status"] == "partial"
         assert scenes[1]["run_id"] == 12
         assert scenes[3]["processed_at"] is None
+        for box, count in [
+            ("-1,61,1,62", 0),
+            ("179.2,61,179.8,62", 1),
+            ("-179.8,61,-179.2,62", 1),
+        ]:
+            response = await client.get(
+                "api.scene_inventory/items", params={"bbox": box}
+            )
+            assert response.json()["numberMatched"] == count, box
+        assert scenes[0]["start_time"].endswith(("+00:00", "Z"))
+        assert scenes[1]["infrastructure_analyzed_at"] is None
+        assert scenes[1]["analysis_status"] == "unrecorded"
+        columns = (await client.get("api.raw_detections/queryables")).json()[
+            "properties"
+        ]
+        assert columns["precursor_ids"]["type"] == "array"
+        scoped = "api.curated_slicks/items?bbox=0,0,1,1&properties=id"
+        result = await client.get(scoped + "&bbox-only=true")
+        assert result.json()["numberMatched"] == 1
+        assert (await client.get(scoped + "&geom-column=none")).status_code == 422
         result = await client.get(
             "api.scene_inventory/items?processing_status=succeeded&detection_count=0"
         )
@@ -298,6 +329,29 @@ async def test_curated_collections(postgresql, monkeypatch):
         ).status_code == 422
         assert (await client.get("api_private.candidates/items")).status_code == 404
         assert (await client.get("public.cls/items")).status_code == 200
+        # Exercise the maintenance script against this small, non-Sicilian
+        # fixture without sending requests outside the in-process TiPG app.
+        monkeypatch.syspath_prepend(
+            Path(__file__).resolve().parents[2]
+            / "docs/agent-skills/cerulean-investigation-maintenance"
+        )
+        import check_contract
+
+        loop = asyncio.get_running_loop()
+
+        def local_get(api, path="", **params):
+            assert api == check_contract.ENVIRONMENTS["test"] + "/collections"
+            if path.endswith("/items") and "offset" in params:
+                params["limit"] = 1  # Force actual pagination on the tiny sample.
+            response = asyncio.run_coroutine_threadsafe(
+                client.get("http://test/collections" + path, params=params), loop
+            ).result(timeout=15)
+            response.raise_for_status()
+            return response.json()
+
+        monkeypatch.setattr(check_contract, "get", local_get)
+        monkeypatch.setitem(check_contract.EXPECTED, "collections", sorted(tables))
+        await asyncio.to_thread(check_contract.main, "test")
         postgresql.execute("UPDATE slick SET active=false WHERE id=1")
         postgresql.commit()
         assert (await client.get("api.curated_slicks/items?ids=1")).json()[

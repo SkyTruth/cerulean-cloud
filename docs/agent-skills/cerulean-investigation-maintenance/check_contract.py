@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check the deployed public v2 skill contract without pinning mutable detections."""
 
+import argparse
 import json
 import sys
 import time
@@ -8,17 +9,26 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-API = "https://api.cerulean.skytruth.org/collections"
+ENVIRONMENTS = {
+    "test": "https://cerulean-cloud-test-cr-tipg-734798842681.europe-west1.run.app",
+    "staging": "https://cerulean-cloud-staging-cr-tipg-734798842681.europe-west1.run.app",
+    "production": "https://api.cerulean.skytruth.org",
+}
 EXPECTED = json.loads(Path(__file__).with_name("expected_contract.json").read_text())
 UTM = {"utm_medium": "agentic", "utm_source": "skytruth-contract-check"}
 
 
-def get(path="", **params):
-    url = API + path + "?" + urllib.parse.urlencode({**UTM, **params})
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def get(api, path="", **params):
+    url = api + path + "?" + urllib.parse.urlencode({**UTM, **params})
     request = urllib.request.Request(
         url, headers={"User-Agent": "cerulean-investigation-contract-check"}
     )
-    with urllib.request.urlopen(request, timeout=60) as response:
+    with urllib.request.build_opener(NoRedirect).open(request, timeout=60) as response:
         result = json.load(response)
     time.sleep(1)
     return result
@@ -30,33 +40,80 @@ def check(label, actual, expected):
     print(f"PASS  {label}")
 
 
-def items(collection, **params):
-    data = get(
-        f"/api.{collection}/items", f="geojson", sortby="id", limit=100, **params
-    )
-    features = data["features"]
-    check(f"{collection} page size", data["numberReturned"], len(features))
-    check(f"{collection} complete sample", data["numberMatched"], len(features))
-    check(f"{collection} unique IDs", len({f["id"] for f in features}), len(features))
-    return [f["properties"] for f in features]
+def items(api, collection, **params):
+    records = {}
+    total = None
+    for _ in range(40):
+        data = get(
+            api,
+            f"/api.{collection}/items",
+            f="geojson",
+            sortby="id",
+            limit=100,
+            offset=len(records),
+            **params,
+        )
+        features = data["features"]
+        check(f"{collection} page size", data["numberReturned"], len(features))
+        if total is None:
+            total = data["numberMatched"]
+        check(f"{collection} stable total", data["numberMatched"], total)
+        for feature in features:
+            if feature["id"] in records:
+                raise ValueError(f"{collection} repeated ID while paging")
+            records[feature["id"]] = feature["properties"]
+        if len(records) == total:
+            return list(records.values())
+        if not features or len(records) > total:
+            raise ValueError(f"{collection} incomplete or inconsistent response")
+    raise ValueError(f"{collection} exceeded 40 pages. Narrow the sample.")
 
 
-def main():
-    listed = sorted(item["id"] for item in get(f="json")["collections"])
-    check("deployed collections", listed, EXPECTED["collections"])
+def main(environment):
+    api = ENVIRONMENTS[environment] + "/collections"
+    print(f"Checking {environment.upper()} at {api}")
+    listed = sorted(item["id"] for item in get(api, f="json", limit=100)["collections"])
+    expected = EXPECTED["collections"]
+    if listed != expected:
+        raise ValueError(
+            f"Missing collections {sorted(set(expected) - set(listed))}, "
+            f"unexpected collections {sorted(set(listed) - set(expected))}. "
+            f"Received {len(listed)} of {len(expected)} expected entries."
+        )
     for name, columns in EXPECTED["queryables"].items():
-        actual = get(f"/{name}/queryables")["properties"]
+        actual = get(api, f"/{name}/queryables")["properties"]
         check(name, sorted(actual), columns)
+        if name == "api.raw_detections":
+            check("predecessor list type", actual["precursor_ids"]["type"], "array")
 
-    codes = {r["id"] for r in items("source_type_catalog")}
+    codes = {r["id"] for r in items(api, "source_type_catalog")}
     check("public types", codes, {"VESSEL", "NATURAL", "INFRA"})
-    classes = {r["id"] for r in items("classification_catalog")}
+    classes = {r["id"] for r in items(api, "classification_catalog")}
     check("documented review codes", set(EXPECTED["review_codes"]) - classes, set())
 
-    window = "2025-05-01T00:00:00Z/2025-05-08T00:00:00Z"
-    slicks = items(
-        "curated_slicks", bbox="11,36,20,43", datetime=window, **{"bbox-only": "true"}
-    )
+    if environment != "test":
+        scope = {"datetime": "2025-05-01T00:00:00Z/2025-05-08T00:00:00Z"}
+        selection = {"bbox": "11,36,20,43", **scope}
+    else:
+        # Isolated TEST samples runs across dates and replaces external IDs.
+        page = get(
+            api,
+            "/api.source_associations/items",
+            f="geojson",
+            limit=100,
+            sortby="id",
+            properties="id,slick_id,scene_id",
+            **{"geom-column": "none"},
+        )
+        matches = (f["properties"] for f in page["features"])
+        slick_id = next((m["slick_id"] for m in matches if m["scene_id"]), None)
+        if slick_id is None:
+            raise ValueError(
+                "No scene in the first 100 public matches. Check the sample."
+            )
+        selection = {"ids": slick_id}
+        scope = {"slick_id": slick_id}
+    slicks = items(api, "curated_slicks", **selection, **{"bbox-only": "true"})
     if not slicks:
         raise ValueError("No sample detections to verify. Review the example window.")
     for slick in slicks:
@@ -66,8 +123,18 @@ def main():
         )
         check(f"score gate {slick['id']}", passes, True)
         check("public identifiers", set(slick["source_ids"]) <= codes, True)
-    ids = ",".join(str(s["id"]) for s in slicks)
-    raw = items("raw_detections", ids=ids, **{"geom-column": "none"})
+    raw, pairs = [], []
+    for start in range(0, len(slicks), 100):
+        ids = ",".join(str(s["id"]) for s in slicks[start : start + 100])
+        raw.extend(items(api, "raw_detections", ids=ids, **{"geom-column": "none"}))
+        pairs.extend(
+            items(
+                api,
+                "source_associations",
+                filter=f"slick_id IN ({ids})",
+                **{"geom-column": "none"},
+            )
+        )
     check(
         "curated IDs retained",
         sorted(s["id"] for s in raw),
@@ -85,19 +152,13 @@ def main():
     scene = next((s["scene_id"] for s in slicks if s["scene_id"]), None)
     if not scene:
         raise ValueError("No linked scene in the sample window.")
-    inventory = items("scene_inventory", scene_id=scene, **{"geom-column": "none"})
+    inventory = items(api, "scene_inventory", scene_id=scene, **{"geom-column": "none"})
     check("one row per recorded scene", [s["scene_id"] for s in inventory], [scene])
     attempt = inventory[0]
     check(
         "count requires successful processing",
         attempt["detection_count"] is not None,
         attempt["processing_status"] == "succeeded",
-    )
-    pairs = items(
-        "source_associations",
-        filter=f"slick_id IN ({ids})",
-        datetime=window,
-        **{"geom-column": "none"},
     )
     for slick in slicks:
         related = [m for m in pairs if m["slick_id"] == slick["id"]]
@@ -119,10 +180,11 @@ def main():
         raise ValueError("No visible matches to check. Review the example window.")
     candidate = next((m for m in pairs if m["source_type"] == "VESSEL"), pairs[0])
     by_source = items(
+        api,
         "source_associations",
         source_type=candidate["source_type"],
         source_ext_id=candidate["source_ext_id"],
-        datetime=window,
+        **scope,
         **{"geom-column": "none"},
     )
     check(
@@ -142,7 +204,14 @@ def main():
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--environment",
+        choices=ENVIRONMENTS,
+        default="production",
+        help="Deployment to check (default: production).",
+    )
     try:
-        main()
+        main(parser.parse_args().environment)
     except (OSError, ValueError, KeyError, TypeError) as error:
         sys.exit(f"Contract check failed: {error}")

@@ -1,6 +1,6 @@
 {
   "review_date": "2026-10-27",
-  "draft": "scripts/proposed_public_api_views.sql",
+  "draft": "scripts/archive/public-api-proposal/proposed_public_api_views.sql",
   "draft_sha256": "314caf8bc18213bb958957b4c7718bc719b45a0e137407ed560924f5f60dc5c3",
   "scope": "Every output of all eight exposed views plus unexposed api.detections, including aliases, inherited projections, aggregates, and JSON extractions.",
   "supplied_scan": {

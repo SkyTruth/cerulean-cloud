@@ -7,6 +7,14 @@ down_revision = "ae31b7c92f04"
 branch_labels = None
 depends_on = None
 
+# A Sentinel-1 scene is local. Split a wrapped ring at the date line before
+# planar bbox tests and GeoJSON serialization. Index the same expression.
+_SCENE_GEOMETRY = """
+    CASE WHEN ST_XMax(geometry::geometry) - ST_XMin(geometry::geometry) > 180
+         THEN ST_WrapX(ST_ShiftLongitude(geometry::geometry), 180, -360)
+         ELSE geometry::geometry END
+"""
+
 # Keep the existing curated schema, column order, grants and dependent views.
 _CURATED_FIELDS = """
     id, slick_timestamp, geometry, created_at, scene_id, processing_git_tag,
@@ -25,8 +33,8 @@ _DETECTIONS = """
     FROM (
         SELECT s.id, s.slick_timestamp, s.geometry::geometry AS geometry,
                s.create_time AS created_at, scene.scene_id, r.git_tag AS processing_git_tag,
-               r.sea_ice_date, r.asa_vessel_time AS vessel_analyzed_at,
-               r.asa_infra_time AS infrastructure_analyzed_at,
+               r.sea_ice_date, NULLIF(r.asa_vessel_time, TIMESTAMP 'epoch') AS vessel_analyzed_at,
+               NULLIF(r.asa_infra_time, TIMESTAMP 'epoch') AS infrastructure_analyzed_at,
                s.area AS area_m2, s.length AS length_m, s.perimeter AS perimeter_m,
                s.polsby_popper, s.fill_factor, s.aspect_ratio_factor,
                s.geometric_slick_potential AS slick_confidence,
@@ -37,7 +45,7 @@ _DETECTIONS = """
                  || '&utm_source=cerulean_api&utm_medium=referral&utm_campaign=slick_details'
                  AS slick_url,
                s.active, automatic.short_name AS automatic_classification,
-               s.orchestrator_run AS run_id, to_jsonb(s.precursor_slicks) AS precursor_ids,
+               s.orchestrator_run AS run_id, s.precursor_slicks AS precursor_ids,
                CASE
                  WHEN NOT s.active THEN 'inactive'
                  WHEN COALESCE(review.cls, s.cls) IN (
@@ -88,8 +96,8 @@ def upgrade() -> None:
     with op.get_context().autocommit_block():
         for index in (
             "idx_api_raw_time ON public.slick (slick_timestamp, id)",
-            "idx_api_scene_time ON public.sentinel1_grd (start_time, id)",
-            "idx_api_scene_geom ON public.sentinel1_grd USING gist ((geometry::geometry))",
+            "idx_api_scene_time ON public.sentinel1_grd ((start_time AT TIME ZONE 'UTC'), id)",
+            f"idx_api_scene_geom ON public.sentinel1_grd USING gist (({_SCENE_GEOMETRY}))",
         ):
             op.execute(f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {index}")
 
@@ -157,9 +165,10 @@ def upgrade() -> None:
         SELECT {_CURATED_FIELDS} FROM api.raw_detections WHERE active AND is_curated;
     """)
 
-    op.execute("""
+    op.execute(f"""
         CREATE VIEW api.scene_inventory AS
-        SELECT g.id, g.scene_id, g.start_time, g.end_time, g.geometry::geometry AS geometry,
+        SELECT g.id, g.scene_id, g.start_time AT TIME ZONE 'UTC' AS start_time,
+               g.end_time AT TIME ZONE 'UTC' AS end_time, {_SCENE_GEOMETRY} AS geometry,
                g.absolute_orbit_number, g.mode, g.polarization, r.id AS run_id,
                r.git_tag AS processing_git_tag,
                CASE WHEN r.id IS NULL THEN 'no_run'
@@ -177,7 +186,11 @@ def upgrade() -> None:
                     ELSE 'unrecorded' END AS analysis_status
         FROM public.sentinel1_grd g
         LEFT JOIN LATERAL (
-            SELECT id, git_tag, success, inference_end_time, asa_vessel_time, asa_infra_time
+            -- The historical backfill used the epoch for assumed completion
+            -- without a known time. Only count actual timestamps here.
+            SELECT id, git_tag, success, inference_end_time,
+                   NULLIF(asa_vessel_time, TIMESTAMP 'epoch') AS asa_vessel_time,
+                   NULLIF(asa_infra_time, TIMESTAMP 'epoch') AS asa_infra_time
             FROM public.orchestrator_run WHERE sentinel1_grd = g.id
             ORDER BY inference_start_time DESC, id DESC LIMIT 1
         ) r ON true;
@@ -192,7 +205,7 @@ def upgrade() -> None:
         COMMENT ON COLUMN api.raw_detections.revision IS 'Per-detection write counter since tracking began. Zero for untouched older records.';
         COMMENT ON VIEW api.scene_inventory IS 'Recorded Sentinel-1 scenes and the latest processing attempt for each. Includes scenes without detections.';
         COMMENT ON COLUMN api.scene_inventory.start_time IS 'Acquisition start in UTC. Used by datetime.';
-        COMMENT ON COLUMN api.scene_inventory.detection_count IS 'Retained raw detections for the latest successful attempt. Null if its success is unknown or false.';
+        COMMENT ON COLUMN api.scene_inventory.detection_count IS 'Retained raw detections for the latest attempt. Null unless that attempt succeeded.';
         COMMENT ON COLUMN api.scene_inventory.analysis_status IS 'Recorded completion of vessel and infrastructure analyses, independent of processing status.';
     """)
 

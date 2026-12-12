@@ -1,6 +1,6 @@
 # Cerulean API v2 with curl
 
-Start with screened detections or go straight to a vessel or structure. [Try the interactive explorer](https://skytruth.github.io/cerulean-cloud/) with fictional data, then switch to Live API when your deployment supports v2. The explorer keeps each request and response available for inspection.
+Start with screened detections or go straight to a vessel or structure. The [interactive explorer](https://skytruth.github.io/cerulean-cloud/) is a **draft for review and testing only**. Use its fictional data to inspect each request and response. Check which v2 collections your deployment lists before querying it.
 
 ## Quick start
 
@@ -101,8 +101,8 @@ cerulean_get api.source_type_catalog/items types.geojson --data-urlencode f=geoj
 
 - Scope by time, bbox or IDs. `bbox=west,south,east,north` uses WGS84 degrees and selects intersections without clipping. Split antimeridian crossings into two boxes and deduplicate IDs. For a polygon use a closed ring in CQL2, such as `S_INTERSECTS(geometry, POLYGON((14 36, 15 36, 15 37, 14 37, 14 36)))`.
 - `datetime` on both main collections uses image time with full UTC timestamps. Include the start and exclude the end. For a whole day, end at the following midnight. Use `sortby=-slick_timestamp,-id` for newest first.
-- `filter` accepts CQL2 comparisons, `IN`, `AND`, `OR` and `IS NULL`. Apply supported conditions on the server. For positive matches use `source_score > 0`. Keep verified-only pairs distinct.
-- `limit` defaults to 10 and tops out at 50,000. For a count use `limit=1`, `geom-column=none` and `properties=id`, then read `numberMatched`. The database still counts the full selection. For maps, request `bbox-only=true` and selected `properties`. For small ID batches use `ids=`.
+- `filter` accepts CQL2 comparisons, `IN`, `AND` and `OR`. For positive matches use `source_score > 0`. Keep verified-only pairs distinct. Older deployments can return the same rows for `IS NOT NULL` as for `IS NULL`. Until you verify the deployment, check nulls locally on a complete, scoped result.
+- `limit` defaults to 10 and tops out at 50,000. For a count use `limit=1`, `bbox-only=true` and `properties=id`, then read `numberMatched`. The database still counts the full selection. Keep geometry enabled for `bbox` queries. Some deployments ignore the box when `geom-column=none`. For small ID batches use `ids=`.
 - For a full retrieval use a stable sort ending in `id`. Save each page separately. Increase `offset` by the actual `numberReturned`, preserving all other parameters. Verify it equals the number of features on that page. Stop only when unique IDs equal `numberMatched`. Retry a fresh window on changed totals, duplicates or an early empty page. A failed or incomplete request gives an unknown total.
 - Use `f=geojson` explicitly to preserve features and nested IDs. Use `f=csv` for flat exports. Keep raw files separate from analysis. Check geometry format and record any conversion.
 - Stop on 401 or 403. Correct malformed requests and parameters on 400 or 422. Check availability on 404. Back off on 429, 502, 503 or 504. Bound retries and report persistent failures.

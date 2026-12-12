@@ -27,7 +27,7 @@ are not published.
 
 The [v2 explorer](https://skytruth.github.io/cerulean-cloud/) runs directly from
 [one HTML file](../cerulean-api-explorer.html). The [Pages workflow](../../.github/workflows/api-guide.yml)
-checks the examples in Chrome and publishes only that file on pushes to `main`
+checks the examples in Chrome and publishes the HTML and its link preview PNG on pushes to `main`
 and `t3/proposed-changes-walkthrough`. Both branches update the same site.
 Remove the preview branch from the trigger and Pages environment when it retires.
 API releases remain separate. Publishing documentation does not deploy TiPG.
@@ -54,10 +54,23 @@ Update the allowlist and expected collections together when the service changes.
 cd docs/agent-skills && zip -r -X /tmp/cerulean-investigation.zip cerulean-investigation -x '*.DS_Store'
 ```
 
-### Check the live contract
+### Check a deployment
+
+The draft explorer starts with offline sample data. Its header selects TEST,
+STAGING or PROD for live requests and copyable URLs. Switching environments
+does not send a request. Choose **Live API** and **Send** when ready.
 
 ```bash
-python3 docs/agent-skills/cerulean-investigation-maintenance/check_contract.py
+checker=docs/agent-skills/cerulean-investigation-maintenance/check_contract.py
+python3 "$checker" --environment test
+python3 "$checker" --environment staging
+python3 "$checker" --environment production
 ```
+
+The checker defaults to production for existing callers. TEST selects a linked
+detection from the first 100 public matches on that service so a sanitized
+sample can use its own dates and replacement IDs. STAGING and production
+use the fixed regional check. An empty sample or missing collection fails
+the check. There is no fallback to another environment.
 
 Run this after deploying v2. The check compares the public allowlist and all seven v2 queryable schemas, then verifies catalogs, raw and curated membership, scene processing, visible match counts and lookup by source ID. It uses anonymous requests with `utm_medium=agentic` and `utm_source=skytruth-contract-check`. A deployment missing v2 fails at discovery. If results change, verify the contract before updating the skill and `expected_contract.json` together.

@@ -18,9 +18,10 @@ from typing import Any, List, Optional
 
 import jinja2
 import pydantic_settings
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from mangum import Mangum
+from pygeofilter import ast
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 from starlette.templating import Jinja2Templates
@@ -28,6 +29,7 @@ from starlette_cramjam.middleware import CompressionMiddleware
 from tipg import __version__ as tipg_version
 from tipg.collections import register_collection_catalog
 from tipg.database import close_db_connection, connect_to_db
+from tipg.dependencies import FilterLang, filter_query
 from tipg.errors import DEFAULT_STATUS_CODES, add_exception_handlers
 from tipg.factory import Endpoints
 from tipg.middleware import CacheControlMiddleware
@@ -116,11 +118,44 @@ app.state.guide_templates = templates
 _curated_request = ContextVar("curated_request", default=False)
 
 
+def _normalize_nulls(node):
+    """TiPG 1.0.1 ignores IsNull.not_ but honors an explicit NOT node."""
+    if isinstance(node, ast.IsNull) and node.not_:
+        return ast.Not(ast.IsNull(node.lhs, False))
+    if isinstance(node, ast.Combination):
+        return type(node)(_normalize_nulls(node.lhs), _normalize_nulls(node.rhs))
+    if isinstance(node, ast.Not):
+        return ast.Not(_normalize_nulls(node.sub_node))
+    return node
+
+
+def _collection_filter(
+    request: Request,
+    query: Optional[str] = Query(None, alias="filter"),
+    filter_lang: Optional[FilterLang] = Query(None, alias="filter-lang"),
+):
+    node = filter_query(query, filter_lang)
+    if request.path_params.get("collectionId", "").startswith("api."):
+        return _normalize_nulls(node)
+    return node
+
+
+app.dependency_overrides[filter_query] = _collection_filter
+
+
 async def _collection_access(request: Request):
     """Scope the restricted role to v2, including tiles and single items."""
     if not request.path_params.get("collectionId", "").startswith("api."):
         yield
         return
+    # TiPG 1.0 skips the spatial predicate entirely when geometry is disabled.
+    if (
+        "bbox" in request.query_params
+        and request.query_params.get("geom-column", "").lower() == "none"
+    ):
+        raise HTTPException(
+            422, "Use bbox-only=true with bbox instead of geom-column=none."
+        )
     if "mmsi_or_structure_id" in request.query_params:
         raise HTTPException(
             422,
