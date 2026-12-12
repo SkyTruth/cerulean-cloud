@@ -54,6 +54,25 @@ async function check(browser) {
     if (key === "coverage")
       assert(output.estimated_percent_seen_once > 0 && output.estimated_percent_seen_once < 100)
     if (key === "membership") assert.equal(output.features.length, 5)
+    if (key === "boundary") {
+      assert.equal(output.candidates, 6)
+      assert.equal(output.intersections, 5)
+      assert(!output.features.some((f) => f.id === 1045))
+    }
+    if (key === "inventory")
+      assert(output.estimated_percent_seen_once > 0 && output.estimated_percent_seen_once < 100)
+    if (key === "linked")
+      assert.deepEqual(
+        output.features.map((f) => f.id),
+        [1042, 1043, 1044],
+      )
+    if (key === "support")
+      assert.deepEqual(Object.fromEntries(output.map((row) => [row.types, row.count])), {
+        VESSEL: 2,
+        INFRA: 1,
+        "INFRA + VESSEL": 1,
+        "No positive public match": 2,
+      })
     await ui(lab, "views").getByText("Requests").click()
     if (key === "export") assert.equal(await lab.locator(".request").count(), 3)
     if (!(await page.locator("#retired").count())) {
@@ -76,7 +95,7 @@ async function check(browser) {
     ),
     ["400", "500", "700"],
   )
-  const logo = page.locator('use[href="#wordmark"]:visible')
+  const logo = page.locator('header use[href="#wordmark"]:visible')
   const marker = quick.locator("[data-point] circle:last-child").first()
   for (const [colorScheme, ink, slick] of [
     ["dark", "rgb(255, 255, 255)", "rgb(255, 163, 0)"],
@@ -88,9 +107,58 @@ async function check(browser) {
     assert.equal(await marker.evaluate((el) => getComputedStyle(el).fill), slick)
   }
   assert.equal(await quick.locator("[data-point]").count(), 6)
+  const url = new URL(await ui(quick, "url").innerText())
+  assert.equal(
+    url.origin + url.pathname,
+    "https://api.cerulean.skytruth.org/collections/api.curated_slicks/items",
+  )
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    bbox: "11.6,35.55,17.25,39.1",
+    datetime: "2025-05-01T00:00:00Z/2025-05-08T00:00:00Z",
+    "bbox-only": "true",
+    f: "geojson",
+    limit: "100",
+    offset: "0",
+    sortby: "id",
+    utm_medium: "api-guide",
+    utm_source: "unidentified-api-user",
+  })
+  await ui(quick, "inspectUrl").click()
+  assert.equal(await quick.locator(".request code").innerText(), url.href)
+  await ui(quick, "views").getByText("Map", { exact: true }).click()
+  const map = quick.locator(".chart > svg")
+  const viewBox = async () => (await map.getAttribute("viewBox")).split(" ").map(Number)
+  const initial = await viewBox()
+  await quick.getByRole("button", { name: "Zoom in", exact: true }).click()
+  assert((await viewBox())[2] < initial[2])
+  await map.press("ArrowRight")
+  const beforePan = await viewBox()
+  const rect = await map.boundingBox()
+  await page.mouse.move(rect.x + 100, rect.y + 80)
+  await page.mouse.down()
+  await page.mouse.move(rect.x + 155, rect.y + 85, { steps: 4 })
+  await page.mouse.up()
+  assert((await viewBox())[0] < beforePan[0])
+  await quick.getByRole("button", { name: "Fit map" }).click()
+  assert.deepEqual(await viewBox(), initial)
+  await quick.locator('[data-point="2"]').click()
+  assert.match(await quick.locator(".readout").innerText(), /1044/)
+  await quick.locator('[data-point="0"]').press("Enter")
+  await ui(quick, "locate").click()
+  assert((await viewBox())[2] < initial[2] / 5)
   await ui(quick, "nextPoint").click()
   assert.match(await quick.locator(".readout").innerText(), /1043/)
   const editor = ui(quick, "code")
+  await page.getByRole("button", { name: "Zoom to sample 1042" }).click()
+  await page.locator(".hero .use-bounds").click()
+  assert(!(await editor.inputValue()).includes("11.6,35.55,17.25,39.1"))
+  assert.equal(requests.length, 0)
+  await ui(quick, "send").click()
+  await waitForRun(quick)
+  assert.equal(await quick.locator("[data-point]").count(), 1)
+  assert.match(await quick.locator(".readout").innerText(), /1042/)
+  await ui(quick, "reset").click()
+  await waitForRun(quick)
   const edited = (await editor.inputValue()).replace("2025-05-08", "2025-05-05")
   await editor.fill(edited)
   await ui(quick, "send").click()
@@ -123,7 +191,68 @@ async function check(browser) {
       seen.add(key)
     }
   }
-  assert.equal(seen.size, 19)
+  assert.equal(seen.size, 23)
+  assert(await page.locator('#interpretation a[href*="cerulean-investigation/SKILL.md"]').count())
+  // The full first footprint crosses this narrow strip, but its center is outside.
+  // A hole in a second polygon excludes a different detection inside the overall bbox.
+  const boundary = page.locator("#boundaries .lab")
+  const choose = (name, geojson) =>
+    ui(boundary, name).setInputFiles({
+      name: name + ".geojson",
+      mimeType: "application/geo+json",
+      buffer: Buffer.from(JSON.stringify(geojson)),
+    })
+  const rectangle = (w, s, e, n) => [
+    [w, s],
+    [e, s],
+    [e, n],
+    [w, n],
+    [w, s],
+  ]
+  const region = {
+    type: "MultiPolygon",
+    coordinates: [
+      [rectangle(15.74, 37.65, 15.75, 37.75)],
+      [rectangle(11.9, 36.8, 12.5, 37.5), rectangle(12, 37, 12.4, 37.4)],
+    ],
+  }
+  await ui(boundary, "choices").getByText("Boundary filter").click()
+  await waitForRun(boundary)
+  await choose("boundary", region)
+  await waitForRun(boundary, "ready")
+  await ui(boundary, "send").click()
+  await waitForRun(boundary)
+  assert.equal(await boundary.locator("[data-point]").count(), 1)
+  assert.match(await boundary.locator(".readout").innerText(), /1042/)
+  assert.match(await ui(boundary, "url").innerText(), /bbox=11.9%2C36.8%2C15.75%2C37.75/)
+  await ui(boundary, "choices").getByText("Imagery coverage").click()
+  await waitForRun(boundary, "error")
+  await choose("inventory", {
+    type: "FeatureCollection",
+    features: [
+      {
+        type: "Feature",
+        geometry: region,
+        properties: { scene_id: "empty_scene", start_time: "2025-05-04T00:00:00Z" },
+      },
+    ],
+  })
+  await waitForRun(boundary, "ready")
+  await ui(boundary, "send").click()
+  await waitForRun(boundary)
+  const coverage = JSON.parse(await ui(boundary, "viewport").innerText())
+  assert.equal(coverage.estimated_percent_seen_once, 100)
+  assert.deepEqual(coverage.gaps_hours, [72, 96])
+  await ui(boundary, "choices").getByText("Boundary filter").click()
+  await waitForRun(boundary)
+  await choose("boundary", { type: "Polygon", coordinates: [rectangle(-179, 1, 179, 3)] })
+  await page.waitForSelector("#boundaries .files .bad")
+  await ui(boundary, "send").click()
+  await waitForRun(boundary, "error")
+  assert.equal(await ui(boundary, "urlBar").isVisible(), false)
+  await ui(boundary, "clearFiles").click()
+  await waitForRun(boundary)
+  assert.equal(await boundary.locator("[data-point]").count(), 5)
   assert.deepEqual(
     await page.evaluate(() =>
       [...document.querySelectorAll("#contents a")]
@@ -154,7 +283,7 @@ async function check(browser) {
   await page.emulateMedia({ colorScheme: "dark" })
   await page.goto("https://explorer.test/#example-batch")
   await page.waitForSelector('#scenes .lab[data-active="batch"][data-state="complete"]')
-  assert.equal(await page.locator("article .lab").count(), 9)
+  assert.equal(await page.locator("article .lab").count(), 10)
   if (await page.locator("#enable").count()) {
     await page.click("#retired summary")
     await page.click("#enable")
@@ -185,6 +314,7 @@ async function check(browser) {
   assert.equal(requests[1].searchParams.get("offset"), "1")
   assert.equal(requests[1].searchParams.get("utm_medium"), "api-guide")
   assert.equal(requests[1].searchParams.get("f"), "geojson")
+  assert.equal(await ui(quick, "url").innerText(), requests[0].href)
   assert.deepEqual(errors, [])
   console.log(
     "Passed theme, example, editing, map, export, search, navigation, layout and mocked live paging checks.",
