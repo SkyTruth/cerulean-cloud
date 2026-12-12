@@ -9,6 +9,17 @@
       content="DRAFT, DO NOT USE. This Cerulean API guide is for review and testing only. Do not use it for integrations or automated requests."
     />
     <title>DRAFT, DO NOT USE · Cerulean API v2 · Documentation</title>
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="SkyTruth" />
+    <meta property="og:title" content="Cerulean API v2 · Interactive guide" />
+    <meta property="og:description" content="Draft for review only. Edit a request, map satellite detections of possible oil slicks and explore potential sources." />
+    <meta property="og:url" content="https://skytruth.github.io/cerulean-cloud/" />
+    <meta property="og:image" content="https://skytruth.github.io/cerulean-cloud/cerulean-api-preview.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="SkyTruth Cerulean API v2 interactive guide. Orange slick outlines near Sicily. Draft, do not use." />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="data:image/png;base64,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" />
     <style>
       /* Roboto Latin, @fontsource/roboto 5.2.10. Bundled for offline use.
@@ -496,6 +507,25 @@
       }
       #find kbd {
         margin-left: auto;
+      }
+      #environment {
+        font-size: 13px;
+        font-weight: 700;
+        padding: 6px;
+        color: var(--ink);
+        background: var(--soft);
+        border: 1px solid var(--primary);
+        border-radius: 4px;
+      }
+      @media (max-width: 1180px) {
+        header .external {
+          display: none;
+        }
+      }
+      @media (max-width: 440px) {
+        .brand span, #github {
+          display: none;
+        }
       }
       .external {
         gap: 3px;
@@ -1973,6 +2003,11 @@
         <button id="find" aria-label="Search documentation">
           <svg class="icon"><use href="#i-search" /></svg><span>Search docs</span><kbd>⌘ K</kbd>
         </button>
+        <select id="environment" aria-label="API environment" title="API environment for all examples" autocomplete="off">
+          <option value="test">TEST</option>
+          <option value="staging">STAGING</option>
+          <option value="production">PROD</option>
+        </select>
         <a class="external" href="https://cerulean.skytruth.org/" target="_blank" rel="noopener"
           >Cerulean map <svg class="icon"><use href="#i-external" /></svg
         ></a>
@@ -2052,7 +2087,7 @@
                 evidence behind each result.
               </p>
               <div class="base">
-                <span>Base URL</span><code>https://api.cerulean.skytruth.org</code
+                <span>Base URL</span><code id="baseUrl"></code
                 ><button class="plain" id="copyBase" title="Copy base URL" aria-label="Copy base URL">
                   <svg class="icon"><use href="#i-copy" /></svg>
                 </button>
@@ -2131,9 +2166,21 @@
               <div>
                 <strong>Moving to live data</strong>
                 <p>
-                  Switch an example to <b>Live API</b> and press Send to query the public service. V2 requires
-                  a deployment that lists <code>api.curated_slicks</code>. If a collection is unavailable, the
-                  guide shows the error. It never substitutes sample results.
+                  Choose TEST, STAGING or PROD in the header. Then switch an example to <b>Live API</b>
+                  and press Send. Changing environments clears live results and preserves your edits.
+                  Copy the page URL to share the selected environment and section. Shared links
+                  start offline and omit your edits and results.
+                </p>
+                <p>
+                  The quickstart keeps separate sample and live edits. Live TEST starts with ten recent
+                  detections with candidate sources from any region. Use their IDs and dates in later
+                  examples. This selection overrepresents matched detections. Remove the
+                  <code>source_count</code> filter to include unmatched slicks.
+                </p>
+                <p>
+                  On isolated TEST, source IDs like <code>sample-12</code> replace real identifiers.
+                  Infrastructure points use slick centers and citations may be missing. Treat these as
+                  test fixtures. Real scene IDs and footprints can remain in the sample.
                 </p>
               </div>
             </aside>
@@ -2153,7 +2200,7 @@
             <h3>Where does the URL come from?</h3>
             <p>
               <code>get()</code> is a helper built into these editors. It inserts the collection name between
-              <code>https://api.cerulean.skytruth.org/collections/</code> and <code>/items</code>.
+              <code id="collectionBase"></code> and <code>/items</code>.
               Each property in the second argument becomes a query parameter. The guide uses
               <code>URLSearchParams</code> to encode commas, timestamps and the slash between the dates.
             </p>
@@ -2204,6 +2251,8 @@
                     <td>
                       A CQL2 expression such as <code>area_m2 &gt; 5000000</code>. Combine conditions with
                       <code>AND</code> or <code>OR</code>. Use single quotes for string values.
+                      Older deployments can return the same rows for <code>IS NOT NULL</code> and
+                      <code>IS NULL</code>. Until verified, check nulls locally on a complete, scoped result.
                     </td>
                   </tr>
                   <tr>
@@ -2214,7 +2263,9 @@
                     <td><code>bbox-only</code></td>
                     <td>
                       Set to <code>true</code> for lightweight rectangles or <code>false</code> for full shapes. To skip
-                      geometry completely, set <code>geom-column=none</code>.
+                      geometry completely, set <code>geom-column=none</code> on a nonspatial query.
+                      For counts with a <code>bbox</code>, use <code>bbox-only=true</code> so the
+                      service applies the geographic filter.
                     </td>
                   </tr>
                   <tr>
@@ -2249,7 +2300,7 @@
             </p>
             <div class="snippet">
               <div class="toolbar">
-                <div class="choices" id="languages" aria-label="Request language">
+                <div class="choices" id="languages" role="group" aria-label="Request language">
                   <button>curl</button><button>Python</button><button>JavaScript</button>
                 </div>
                 <span class="fill"></span
@@ -2435,7 +2486,8 @@
             <p>
               The image time is <code>slick_timestamp</code>. A shared scene tells you when the detections
               were observed. They may represent several events, and one event may produce multiple fragments.
-              Open <code>slick_url</code> from a live record to inspect imagery, wind and nearby tracks.
+              Open <code>slick_url</code> from a PROD record to inspect imagery, wind and nearby tracks.
+              This URL always points to the production map, even in a TEST export.
             </p>
             <p>
               Reprocessing can replace IDs. If an older ID disappears, <a href="#raw">look it up in raw
@@ -2703,12 +2755,14 @@
                 aria-label="Search fields"
               />
             </div>
-            <div id="dictionary" tabindex="0" aria-label="Field definitions"></div>
+            <div id="dictionary" tabindex="0" role="group" aria-label="Field definitions"></div>
           </section>
           <section id="errors">
             <h2>Errors and limits</h2>
             <p>
-              The API returns 10 rows by default and accepts up to 50,000 per page. The guide runs your code
+              The API returns 10 rows by default and accepts up to 50,000 per page. Each v2 database
+              statement has a 10-second timeout. Narrow the date range or bounding box if a query times out.
+              The guide runs your code
               in an isolated worker and limits a run to 40 requests, 1,000 rows per page and 60 seconds.
               Narrow the query if you reach a limit.
             </p>
@@ -2746,7 +2800,7 @@
                   <tr>
                     <td><code>404</code></td>
                     <td>
-                      Check the deployment’s collection list. A historical ID can disappear after review or
+                      Check the deployment’s collection list and field names. A historical ID can disappear after review or
                       reprocessing.
                     </td>
                   </tr>
@@ -2772,7 +2826,7 @@
               <p>
                 Sample mode uses a small fictional dataset near Sicily. It supports the demonstrated fields,
                 ID lookups, comparisons, <code>IN</code>, <code>AND</code>, <code>OR</code>,
-                <code>IS NULL</code>, sorting and paging. Spatial tests use bounding rectangles. When you zoom
+                <code>IS NULL</code>, <code>IS NOT NULL</code>, sorting and paging. Spatial tests use bounding rectangles. When you zoom
                 far out, small result sets appear as points at the centers of those rectangles.
                 Generalized coastlines can omit small islands. Use the
                 live service for full spatial filtering.
@@ -2818,9 +2872,9 @@
                   <strong>DRAFT, DO NOT USE. Do not run automated requests or cite results from this guide.</strong>
                 </p>
                 <p>
-                  Start with the <a href="https://github.com/SkyTruth/cerulean-cloud/blob/f60dddb9e3fbae3f6d2f94e4fd3689a5768db16b/docs/agent-skills/cerulean-investigation/SKILL.md">cerulean-investigation skill</a>
+                  Start with the <a href="https://github.com/SkyTruth/cerulean-cloud/blob/9209633302680d169536d444754ec874642cdc1c/docs/agent-skills/cerulean-investigation/SKILL.md">cerulean-investigation skill</a>
                   for v2. It covers query selection, completeness checks, source attribution and reporting.
-                  Agents should read the <a href="https://raw.githubusercontent.com/SkyTruth/cerulean-cloud/f60dddb9e3fbae3f6d2f94e4fd3689a5768db16b/docs/agent-skills/cerulean-investigation/SKILL.md">Markdown instructions</a>
+                  Agents should read the <a href="https://raw.githubusercontent.com/SkyTruth/cerulean-cloud/9209633302680d169536d444754ec874642cdc1c/docs/agent-skills/cerulean-investigation/SKILL.md">Markdown instructions</a>
                   before requesting data and use <code>utm_medium=agentic</code> with the public identifier
                   described there.
                 </p>
@@ -2837,7 +2891,7 @@
             <h3>Citation template</h3>
             <div class="citation">
               <p id="credit">
-                SkyTruth Cerulean, API v2, https://api.cerulean.skytruth.org/ (accessed [UTC date]). CC BY-SA
+                SkyTruth Cerulean, API v2, <span id="creditBase"></span> (accessed [UTC date]). CC BY-SA
                 4.0, https://creativecommons.org/licenses/by-sa/4.0/. Filtering and analysis by
                 [organization]. Changes include [describe edits]. SkyTruth has not reviewed these conclusions.
               </p>
@@ -2859,15 +2913,15 @@
     <div class="draft-banner" role="note">DRAFT, DO NOT USE</div>
     <template id="workbench">
       <div class="example-head">
-        <div class="choices" data-ui="choices" aria-label="Examples"></div>
+        <div class="choices" data-ui="choices" role="group" aria-label="Examples"></div>
         <span class="example-label" data-ui="label"></span>
-        <div class="switch" data-ui="modes" aria-label="Data source">
+        <div class="switch" data-ui="modes" role="group" aria-label="Data source">
           <button class="on">Sample data</button><button>Live API</button>
         </div>
       </div>
       <p data-ui="intro" class="intro"></p>
       <div data-ui="liveHelp" hidden>
-        <p>Send makes public requests from your browser. This deployment may not include v2 yet.</p>
+        <p data-ui="target"></p>
         <label
           >Public handle for URLs <input data-ui="handle" placeholder="unidentified-api-user" maxlength="64"
         /></label>
@@ -2900,9 +2954,9 @@
           </div>
         </div>
         <div class="result-panel">
-          <nav class="toolbar" data-ui="views" aria-label="Result view">
+          <div class="toolbar" data-ui="views" role="group" aria-label="Result view">
             <button>Map</button><button>Rows</button><button>JSON</button><button>Requests</button>
-          </nav>
+          </div>
           <div data-ui="viewport" tabindex="0"></div>
           <div class="foot">
             <span data-ui="status" role="status"></span><button data-ui="csv">CSV</button
@@ -2960,6 +3014,45 @@
     <script>
       "use strict"
       const $ = (id) => document.getElementById(id)
+      const environments = {
+        test: "https://cerulean-cloud-test-cr-tipg-734798842681.europe-west1.run.app",
+        staging: "https://cerulean-cloud-staging-cr-tipg-734798842681.europe-west1.run.app",
+        production: "https://api.cerulean.skytruth.org",
+      }
+      const environment = $("environment")
+      function linkedEnvironment() {
+        const target = new URLSearchParams(location.search).get("env")
+        return Object.hasOwn(environments, target) ? target : "test"
+      }
+      environment.value = linkedEnvironment()
+      function updateEnvironment() {
+        const base = environments[environment.value]
+        $("baseUrl").textContent = base
+        $("collectionBase").textContent = base + "/collections/"
+        $("creditBase").textContent = environment.value === "production"
+          ? base + "/" : environment.value.toUpperCase() + " · review only · " + base + "/"
+      }
+      updateEnvironment()
+      environment.addEventListener("change", () => {
+        updateEnvironment()
+        if (location.protocol === "https:" || location.protocol === "http:") {
+          const link = new URL(location.href)
+          link.searchParams.set("env", environment.value)
+          history.replaceState(null, "", link)
+        }
+      })
+      addEventListener("popstate", () => {
+        if (environment.value !== linkedEnvironment() && location.protocol !== "file:") {
+          environment.value = linkedEnvironment()
+          environment.dispatchEvent(new Event("change"))
+        }
+      })
+      const testQuickstart = `return page("api.curated_slicks", {
+  limit: 10,
+  filter: "source_count > 0",
+  sortby: "-slick_timestamp,-id",
+  "bbox-only": false
+})`
       const fields = {
         classification_catalog: {
           id: "Class code used by classification.",
@@ -3001,7 +3094,7 @@
           geometry: "Slick footprint in WGS84.",
           scene_id: "Sentinel-1 scene identifier, if known.",
           area_m2: "Slick area in square metres.",
-          slick_confidence: "Geometric slick potential, null if unavailable.",
+          slick_confidence: "Geometric slick potential from 0 to 1. This score is not a probability. Null if unavailable.",
           classification: "Latest human class code, null if unreviewed.",
           classification_name: "Latest human class label, null if unreviewed.",
           reviewed_at: "Latest slick review time in UTC, null if unreviewed.",
@@ -3025,7 +3118,7 @@
           geometry: "Slick footprint in WGS84.",
           scene_id: "Sentinel-1 scene identifier, if known.",
           area_m2: "Slick area in square metres.",
-          slick_confidence: "Geometric slick potential, null if unavailable.",
+          slick_confidence: "Geometric slick potential from 0 to 1. This score is not a probability. Null if unavailable.",
           classification: "Latest human class code, null if unreviewed.",
           classification_name: "Latest human class label, null if unreviewed.",
           reviewed_at: "Latest slick review time in UTC, null if unreviewed.",
@@ -3479,7 +3572,7 @@ return coverage({features}, boundary, period)`,
         "support",
         "Count public source types",
         "Count each detection once, even when several candidates share a type. Change the dates or bounding box.",
-        `const scope = { ${area}, "geom-column": "none" }
+        `const scope = { ${area}, "bbox-only": true }
 const slicks = rows(await get("api.curated_slicks", scope))
 const pairs = new Map()
 for (const match of rows(await get("api.source_associations", scope))) {
@@ -3543,7 +3636,7 @@ return {type: "FeatureCollection", features}`,
         "Edit the minimum area in km². Compare counts before downloading polygons.",
         `const km2 = 5
 const params = { ${area}, limit: 1,
-  "geom-column": "none", properties: "id" }
+  "bbox-only": true, properties: "id" }
 const count = async filter => (await page(
   "api.curated_slicks", {...params, ...filter}
 )).numberMatched
@@ -3591,7 +3684,7 @@ return get("api.curated_slicks", {
   ${area},
   sortby: "start_time,id"
 })`,
-        "Keep the full polygons for coverage estimates. To restrict the search to successful processing, add processing_status: \"succeeded\".",
+        "Keep full polygons for coverage estimates. Add processing_status: \"succeeded\" to include only scenes whose latest attempt succeeded.",
         1,
       )
       example(
@@ -3720,7 +3813,7 @@ return rows(data).map(m => ({
   ${area}
 })
 const matches = rows(await get("api.source_associations", {
-  ${area}, filter: "source_score > 0", "geom-column": "none"
+  ${area}, filter: "source_score > 0", "bbox-only": true
 }))
 return rows(slicks).map(s => {
   const types = [...new Set(matches.filter(m =>
@@ -3773,7 +3866,7 @@ return rows(slicks).map(s => {
         "Fetch one small record and read the total for your scope.",
         `const data = await page("api.curated_slicks", {
   ${area}, limit: 1,
-  properties: "id", "geom-column": "none"
+  properties: "id", "bbox-only": true
 })
 return {total: data.numberMatched, received: data.numberReturned}`,
         "The server computes the full count even with limit 1. Scope the request first. Use page for one page and get for all pages.",
@@ -4110,8 +4203,9 @@ return {type:"FeatureCollection", features}`,
           }
           const k = checkField(tokens.shift())
           if (accept("IS")) {
+            const negate = Boolean(accept("NOT"))
             expect("NULL")
-            return (r) => r[k] == null
+            return (r) => (r[k] == null) !== negate
           }
           if (accept("IN")) {
             expect("(")
@@ -4148,6 +4242,10 @@ return {type:"FeatureCollection", features}`,
         if (tokens.length) throw Error("Unsupported sample filter near " + tokens[0])
         return predicate
       }
+      const requestKeys = new Set([
+        "bbox", "datetime", "datetime-column", "ids", "filter", "sortby",
+        "properties", "limit", "offset", "bbox-only", "geom-column",
+      ])
       function samplePage(name, p) {
         let list = data[name].slice()
         const check = (k) => {
@@ -4188,22 +4286,7 @@ return {type:"FeatureCollection", features}`,
           list = list.filter((f) => where(f.properties))
         }
         for (const [k, v] of Object.entries(p)) {
-          if (
-            [
-              "bbox",
-              "datetime",
-              "datetime-column",
-              "ids",
-              "filter",
-              "sortby",
-              "properties",
-              "limit",
-              "offset",
-              "bbox-only",
-              "geom-column",
-            ].includes(k)
-          )
-            continue
+          if (requestKeys.has(k)) continue
           check(k)
           list = list.filter((f) => String(f.properties[k]) === v)
         }
@@ -4469,6 +4552,7 @@ console.log(data.numberMatched)`,
           selected = 0,
           view = 0
         const drafts = new Map()
+        const draftKey = (key) => live && key === "area" ? "live-area" : key
         let boundary, inventory, fileError
         if (id === "boundary") {
           const clearFiles = () => {
@@ -4551,7 +4635,7 @@ console.log(data.numberMatched)`,
           if (!Number.isInteger(seq) || !params || typeof params !== "object" || Array.isArray(params))
             throw Error("Use an object for request parameters.")
           if (run.requests.length >= 40) throw Error("40 requests reached. Narrow the scope.")
-          const url = new URL("https://api.cerulean.skytruth.org/collections/" + collection + "/items")
+          const url = new URL(environments[run.environment] + "/collections/" + collection + "/items")
           const p = Object.create(null)
           for (const [k, v] of Object.entries(params)) {
             if (
@@ -4560,8 +4644,14 @@ console.log(data.numberMatched)`,
               !["string", "number", "boolean"].includes(typeof v)
             )
               throw Error("Invalid parameter " + k + ". Use strings, booleans or numbers.")
+            // TiPG silently ignores an unknown equality filter. Catch typos before sending.
+            if (live && collection.startsWith("api.") && !requestKeys.has(k) &&
+                !["filter-lang", "simplify"].includes(k) && !Object.hasOwn(fields[collection.slice(4)], k))
+              throw Error("Unknown parameter “" + k + "” for " + collection + ". Check the field reference.")
             p[k] = String(v)
           }
+          if (p.bbox && p["geom-column"]?.toLowerCase() === "none")
+            throw Error("Keep the area filter by replacing geom-column: none with bbox-only: true.")
           p.limit = String(numeric(p.limit ?? 10, 1, 1000))
           p.offset = String(numeric(p.offset ?? 0, 0, 1e7))
           url.search = new URLSearchParams({ ...p, f: "geojson" })
@@ -4576,7 +4666,7 @@ console.log(data.numberMatched)`,
             $("url").textContent = $("url").title = entry.url
           }
           if (id === "area" && run.requests.length === 1) renderSnippet(entry.url)
-          $("status").textContent = (live ? "Live" : "Sample") + " · request " + run.requests.length
+          $("status").textContent = (live ? run.environment.toUpperCase() : "Sample") + " · request " + run.requests.length
           const before = performance.now()
           let response
           if (live) {
@@ -4588,15 +4678,12 @@ console.log(data.numberMatched)`,
             })
             entry.status = res.status
             entry.raw = await res.text()
-            if (!res.ok)
-              throw Error(
-                "HTTP " +
-                  res.status +
-                  " · " +
-                  (res.status === 404
-                    ? "Collection unavailable on this deployment."
-                    : entry.raw.slice(0, 200)),
-              )
+            if (!res.ok) {
+              let detail
+              try { detail = JSON.parse(entry.raw).detail } catch {}
+              const hint = res.status === 404 ? "Check the collection, field names and ID. " : ""
+              throw Error("HTTP " + res.status + " · " + hint + String(detail || entry.raw).slice(0, 200))
+            }
             response = JSON.parse(entry.raw)
           } else {
             response = samplePage(collection, p)
@@ -4635,7 +4722,7 @@ console.log(data.numberMatched)`,
           run.ms = ms
           $("status").classList.toggle("bad", Boolean(problem))
           const n = output?.features?.length ?? (Array.isArray(output) ? output.length : null)
-          const source = run.requests.length ? (live ? "Live" : "Sample") : "Local"
+          const source = run.requests.length ? (live ? run.environment.toUpperCase() : "Sample") : "Local"
           $("status").textContent =
             source + " · " + (problem ? "Stopped" : (n === null ? "" : n + " rows · ") + ms + " ms")
           $("dirty").textContent =
@@ -4644,7 +4731,7 @@ console.log(data.numberMatched)`,
               : active.local
                 ? "Local calculation"
                 : live
-                  ? "Public API · GET only"
+                  ? run.environment.toUpperCase() + " · GET only"
                   : "Fictional data · offline"
           display(problem ? 1 : active.view)
         }
@@ -4697,6 +4784,7 @@ console.log(data.numberMatched)`,
           selected = 0
           run = {
             example: active.key,
+            environment: environment.value,
             mode: active.local ? "Local" : live ? "Live" : "Fictional sample",
             code: $("code").value,
             requests: [],
@@ -4748,7 +4836,7 @@ ${run.code}
           document.body.append(frame)
         }
         function evidence(p) {
-          if (!live || !p.slick_url) return ""
+          if (!live || run.environment !== "production" || !p.slick_url) return ""
           try {
             const url = new URL(p.slick_url)
             if (url.origin === "https://cerulean.skytruth.org" && !url.username && !url.password)
@@ -4772,7 +4860,7 @@ ${run.code}
             const path = drawShape(f.geometry)
             const ref = `${id}-shape-${i}`
             // A wider transparent stroke keeps thin slicks easy to select at regional zoom.
-            return `<g tabindex="0" data-point="${i}" role="button" aria-label="Select ${label}">
+            return `<g tabindex="-1" data-point="${i}" role="button" aria-label="Select ${label}">
                       <title>${label} · ${pair.map((v) => v.toFixed(3)).join(", ")}</title>
                       ${path ? `<g class="shape">
                         <path class="footprint" id="${ref}" d="${path}" vector-effect="non-scaling-stroke" fill-rule="evenodd"/>
@@ -4810,8 +4898,10 @@ ${run.code}
           const markers = chart.querySelectorAll("[data-point]")
           function pick(i, follow = false) {
             markers[selected]?.removeAttribute("aria-pressed")
+            markers[selected]?.setAttribute("tabindex", "-1")
             selected = (i + xy.length) % xy.length
             markers[selected].setAttribute("aria-pressed", "true")
+            markers[selected].setAttribute("tabindex", "0")
             const f = features[selected],
               p = f.properties
             const area = p.area_m2 ?? p.area
@@ -4832,6 +4922,12 @@ ${run.code}
           markers.forEach((el, i) => {
             el.onclick = () => pick(i)
             el.onkeydown = (e) => {
+              if (["ArrowLeft", "ArrowRight"].includes(e.key)) {
+                e.preventDefault()
+                e.stopPropagation()
+                pick(i + (e.key === "ArrowRight" ? 1 : -1), true)
+                markers[selected].focus({ preventScroll: true })
+              }
               if (["Enter", " "].includes(e.key)) {
                 e.preventDefault()
                 pick(i)
@@ -4862,7 +4958,7 @@ ${run.code}
           $("json").disabled = result?.type !== "FeatureCollection"
           $("log").disabled = !run || !!job
           const message = (s, bad = false) => {
-            panel.innerHTML = `<div class="message ${bad ? "bad" : ""}">${escapeHtml(s)}</div>`
+            panel.innerHTML = `<div class="message ${bad ? "bad" : ""}" ${bad ? 'role="alert"' : ""}>${escapeHtml(s)}</div>`
           }
           if (view === 3) {
             if (!run?.requests.length)
@@ -4924,7 +5020,7 @@ ${run.code}
         }
         function save(name, content, type = "application/json") {
           const link = document.createElement("a")
-          link.download = (live ? "live" : "sample") + "-" + run.example + "." + name
+          link.download = (live ? run.environment : "sample") + "-" + run.example + "." + name
           link.href = URL.createObjectURL(new Blob([content], { type }))
           link.click()
           setTimeout(() => URL.revokeObjectURL(link.href), 1000)
@@ -4979,7 +5075,7 @@ ${run.code}
           if ($("code").clientWidth) paint()
         }).observe($("code"))
 
-        function show(key, reset = false) {
+        function show(key, reset = false, switched = false) {
           clearRun()
           active = items.find((item) => item.key === key)
           root.dataset.active = key
@@ -4989,8 +5085,12 @@ ${run.code}
             $("label").textContent = key === "area" ? "/collections/api.curated_slicks/items" : active.title
           $("intro").textContent = key === "area" ? "" : active.intro
           $("note").textContent = active.note
-          if (reset) drafts.delete(key)
-          $("code").value = drafts.get(key) ?? active.code
+          if (reset) drafts.delete(draftKey(key))
+          const test = environment.value === "test"
+          $("target").textContent = "Send runs this code against " + environment.value.toUpperCase() + ". " +
+            (test ? "TEST may have limited dates and replacement source IDs. Use the live quickstart to find records."
+                  : "This deployment may not include v2 yet.")
+          $("code").value = drafts.get(draftKey(key)) ?? (live && test && key === "area" ? testQuickstart : active.code)
           $("code").setAttribute("aria-label", "Edit JavaScript for " + active.title)
           $("code").scrollTop = $("code").scrollLeft = 0
           paint()
@@ -5002,12 +5102,15 @@ ${run.code}
           if (id === "area") renderSnippet("")
           run = result = null
           $("status").classList.remove("bad")
-          $("status").textContent = "Live · ready"
+          $("status").textContent = (live ? environment.value.toUpperCase() : "Sample") + " · ready"
           $("dirty").textContent = "Edit code and send"
           root.dataset.state = "ready"
-          if (!live || active.local) send()
+          if ((!live || active.local) && !(switched && drafts.has(draftKey(key)))) send()
           else display(active.view)
         }
+        environment.addEventListener("change", () => {
+          if (root.dataset.active && !active.local) show(active.key, false, true)
+        })
         $("inspectUrl").onclick = () => display(3)
         $("copyUrl").onclick = () => copy($("copyUrl"), run.requests[0].url)
         events($("views"), display)
@@ -5022,7 +5125,7 @@ ${run.code}
         $("send").onclick = send
         $("code").oninput = () => {
           paint()
-          drafts.set(active.key, $("code").value)
+          drafts.set(draftKey(active.key), $("code").value)
           $("dirty").textContent = "Edited · send to refresh"
         }
         $("code").onkeydown = (e) => {
@@ -5128,7 +5231,7 @@ ${run.code}
       }
       events($("metric"), plot)
       plot(0)
-      $("copyBase").onclick = () => copy($("copyBase"), "https://api.cerulean.skytruth.org")
+      $("copyBase").onclick = () => copy($("copyBase"), $("baseUrl").textContent)
       $("copyCredit").onclick = () => copy($("copyCredit"), $("credit").textContent)
       const contents = $("contents")
       const entries = [...contents.querySelectorAll("a")].map((a) => ({

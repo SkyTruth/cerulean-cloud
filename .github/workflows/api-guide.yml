@@ -23,8 +23,10 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/explorer" --no-save --ignore-scripts playwright-core@1.56.1
           CHROME_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/explorer/node_modules" node test/cerulean-api-explorer.cjs
-      - name: Package only the standalone explorer
-        run: install -D -m 644 docs/cerulean-api-explorer.html _site/index.html
+      - name: Package the standalone explorer and its link preview
+        run: |
+          install -D -m 644 docs/cerulean-api-explorer.html _site/index.html
+          install -m 644 docs/cerulean-api-preview.png _site/
       - uses: actions/upload-pages-artifact@v4
         with:
           path: _site

@@ -3,6 +3,9 @@ const assert = require("node:assert/strict")
 const fs = require("node:fs")
 const { chromium } = require("playwright-core")
 const html = fs.readFileSync("docs/cerulean-api-explorer.html", "utf8")
+const testOrigin = "https://cerulean-cloud-test-cr-tipg-734798842681.europe-west1.run.app"
+const stagingOrigin = "https://cerulean-cloud-staging-cr-tipg-734798842681.europe-west1.run.app"
+const productionOrigin = "https://api.cerulean.skytruth.org"
 
 async function check(browser) {
   const page = await browser.newPage({ viewport: { width: 1100, height: 800 } })
@@ -12,6 +15,12 @@ async function check(browser) {
   page.on("pageerror", (err) => errors.push(err.message))
   await page.route("https://**/*", (route) => {
     requests.push(new URL(route.request().url()))
+    if (requests.at(-1).searchParams.get("sortby") === "bad_field")
+      return route.fulfill({
+        status: 404,
+        headers: { "Access-Control-Allow-Origin": "*" },
+        json: { detail: "Invalid column bad_field" },
+      })
     // Repeat the same ID on page two. A complete export must reject this.
     return route.fulfill({
       headers: { "Access-Control-Allow-Origin": "*" },
@@ -102,6 +111,10 @@ async function check(browser) {
         "No positive public match": 2,
       })
     await ui(lab, "views").getByText("Requests").click()
+    for (const text of await lab.locator(".request code").allTextContents()) {
+      const params = new URL(text).searchParams
+      if (params.has("bbox")) assert.notEqual(params.get("geom-column"), "none", key)
+    }
     if (key === "export") assert.equal(await lab.locator(".request").count(), 3)
     if (key === "precursors") assert.equal(await lab.locator(".request").count(), 2)
     if (!(await page.locator("#retired").count())) {
@@ -115,6 +128,17 @@ async function check(browser) {
   const warning = "DRAFT, DO NOT USE"
   assert((await page.title()).startsWith(warning))
   assert.equal(await page.getAttribute('meta[name="robots"]', "content"), "noindex, nofollow")
+  // Link crawlers only see the initial HTML. Keep card metadata ahead of the inline assets.
+  const head = html.split('<link rel="icon"')[0]
+  const preview = fs.readFileSync("docs/cerulean-api-preview.png")
+  assert.equal(preview.subarray(0, 8).toString("hex"), "89504e470d0a1a0a")
+  for (const [key, value] of Object.entries({
+    title: "Cerulean API v2 · Interactive guide",
+    image: "https://skytruth.github.io/cerulean-cloud/cerulean-api-preview.png",
+    "image:width": preview.readUInt32BE(16),
+    "image:height": preview.readUInt32BE(20),
+  })) assert(head.includes(`property="og:${key}" content="${value}"`))
+  assert.match(head, /property="og:description" content="Draft for review only\./)
   assert.deepEqual(await page.locator(".draft-banner").allInnerTexts(), [warning, warning])
   assert((await page.innerText("#interpretation")).includes(warning))
   // The standalone guide should load its typeface offline and follow the same theme as Cerulean.
@@ -166,7 +190,7 @@ async function check(browser) {
   const url = new URL(await ui(quick, "url").innerText())
   assert.equal(
     url.origin + url.pathname,
-    "https://api.cerulean.skytruth.org/collections/api.curated_slicks/items",
+    testOrigin + "/collections/api.curated_slicks/items",
   )
   assert.deepEqual(Object.fromEntries(url.searchParams), {
     bbox: "11.6,35.55,17.25,39.1",
@@ -209,6 +233,9 @@ async function check(browser) {
   assert.equal(await quick.locator(".center:visible").count(), 0)
   await quick.locator('[data-point="2"]').click()
   assert.match(await quick.locator(".readout").innerText(), /1044/)
+  await quick.locator('[data-point="2"]').press("ArrowLeft")
+  assert.match(await quick.locator(".readout").innerText(), /1043/)
+  assert.equal(await quick.locator('[data-point][tabindex="0"]').count(), 1)
   await quick.locator('[data-point="0"]').press("Enter")
   await ui(quick, "locate").click()
   assert((await viewBox())[2] < initial[2] / 5)
@@ -253,6 +280,10 @@ return data`)
   await ui(quick, "json").click()
   const geojson = JSON.parse(fs.readFileSync(await (await download).path(), "utf8"))
   assert.equal(geojson.features.length, 3)
+  await editor.fill('return page("api.curated_slicks",{filter:"classification IS NOT NULL"})')
+  await ui(quick, "send").click()
+  await waitForRun(quick)
+  assert.equal(await quick.locator("[data-point]").count(), 4)
   await editor.fill('return get("api.curated_slicks",{filter:"unknown > 0"})')
   assert.equal(await boxes.isVisible(), false)
   await editor.press("Control+Enter")
@@ -410,7 +441,47 @@ return data`)
   await page.click('#contents a[href="#quickstart"]')
   assert.equal(await page.getAttribute("#drawer", "aria-expanded"), "false")
   await checkTarget("#quickstart")
+  // Follow the quickstart in order. Sample edits must not replace the live TEST starter.
+  await boxes.check()
+  await waitForRun(quick)
+  const sampleDraft = (await editor.inputValue()).replace("2025-05-08", "2025-05-05")
+  await editor.fill(sampleDraft)
   await ui(quick, "modes").getByText("Live API").click()
+  assert.match(await editor.inputValue(), /return page\("api.curated_slicks"/)
+  await ui(quick, "send").click()
+  await waitForRun(quick)
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].origin, testOrigin)
+  assert.equal(requests[0].searchParams.get("limit"), "10")
+  assert.equal(requests[0].searchParams.get("filter"), "source_count > 0")
+  assert.equal(requests[0].searchParams.get("bbox-only"), "false")
+  assert.match(await ui(quick, "status").innerText(), /TEST/)
+  assert.equal(requests[0].searchParams.has("datetime"), false)
+  assert((await page.innerText("#snippet")).includes(testOrigin))
+  await editor.fill('return page("api.curated_slicks", {scne_id: 42})')
+  await ui(quick, "send").click()
+  await waitForRun(quick, "error")
+  assert.match(await quick.getByRole("alert").innerText(), /Unknown parameter.*scne_id/)
+  assert.equal(requests.length, 1)
+  await editor.fill('return page("api.curated_slicks", {sortby: "bad_field"})')
+  await ui(quick, "send").click()
+  await waitForRun(quick, "error")
+  assert.match(await quick.getByRole("alert").innerText(), /404.*Invalid column bad_field/)
+  assert.equal(requests.length, 2)
+  const custom = 'return get("api.curated_slicks", {ids: 42})'
+  await editor.fill(custom)
+  await page.selectOption("#environment", "staging")
+  await waitForRun(quick, "ready")
+  assert.equal(await editor.inputValue(), custom)
+  assert.equal(await ui(quick, "urlBar").isVisible(), false)
+  assert.equal(await ui(quick, "log").isDisabled(), true)
+  assert(!(await page.innerText("#snippet")).includes(testOrigin))
+  assert.equal(await page.innerText("#baseUrl"), stagingOrigin)
+  assert.equal(await page.innerText("#collectionBase"), stagingOrigin + "/collections/")
+  assert((await page.innerText("#credit")).includes(stagingOrigin))
+  assert.equal(requests.length, 2)
+  requests.length = 0
+  await ui(quick, "reset").click()
   await boxes.check()
   assert.match(await editor.inputValue(), /"bbox-only": true/)
   assert.equal(requests.length, 0)
@@ -418,11 +489,27 @@ return data`)
   await waitForRun(quick, "error")
   assert.match(await ui(quick, "viewport").innerText(), /repeated ID/)
   assert.equal(requests.length, 2)
+  assert(requests.every((url) => url.origin === stagingOrigin))
   assert.equal(requests[1].searchParams.get("offset"), "1")
   assert.equal(requests[1].searchParams.get("bbox-only"), "true")
   assert.equal(requests[1].searchParams.get("utm_medium"), "api-guide")
   assert.equal(requests[1].searchParams.get("f"), "geojson")
   assert.equal(await ui(quick, "url").innerText(), requests[0].href)
+  await page.selectOption("#environment", "production")
+  assert.equal(requests.length, 2)
+  await ui(quick, "modes").getByText("Sample data").click()
+  await waitForRun(quick)
+  assert.equal(await editor.inputValue(), sampleDraft)
+  assert.equal(new URL(await ui(quick, "url").innerText()).origin, productionOrigin)
+  assert.equal(new URL(page.url()).searchParams.get("env"), "production")
+  await page.goto("https://explorer.test/?env=staging#example-batch")
+  await waitForRun(quick)
+  assert.equal(await page.inputValue("#environment"), "staging")
+  assert.equal(new URL(await ui(quick, "url").innerText()).origin, stagingOrigin)
+  await page.goto("https://explorer.test/?env=https://other.test/#quickstart")
+  await waitForRun(quick)
+  assert.equal(await page.inputValue("#environment"), "test")
+  assert.equal(requests.length, 2)
   assert.deepEqual(errors, [])
   console.log(
     "Passed theme, example, editing, map, export, search, navigation, layout and mocked live paging checks.",
