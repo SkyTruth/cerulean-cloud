@@ -96,7 +96,7 @@ async function check(browser) {
     ["400", "500", "700"],
   )
   const logo = page.locator('header use[href="#wordmark"]:visible')
-  const marker = quick.locator("[data-point] circle:last-child").first()
+  const footprint = quick.locator(".footprint").first()
   for (const [colorScheme, ink, slick] of [
     ["dark", "rgb(255, 255, 255)", "rgb(255, 163, 0)"],
     ["light", "rgb(0, 0, 0)", "rgb(230, 102, 0)"],
@@ -104,9 +104,31 @@ async function check(browser) {
     await page.emulateMedia({ colorScheme })
     await logo.waitFor()
     assert.equal(await logo.evaluate((el) => getComputedStyle(el).fill), ink)
-    assert.equal(await marker.evaluate((el) => getComputedStyle(el).fill), slick)
+    assert.equal(await footprint.evaluate((el) => getComputedStyle(el).fill), slick)
   }
-  assert.equal(await quick.locator("[data-point]").count(), 6)
+  const hero = page.locator(".hero > svg")
+  assert.equal(await page.locator(".use-bounds, .hero button, .hero circle").count(), 0)
+  assert.equal(await hero.locator("path").count(), 31)
+  const fixed = await hero.getAttribute("viewBox")
+  await hero.dblclick()
+  await hero.dispatchEvent("wheel", { ctrlKey: true, deltaY: 100 })
+  assert.equal(await hero.getAttribute("viewBox"), fixed)
+  const urlHelp = page.getByRole("heading", { name: "Where does the URL come from?" })
+  assert.equal(await urlHelp.evaluate((el) => el.closest("section").id), "requests")
+  for (const [y, width] of [
+    [0, 96],
+    [80, 80.5],
+    [160, 65],
+    [0, 96],
+  ]) {
+    await page.evaluate((y) => window.scrollTo(0, y), y)
+    await page.waitForFunction(
+      (width) => Math.abs(document.querySelector(".brand svg").getBoundingClientRect().width - width) < 0.1,
+      width,
+    )
+  }
+  assert.equal(await quick.locator(".shape:visible").count(), 6)
+  assert.equal(await quick.locator(".center:visible").count(), 0)
   const url = new URL(await ui(quick, "url").innerText())
   assert.equal(
     url.origin + url.pathname,
@@ -115,7 +137,7 @@ async function check(browser) {
   assert.deepEqual(Object.fromEntries(url.searchParams), {
     bbox: "11.6,35.55,17.25,39.1",
     datetime: "2025-05-01T00:00:00Z/2025-05-08T00:00:00Z",
-    "bbox-only": "true",
+    "bbox-only": "false",
     f: "geojson",
     limit: "100",
     offset: "0",
@@ -130,10 +152,15 @@ async function check(browser) {
   const viewBox = async () => (await map.getAttribute("viewBox")).split(" ").map(Number)
   const initial = await viewBox()
   await quick.getByRole("button", { name: "Zoom in", exact: true }).click()
-  assert((await viewBox())[2] < initial[2])
+  assert(Math.abs((await viewBox())[2] / initial[2] - Math.SQRT1_2) < 0.001)
+  const afterZoom = await viewBox()
+  await map.dispatchEvent("wheel", { ctrlKey: true, deltaY: 100 })
+  assert(Math.abs((await viewBox())[2] / afterZoom[2] - Math.exp(0.11)) < 0.001)
   await map.press("ArrowRight")
   const beforePan = await viewBox()
   const rect = await map.boundingBox()
+  assert(Math.abs(rect.height - rect.width) <= 1)
+  assert.match(await quick.locator(".map-scale").innerText(), /km$/)
   await page.mouse.move(rect.x + 100, rect.y + 80)
   await page.mouse.down()
   await page.mouse.move(rect.x + 155, rect.y + 85, { steps: 4 })
@@ -141,6 +168,11 @@ async function check(browser) {
   assert((await viewBox())[0] < beforePan[0])
   await quick.getByRole("button", { name: "Fit map" }).click()
   assert.deepEqual(await viewBox(), initial)
+  for (let i = 0; i < 5; ++i) await map.press("-")
+  assert.equal(await quick.locator(".center:visible").count(), 6)
+  assert.equal(await quick.locator(".shape:visible").count(), 0)
+  await map.press("Home")
+  assert.equal(await quick.locator(".center:visible").count(), 0)
   await quick.locator('[data-point="2"]').click()
   assert.match(await quick.locator(".readout").innerText(), /1044/)
   await quick.locator('[data-point="0"]').press("Enter")
@@ -149,16 +181,30 @@ async function check(browser) {
   await ui(quick, "nextPoint").click()
   assert.match(await quick.locator(".readout").innerText(), /1043/)
   const editor = ui(quick, "code")
-  await page.getByRole("button", { name: "Zoom to sample 1042" }).click()
-  await page.locator(".hero .use-bounds").click()
-  assert(!(await editor.inputValue()).includes("11.6,35.55,17.25,39.1"))
+  const outline = await footprint.getAttribute("d")
+  const boxes = quick.getByRole("checkbox", { name: "Fast boxes" })
+  assert.equal(await boxes.isChecked(), false)
+  await boxes.check()
+  assert.match(await editor.inputValue(), /"bbox-only": true/)
+  await waitForRun(quick)
+  assert.equal(new URL(await ui(quick, "url").innerText()).searchParams.get("bbox-only"), "true")
+  assert.equal(await quick.locator(".shape:visible").count(), 6)
+  assert.notEqual(await footprint.getAttribute("d"), outline)
   assert.equal(requests.length, 0)
+  // Cerulean only substitutes centers for sparse results. Point sources remain points.
+  await editor.fill(`const data = await get("api.curated_slicks", {})
+const sites = await get("api.source_catalog", {})
+data.features = Array.from({length: 100}, (_, id) => ({...data.features[0], id}))
+data.features.push(sites.features[0])
+return data`)
   await ui(quick, "send").click()
   await waitForRun(quick)
-  assert.equal(await quick.locator("[data-point]").count(), 1)
-  assert.match(await quick.locator(".readout").innerText(), /1042/)
+  for (let i = 0; i < 5; ++i) await map.press("-")
+  assert.equal(await quick.locator(".shape:visible").count(), 100)
+  assert.equal(await quick.locator(".center:visible").count(), 1)
   await ui(quick, "reset").click()
   await waitForRun(quick)
+  assert.equal(await boxes.isChecked(), false)
   const edited = (await editor.inputValue()).replace("2025-05-08", "2025-05-05")
   await editor.fill(edited)
   await ui(quick, "send").click()
@@ -174,6 +220,7 @@ async function check(browser) {
   const geojson = JSON.parse(fs.readFileSync(await (await download).path(), "utf8"))
   assert.equal(geojson.features.length, 3)
   await editor.fill('return get("api.curated_slicks",{filter:"unknown > 0"})')
+  assert.equal(await boxes.isVisible(), false)
   await editor.press("Control+Enter")
   await waitForRun(quick, "error")
   assert.match(await ui(quick, "viewport").innerText(), /Unknown sample field/)
@@ -253,6 +300,7 @@ async function check(browser) {
   await ui(boundary, "clearFiles").click()
   await waitForRun(boundary)
   assert.equal(await boundary.locator("[data-point]").count(), 5)
+  assert.equal(await boundary.locator(".outline.boundary").count(), 1)
   assert.deepEqual(
     await page.evaluate(() =>
       [...document.querySelectorAll("#contents a")]
@@ -296,6 +344,10 @@ async function check(browser) {
   for (const width of [320, 375, 655, 656, 728, 960, 1440, 1600]) {
     await page.setViewportSize({ width, height: 800 })
     assert.equal(await logo.count(), 1, "one visible Cerulean logo at " + width)
+    if (width >= 960) {
+      const bounds = await map.boundingBox()
+      assert(Math.abs(bounds.width - bounds.height) <= 1, "square result map at " + width)
+    }
     assert(
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
       "overflow at " + width,
@@ -306,12 +358,15 @@ async function check(browser) {
   await page.click('#contents a[href="#quickstart"]')
   assert.equal(await page.getAttribute("#drawer", "aria-expanded"), "false")
   await ui(quick, "modes").getByText("Live API").click()
+  await boxes.check()
+  assert.match(await editor.inputValue(), /"bbox-only": true/)
   assert.equal(requests.length, 0)
   await ui(quick, "send").click()
   await waitForRun(quick, "error")
   assert.match(await ui(quick, "viewport").innerText(), /repeated ID/)
   assert.equal(requests.length, 2)
   assert.equal(requests[1].searchParams.get("offset"), "1")
+  assert.equal(requests[1].searchParams.get("bbox-only"), "true")
   assert.equal(requests[1].searchParams.get("utm_medium"), "api-guide")
   assert.equal(requests[1].searchParams.get("f"), "geojson")
   assert.equal(await ui(quick, "url").innerText(), requests[0].href)
