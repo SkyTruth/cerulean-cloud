@@ -1,0 +1,2385 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Explore SkyTruth Cerulean detections and candidate sources. Run editable API examples against fictional data or the public service."
+    />
+    <title>Cerulean · API explorer</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        --ink: #112d41;
+        --quiet: #546a7a;
+        --line: #d8e3e7;
+        --teal: #007363;
+        --wash: #e1f6f0;
+        --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+      }
+      body {
+        margin: auto;
+        padding: 0 clamp(12px, 3vw, 42px) 20px;
+        max-width: 1210px;
+        color: var(--ink);
+        background: #f5f9fa;
+        font:
+          15px/1.5 -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          sans-serif;
+      }
+      button,
+      input,
+      select,
+      textarea {
+        font: inherit;
+        color: inherit;
+      }
+      button,
+      select {
+        cursor: pointer;
+      }
+      button {
+        padding: 6px 11px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: white;
+        font-size: 13px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      button:hover,
+      select:hover {
+        border-color: var(--teal);
+        color: var(--teal);
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      :focus-visible {
+        outline: 3px solid #ef9c25;
+        outline-offset: 2px;
+      }
+      a {
+        color: var(--teal);
+      }
+      [hidden] {
+        display: none !important;
+      }
+      h1,
+      h2,
+      p,
+      pre {
+        margin: 0;
+      }
+      h1,
+      h2 {
+        line-height: 1.12;
+        letter-spacing: -0.035em;
+      }
+      h1 {
+        font-size: clamp(26px, 3vw, 40px);
+        font-weight: 670;
+      }
+      h2 {
+        font-size: 24px;
+      }
+      p {
+        color: var(--quiet);
+        font-size: 14px;
+      }
+      code,
+      pre {
+        font: 13px/1.6 var(--mono);
+        overflow-wrap: anywhere;
+      }
+      .row,
+      header,
+      nav,
+      .switch,
+      .toolbar,
+      .brand,
+      footer {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      header {
+        justify-content: space-between;
+        padding: 18px 0;
+        border-bottom: 1px solid var(--line);
+        margin-bottom: 22px;
+      }
+      .brand {
+        font-size: 21px;
+        font-weight: 750;
+        letter-spacing: -0.8px;
+      }
+      .brand small {
+        font-size: 13px;
+        color: var(--quiet);
+        font-weight: 500;
+        letter-spacing: 0;
+      }
+      .brand svg {
+        width: 32px;
+        height: 32px;
+      }
+      nav {
+        gap: 3px;
+      }
+      nav button,
+      .switch button {
+        background: transparent;
+        border: 0;
+        color: var(--quiet);
+      }
+      nav .on,
+      .switch .on {
+        color: var(--teal);
+        background: var(--wash);
+      }
+      .switch {
+        gap: 2px;
+        display: inline-flex;
+        background: white;
+        padding: 3px;
+        border: 1px solid var(--line);
+        border-radius: 11px;
+        flex-wrap: nowrap;
+      }
+      .switch button {
+        padding: 5px 11px;
+        border-radius: 7px;
+      }
+      .spread,
+      footer {
+        justify-content: space-between;
+      }
+      #picker {
+        min-width: 0;
+        flex: 1;
+        max-width: 390px;
+      }
+      select,
+      input {
+        border: 1px solid var(--line);
+        background: white;
+        border-radius: 9px;
+        padding: 9px;
+        font-size: 14px;
+        min-width: 0;
+      }
+      #picker select {
+        font-weight: 600;
+        flex: 1;
+        width: 120px;
+      }
+      #picker button {
+        font-size: 20px;
+        line-height: 24px;
+      }
+      .heading {
+        margin: 18px 0 16px;
+      }
+      .heading p {
+        max-width: 76ch;
+        margin-top: 7px;
+      }
+      .box {
+        background: white;
+        border: 1px solid var(--line);
+        border-radius: 15px;
+        overflow: hidden;
+        min-width: 0;
+        box-shadow: 0 4px 12px #123d5510;
+      }
+      #studio {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.27fr);
+        gap: 14px;
+      }
+      .toolbar {
+        padding: 9px 13px;
+        font-size: 13px;
+        font-weight: 600;
+        min-height: 52px;
+        border-bottom: 1px solid var(--line);
+      }
+      .toolbar button {
+        padding: 5px 9px;
+      }
+      .toolbar b {
+        font: 600 12px var(--mono);
+      }
+      .toolbar .fill {
+        flex: 1;
+      }
+      #send {
+        background: #007567;
+        border: 1px solid #007567;
+        color: white;
+        padding: 7px 17px;
+      }
+      #send:hover {
+        background: #005c51;
+      }
+      #send.running {
+        background: #a44132;
+        border-color: #a44132;
+      }
+      .editor {
+        position: relative;
+        background: #10283c;
+      }
+      #paint,
+      #code {
+        background: transparent;
+        color: #e1f4ff;
+        font: 13px/1.65 var(--mono);
+        padding: 16px;
+        white-space: pre-wrap;
+        word-break: break-word;
+        overflow-wrap: anywhere;
+        font-variant-ligatures: none;
+        tab-size: 2;
+        resize: none;
+        border: 0;
+        display: block;
+        width: 100%;
+        caret-color: #6af2c8;
+      }
+      #paint {
+        position: absolute;
+        inset: 0;
+        height: 100%;
+        overflow: hidden;
+        pointer-events: none;
+      }
+      #paint em {
+        color: #87ecd4;
+        font-style: normal;
+      }
+      #paint b {
+        color: #ffcf89;
+        font-weight: 400;
+      }
+      #paint i {
+        color: #acbfcf;
+        font-style: normal;
+      }
+      #code {
+        position: relative;
+        color: transparent;
+        -webkit-text-fill-color: transparent;
+      }
+      #code::selection {
+        background: #438dbe70;
+      }
+      @media (forced-colors: active) {
+        #paint {
+          display: none;
+        }
+        #code {
+          -webkit-text-fill-color: currentColor;
+          color: CanvasText;
+        }
+      }
+      #code:focus-visible {
+        outline-offset: -3px;
+        outline-color: #20bfa5;
+      }
+      #code,
+      #viewport {
+        height: 325px;
+      }
+      #viewport {
+        overflow: auto;
+        background: #fbfdfd;
+        font-size: 13px;
+        position: relative;
+      }
+      #viewport pre {
+        padding: 14px;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      #viewport pre,
+      #viewport td {
+        user-select: text;
+      }
+      .foot {
+        padding: 8px 12px;
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        min-height: 43px;
+        font-size: 12px;
+        border-top: 1px solid var(--line);
+        color: var(--quiet);
+      }
+      .foot > *:first-child {
+        flex: 1;
+      }
+      .foot button {
+        padding: 4px 8px;
+        font-size: 12px;
+      }
+      #status {
+        font-weight: 600;
+        color: var(--teal);
+      }
+      #status.bad,
+      .bad {
+        color: #ab402a;
+      }
+      #views {
+        gap: 2px;
+      }
+      #views button {
+        padding: 6px 9px;
+      }
+      #chart {
+        background: #0c304b;
+        overflow: hidden;
+        position: relative;
+        isolation: isolate;
+        color: white;
+        height: 100%;
+      }
+      #chart svg {
+        height: 100%;
+        width: 100%;
+        display: block;
+      }
+      #chart g[role] {
+        cursor: pointer;
+      }
+      #chart g[role]:hover .ring,
+      #chart g[role]:focus .ring {
+        stroke: white;
+        stroke-width: 3;
+      }
+      #readout {
+        position: absolute;
+        bottom: 12px;
+        left: 12px;
+        max-width: calc(100% - 24px);
+        background: #091e32ed;
+        border: 1px solid #8dbcb85c;
+        padding: 10px 14px;
+        border-radius: 12px;
+        box-shadow: 0 3px 14px #020d2130;
+      }
+      #readout strong {
+        font-size: 23px;
+        letter-spacing: -0.6px;
+      }
+      #readout small {
+        display: block;
+        color: #8df3d8;
+        letter-spacing: 0.12em;
+        font-weight: bold;
+        font-size: 10px;
+        text-transform: uppercase;
+      }
+      #readout p {
+        color: #d3e9f8;
+        font-size: 12px;
+      }
+      #readout a {
+        color: #88eede;
+      }
+      #readout button {
+        background: #ffffff15;
+        color: white;
+        border: 1px solid #ffffff33;
+        padding: 2px 9px;
+        font-size: 16px;
+      }
+      .request,
+      .message {
+        margin: 12px;
+        padding: 13px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: white;
+        overflow-wrap: anywhere;
+      }
+      .request code {
+        display: block;
+        margin: 7px 0;
+        font-size: 12px;
+      }
+      .request b {
+        color: var(--teal);
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        text-align: left;
+        font-size: 13px;
+      }
+      th,
+      td {
+        border-bottom: 1px solid var(--line);
+        vertical-align: top;
+        padding: 10px 13px;
+      }
+      th {
+        background: #edf4f6;
+        position: sticky;
+        top: 0;
+        z-index: 1;
+      }
+      td {
+        max-width: 420px;
+        overflow-wrap: anywhere;
+      }
+      #viewport td {
+        white-space: nowrap;
+        max-width: none;
+      }
+      #note {
+        margin: 15px 0 10px;
+        border-left: 3px solid #37bca6;
+        padding: 2px 12px;
+      }
+      details {
+        padding: 11px 0;
+        border-bottom: 1px solid var(--line);
+        font-size: 14px;
+      }
+      summary {
+        cursor: pointer;
+        font-weight: 600;
+      }
+      details p {
+        padding: 7px 0;
+      }
+      details code,
+      td code {
+        color: #00695d;
+      }
+      footer {
+        font-size: 12px;
+        color: var(--quiet);
+        margin-top: 18px;
+        align-items: start;
+      }
+      footer span {
+        max-width: 72ch;
+      }
+      #liveHelp {
+        background: #fff3d7;
+        color: #674508;
+        padding: 10px 14px;
+        margin: 12px 0;
+        border-radius: 8px;
+      }
+      #liveHelp input {
+        padding: 5px;
+        max-width: 100%;
+      }
+      #fields {
+        margin: 15px 0;
+      }
+      #fields input {
+        flex: 1;
+        min-width: 130px;
+      }
+      #fields select {
+        max-width: 100%;
+      }
+      #dictionary {
+        overflow: auto;
+        max-height: 550px;
+      }
+      .bars {
+        margin-top: 18px;
+        padding: 14px;
+      }
+      .bar {
+        display: grid;
+        width: 100%;
+        text-align: left;
+        gap: 10px;
+        align-items: center;
+        grid-template-columns: 140px 1fr 65px;
+        margin: 3px 0;
+        border: 0;
+        font-weight: 500;
+      }
+      .bar i {
+        height: 12px;
+        background: #56cdb4;
+        display: block;
+        border-radius: 3px;
+      }
+      .bar:hover {
+        background: #f5fbfa;
+      }
+      .bar span:last-child {
+        text-align: right;
+        font: 12px var(--mono);
+      }
+      @media (max-width: 940px) {
+        #studio {
+          grid-template-columns: 1fr;
+        }
+        #code {
+          height: 195px;
+        }
+        #viewport {
+          height: 310px;
+        }
+        .heading {
+          margin: 13px 0;
+        }
+        header {
+          margin-bottom: 15px;
+          padding: 13px 0;
+        }
+        .toolbar {
+          min-height: 44px;
+          padding: 6px 10px;
+        }
+        .foot {
+          padding: 5px 10px;
+          min-height: 36px;
+        }
+      }
+      @media (max-width: 610px) {
+        header {
+          gap: 9px;
+        }
+        nav {
+          width: 100%;
+          justify-content: space-between;
+        }
+        nav button {
+          padding: 6px 9px;
+        }
+        #picker {
+          min-width: 100%;
+          max-width: none;
+        }
+        .brand {
+          font-size: 20px;
+        }
+        #paint,
+        #code {
+          font-size: 12px;
+          height: 210px;
+          padding: 12px;
+        }
+        #viewport {
+          height: 325px;
+        }
+        .toolbar {
+          gap: 4px;
+        }
+        #views button,
+        .toolbar button {
+          padding: 5px 7px;
+        }
+        .bar {
+          grid-template-columns: 113px 1fr 57px;
+          gap: 4px;
+        }
+        .bars {
+          padding: 6px;
+        }
+        .foot {
+          flex-wrap: wrap;
+        }
+        .foot span:first-child {
+          min-width: 100px;
+        }
+        #readout {
+          left: 8px;
+          bottom: 8px;
+          padding: 7px 10px;
+        }
+        #readout strong {
+          font-size: 19px;
+        }
+        #send {
+          padding: 6px 11px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 36 36" aria-hidden="true">
+          <rect width="36" height="36" fill="#0c3a55" rx="11" />
+          <g stroke-linecap="round" stroke-width="2.6" fill="none">
+            <path stroke="#78f0cc" d="M6 15Q10 7 17 12T30 9" />
+            <path stroke="white" d="M6 21Q10 13 17 18T30 15" />
+            <path stroke="#78f0cc" d="M6 27Q10 19 17 24T30 21" />
+          </g></svg
+        >Cerulean <small>API v2 · Preview</small>
+      </div>
+      <nav id="tabs" aria-label="Guide">
+        <button class="on">Explorer</button><button>Fields</button><button>Screening</button
+        ><button>Speed</button>
+      </nav>
+    </header>
+    <main>
+      <section id="explorer">
+        <div class="row spread">
+          <div class="row" id="picker">
+            <button id="back" aria-label="Previous example">‹</button
+            ><select id="recipes" aria-label="Choose an example"></select
+            ><button id="forward" aria-label="Next example">›</button>
+          </div>
+          <div class="switch" id="modes" aria-label="Data source">
+            <button class="on">Sample data</button><button>Live API</button>
+          </div>
+        </div>
+        <p id="liveHelp" hidden>
+          Send runs a public GET from your browser. The live service may not yet support v2. Use sample data
+          if v2 or browser access is unavailable.
+          <label
+            >Public handle for request URLs
+            <input id="handle" placeholder="unidentified-api-user" maxlength="64"
+          /></label>
+          Omit private information.
+        </p>
+        <div class="heading">
+          <h1 id="title"></h1>
+          <p id="intro"></p>
+        </div>
+        <div id="studio">
+          <section class="box" aria-label="Editable request">
+            <div class="toolbar">
+              <b>JavaScript</b><span class="fill"></span><button id="reset">Reset</button
+              ><button id="copy">Copy</button><button id="send">▶ &nbsp;Send</button>
+            </div>
+            <div class="editor">
+              <pre id="paint" aria-hidden="true"></pre>
+              <textarea
+                id="code"
+                aria-label="Edit JavaScript"
+                spellcheck="false"
+                autocapitalize="off"
+                autocomplete="off"
+                wrap="soft"
+              ></textarea>
+            </div>
+            <div class="foot">
+              <span id="dirty">Edit any value, then send</span><span>⌘ / Ctrl + Enter</span>
+            </div>
+          </section>
+          <section class="box" aria-label="Results">
+            <nav class="toolbar" id="views" aria-label="Result view">
+              <button>Map</button><button>Rows</button><button>JSON</button><button>Requests</button>
+            </nav>
+            <div id="viewport" tabindex="0"></div>
+            <div class="foot">
+              <span id="status" role="status"></span><button id="csv">CSV</button
+              ><button id="json">GeoJSON</button
+              ><button id="log" title="Download original responses, code and request log">Run log</button>
+            </div>
+          </section>
+        </div>
+        <p id="note"></p>
+        <details>
+          <summary>How to edit, send and export</summary>
+          <p>
+            Pick a workflow with the arrows or menu. Sample runs instantly on fictional records near Sicily,
+            with a clock fixed at 8 May 2025 UTC. Live API sends only when you click Send. Your edits stay in
+            this tab for each example. Select Requests to copy an equivalent curl command for each GET. Reset
+            restores the example.
+          </p>
+          <p>
+            Use <code>get(collection, params)</code> to fetch all pages as GeoJSON.
+            <code>page(collection, params)</code> fetches one page. Both accept <code>bbox</code> in west,
+            south, east, north order, UTC <code>datetime</code> with an exclusive end, <code>ids</code>,
+            <code>properties</code>, <code>sortby</code>, <code>limit</code>, <code>offset</code> and
+            <code>filter</code>. Try <code>filter: "area_m2 &gt; 5000000"</code>. Sample uses illustrative
+            bounding rectangles for spatial filtering and supports comparisons, IN, AND, OR and IS NULL on the
+            example fields. Use Live for full CQL2.
+          </p>
+          <p>
+            Return a FeatureCollection to map and export, or an array or object for analysis.
+            <code>rows(data)</code> flattens features, <code>last(72)</code> builds a UTC window and
+            <code>sample</code> is true offline. The editor runs in an isolated worker with no direct network
+            access. Each run allows 40 GETs, up to 1,000 records per page and 60 seconds. Narrow the scope if
+            you hit a limit.
+          </p>
+          <p>
+            CSV includes geometry as GeoJSON text. GeoJSON saves your returned features. The run log includes
+            the code, exact requests, original response bodies, times, counts and errors. Keep raw and derived
+            data separate. Sample links and commands illustrate the request format. Only real IDs from Live
+            open evidence on the map. Points mark footprint centers. For results outside the regional map, the
+            display fits a coordinate grid to the returned points.
+          </p>
+        </details>
+        <details>
+          <summary>How to read the evidence</summary>
+          <p>
+            These radar patterns are potential slick detections. A detection does not prove oil, a distinct
+            spill, volume, intent or responsibility. Human review interprets the same imagery. Scores are not
+            probabilities. Missing candidates or AIS do not rule out a source or demonstrate concealment.
+            Check imagery, wind, coverage, overlaps and acquisition gaps before comparing places or time
+            periods.
+          </p>
+        </details>
+      </section>
+      <section id="reference" hidden>
+        <div class="heading">
+          <h1>Field guide</h1>
+          <p>Search five collections. Open an example to see the fields in context.</p>
+        </div>
+        <div class="row" id="fields">
+          <select id="collection" aria-label="Filter collection"></select
+          ><input
+            id="search"
+            type="search"
+            placeholder="Find a field or meaning"
+            aria-label="Search fields"
+          />
+        </div>
+        <div class="box" id="dictionary"></div>
+      </section>
+      <section id="speed" hidden>
+        <div class="heading">
+          <h1>Make smaller requests</h1>
+          <p>
+            Click any timing to run the corresponding query pattern. Compare the equivalent curl commands
+            under Requests. The result window times your entire run, including paging.
+          </p>
+        </div>
+        <div id="bars" class="bars box"></div>
+        <p id="timing" style="margin: 12px 0">
+          Benchmark cases used full vessel matches, single-item structure and detection lookups, ten batched
+          IDs, a week of map bounds, and a global first page. The interactive examples use smaller samples and
+          may add a lookup or omit geometry.
+        </p>
+        <p id="noteSpeed">
+          Local synthetic benchmark only. PostgreSQL 18.6, PostGIS and in-process TiPG with 200,000 detections
+          and 300,000 matches. Thirty warm runs per case, excluding network and startup time. The unfiltered
+          page includes a full count. Live performance depends on the query and service load.
+        </p>
+      </section>
+    </main>
+    <footer>
+      <span
+        >Data for environmental conservation · Credit SkyTruth Cerulean, CC BY-SA 4.0. Disclose modifications.
+        Illustrative coast from NOAA GLOBE.</span
+      ><a href="https://api.cerulean.skytruth.org/guide" target="_blank" rel="noopener">API guide ↗</a>
+    </footer>
+    <script id="engine" type="text/plain">
+      const pending = new Map()
+      let seq = 0
+      onmessage = ({data}) => {
+        const request = pending.get(data.seq)
+        if (!request) return
+        pending.delete(data.seq)
+        if (data.error) request.reject(new Error(data.error))
+        else request.resolve(data.response)
+      }
+      const page = (collection, params = {}) => new Promise((resolve, reject) => {
+        pending.set(++seq, {resolve, reject})
+        postMessage({seq, collection, params})
+      })
+      const rows = data => data.features.map(f => ({id: f.id, ...f.properties}))
+      async function get(collection, params = {}) {
+        if (params.offset) throw Error("Use page() to start at an offset.")
+        const features = [], keys = new Set()
+        let total
+        do {
+          const part = await page(collection, {limit: 100, sortby: "id", ...params, offset: features.length})
+          total ??= part.numberMatched
+          if (total !== part.numberMatched || (!part.features.length && features.length < total))
+            throw Error("The result changed or a page is missing. Retry a narrower query.")
+          for (const f of part.features) {
+            const key = featureKey(collection, f)
+            if (key == null || keys.has(String(key))) throw Error("Missing or repeated ID. Check the scope and sort order.")
+            keys.add(String(key))
+            features.push(f)
+          }
+        } while (features.length < total)
+        if (keys.size !== total) throw Error("Incomplete result. Check Requests.")
+        return {type: "FeatureCollection", features, numberMatched: total, numberReturned: features.length}
+      }
+      const last = hours => {
+        const end = sample ? Date.parse("2025-05-08T00:00:00Z") : Date.now()
+        return [end - hours * 3600000, end].map(t => new Date(t).toISOString()).join("/")
+      }
+    </script>
+    <script>
+      "use strict"
+      const $ = (id) => document.getElementById(id)
+      const fields = {
+        classification_catalog: {
+          id: "Class code used by classification.",
+          name: "Class label.",
+          description: "Meaning of this class, if available.",
+          parent_id: "Parent class code, null at the root.",
+        },
+        source_type_catalog: {
+          id: "Code used by source_type and source_ids.",
+          name: "Source type label.",
+          citation: "Provider or dataset credit.",
+          ext_id_name: "Meaning of source_ext_id for this type.",
+        },
+        source_catalog: {
+          id: "Infrastructure ID from source_ids.INFRA.",
+          source_type: "INFRA for every catalog entry.",
+          source_ext_id: "Structure ID as text.",
+          geometry: "Infrastructure location in WGS84.",
+        },
+        curated_slicks: {
+          id: "Slick ID. Reprocessing can replace this ID.",
+          created_at: "Slick record creation time in UTC.",
+          processing_git_tag: "Detection software release, if recorded.",
+          sea_ice_date: "Sea ice mask date, if recorded.",
+          vessel_analyzed_at: "Vessel analysis time in UTC, null if no completion recorded.",
+          infrastructure_analyzed_at: "Infrastructure analysis time in UTC, null if no completion recorded.",
+          length_m: "Long side of the oriented envelope in metres.",
+          perimeter_m: "Slick perimeter in metres.",
+          polsby_popper: "Compactness, 4 pi times area divided by squared perimeter.",
+          fill_factor: "Fraction of the oriented envelope covered by the slick.",
+          aspect_ratio_factor: "Unitless elongation factor, if recorded.",
+          review_confidence: "Confidence of the latest review, if recorded.",
+          max_source_score:
+            "Maximum active, non-rejected collated score across all types, including hidden matches. Null if none scored.",
+          source_count: "Number of public matches, zero if none.",
+          verified_source_count: "Number of reviewer-verified public matches.",
+          source_ids: "Text IDs grouped by source type, empty object if no public matches.",
+          slick_timestamp: "Image acquisition time in UTC. Used by datetime.",
+          geometry: "Slick footprint in WGS84.",
+          scene_id: "Sentinel-1 scene identifier, if known.",
+          area_m2: "Slick area in square metres.",
+          slick_confidence: "Geometric slick potential, null if unavailable.",
+          classification: "Latest human class code, null if unreviewed.",
+          classification_name: "Latest human class label, null if unreviewed.",
+          reviewed_at: "Latest slick review time in UTC, null if unreviewed.",
+          is_event_fragment: "Reviewer marked this as part of a larger event, null if unspecified.",
+          slick_url: "Slick details in Cerulean.",
+        },
+        source_associations: {
+          id: "Unique match ID.",
+          slick_id: "ID in curated_slicks.",
+          source_type: "Code in source_type_catalog.",
+          source_ext_id: "Text ID within source_type, e.g. MMSI for VESSEL.",
+          source_rank: "Original rank before filtering, if available.",
+          source_score: "Collated score for this pair, null if unscored.",
+          source_verified: "True if verified, null if undecided. Rejected matches are excluded.",
+          source_reviewed_at: "Source review time in UTC, if recorded.",
+          source_review_confidence: "Source review confidence, if recorded.",
+          association_created_at: "Original match creation time in UTC. Rescoring does not reset it.",
+          source_git_hash: "Source analysis commit, if recorded.",
+          source_git_tag: "Source analysis release, if recorded.",
+          slick_timestamp: "Image acquisition time in UTC. Used by datetime.",
+          geometry: "Slick footprint in WGS84.",
+          scene_id: "Sentinel-1 scene identifier, if known.",
+          area_m2: "Slick area in square metres.",
+          slick_confidence: "Geometric slick potential, null if unavailable.",
+          classification: "Latest human class code, null if unreviewed.",
+          classification_name: "Latest human class label, null if unreviewed.",
+          reviewed_at: "Latest slick review time in UTC, null if unreviewed.",
+          is_event_fragment: "Reviewer marked this as part of a larger event, null if unspecified.",
+          slick_url: "Slick details in Cerulean.",
+        },
+      }
+      const data = {},
+        examples = [],
+        oldNames = {}
+      let extraHelpers = "",
+        featureKey = (collection, f) => f.id ?? f.properties.id
+      const feature = (properties, geometry = null) => ({
+        type: "Feature",
+        id: properties.id,
+        properties,
+        geometry,
+      })
+      const poly = (points) => ({ type: "Polygon", coordinates: [[...points, points[0]]] })
+      const box = ([w, s, e, n]) =>
+        poly([
+          [w, s],
+          [e, s],
+          [e, n],
+          [w, n],
+        ])
+      function bounds(geometry) {
+        const b = [Infinity, Infinity, -Infinity, -Infinity]
+        function visit(pair) {
+          if (Array.isArray(pair[0])) return pair.forEach(visit)
+          for (let i = 0; i < 2; i++) {
+            b[i] = Math.min(b[i], pair[i])
+            b[i + 2] = Math.max(b[i + 2], pair[i])
+          }
+        }
+        visit(geometry.coordinates)
+        return b
+      }
+      const classNames = {
+        ANTHRO: "Anthropogenic",
+        NATURAL: "Natural",
+        INFRA: "Infrastructure",
+        VESSEL: "Vessel",
+        OLD_VESSEL: "Vessel, old",
+        REC_VESSEL: "Vessel, recent",
+        COIN_VESSEL: "Vessel, coincident",
+        AMBIGUOUS: "Ambiguous",
+        NOT_OIL: "Not Oil",
+      }
+      data["api.classification_catalog"] = Object.entries(classNames).map(([id, name]) =>
+        feature({
+          id,
+          name,
+          parent_id:
+            id === "COIN_VESSEL"
+              ? "REC_VESSEL"
+              : id.endsWith("_VESSEL")
+                ? "VESSEL"
+                : ["VESSEL", "INFRA"].includes(id)
+                  ? "ANTHRO"
+                  : null,
+          description: null,
+        }),
+      )
+      data["api.source_type_catalog"] = ["VESSEL", "INFRA", "NATURAL"].map((id, i) =>
+        feature({
+          id,
+          name: classNames[id],
+          ext_id_name: ["MMSI", "Structure ID", "Natural source ID"][i],
+          citation: "Fictional sample",
+        }),
+      )
+      data["api.source_catalog"] = [
+        feature(
+          { id: "DEMO-07", source_type: "INFRA", source_ext_id: "DEMO-07" },
+          { type: "Point", coordinates: [12.26, 37.21] },
+        ),
+      ]
+      const demo = [
+        [15.73, 37.7, 2, 7.42, "COIN_VESSEL", 0.91, 0.94],
+        [12.17, 37.17, 3, 2.68, "INFRA", 0.84, 0.73],
+        [14.18, 38.78, 4, 6.41, null, 0.69, 0.63],
+        [16.68, 36.65, 5, 4.53, "AMBIGUOUS", 0.83, 0.35],
+        [13.34, 36.37, 6, 1.24, null, 0.87, null],
+        [15.22, 35.94, 7, 3.78, "VESSEL", 0.82, 0.44],
+      ]
+      const detections = (data["api.curated_slicks"] = demo.map(
+        ([x, y, day, area, classification, slick_confidence, max_source_score], i) => {
+          const time = "2025-05-0" + day + "T04:56:00Z",
+            later = time.replace("04:", "08:")
+          return feature(
+            {
+              id: 1042 + i,
+              slick_timestamp: time,
+              area_m2: Math.round(area * 1e6),
+              classification,
+              classification_name: classNames[classification] ?? null,
+              max_source_score,
+              slick_confidence,
+              scene_id: "DEMO-S1-" + day,
+              created_at: later,
+              processing_git_tag: "demo",
+              sea_ice_date: null,
+              vessel_analyzed_at: i === 4 ? null : later,
+              infrastructure_analyzed_at: later,
+              length_m: 13400 - i * 420,
+              perimeter_m: 30240 - i * 310,
+              polsby_popper: 0.08,
+              fill_factor: 0.37,
+              aspect_ratio_factor: null,
+              review_confidence: null,
+              reviewed_at: classification ? later : null,
+              is_event_fragment: classification ? i === 5 : null,
+              slick_url: null,
+              source_count: 0,
+              verified_source_count: 0,
+              source_ids: {},
+            },
+            poly([
+              [x - 0.066, y - 0.029],
+              [x - 0.022, y - 0.002],
+              [x + 0.062, y + 0.025],
+              [x + 0.013, y + 0.011],
+              [x - 0.025, y + 0.004],
+            ]),
+          )
+        },
+      ))
+      const associations = (data["api.source_associations"] = [
+        [0, "VESSEL", "000000042", 0.94, 1, true],
+        [0, "VESSEL", "000000013", 0.52, 2],
+        [1, "INFRA", "DEMO-07", 0.73, 1],
+        [1, "VESSEL", "000000042", -0.02, 4, true],
+        [2, "INFRA", "DEMO-07", 0.63, 1],
+        [2, "VESSEL", "000000042", 0.22, 2],
+        [5, "VESSEL", "000000013", 0.38, 2],
+      ].map(([index, source_type, source_ext_id, source_score, source_rank, source_verified = null], i) => {
+        const { properties: p, geometry } = detections[index]
+        p.source_count++
+        if (source_verified) p.verified_source_count++
+        ;(p.source_ids[source_type] ??= []).push(source_ext_id)
+        p.source_ids[source_type].sort()
+        const shared = Object.fromEntries(Object.entries(p).filter(([k]) => k in fields.source_associations))
+        return feature(
+          {
+            ...shared,
+            id: 201 + i,
+            slick_id: p.id,
+            source_type,
+            source_ext_id,
+            source_score,
+            source_rank,
+            source_verified,
+            source_reviewed_at: source_verified ? p.reviewed_at : null,
+            source_review_confidence: null,
+            association_created_at: p.created_at,
+            source_git_hash: null,
+            source_git_tag: "demo",
+          },
+          geometry,
+        )
+      }))
+      const area = `bbox: "11.6,35.55,17.25,39.1",
+  datetime: "2025-05-01T00:00:00Z/2025-05-08T00:00:00Z"`
+      function example(key, group, title, intro, code, note, view = 0) {
+        examples.push({ key, group, title, intro, code, note, view })
+      }
+      const find = "Explore detections",
+        follow = "Investigate sources",
+        more = "Work with results"
+      example(
+        "area",
+        find,
+        "Find slicks in an area",
+        "Change the box or week, then send. Select a point on the map to inspect a potential slick detection.",
+        `return get("api.curated_slicks", {
+  ${area},
+  "bbox-only": true
+})`,
+        "Coordinates run west, south, east, north. The box selects intersecting footprints. Remove bbox-only for their full shapes. The UTC end is exclusive.",
+      )
+      example(
+        "rank",
+        find,
+        "Rank the strongest matches",
+        "Sort by the best candidate score. Change the threshold or reverse the order.",
+        `return get("api.curated_slicks", {
+  ${area},
+  filter: "max_source_score > 0",
+  sortby: "-max_source_score,id"
+})`,
+        "Positive scores omit detections admitted by geometry alone. A maximum can include hidden candidates. Scores are not probabilities.",
+        1,
+      )
+      example(
+        "size",
+        find,
+        "Compare size thresholds",
+        "Edit the minimum area in km². Compare counts before downloading polygons.",
+        `const km2 = 5
+const params = { ${area}, limit: 1,
+  "geom-column": "none", properties: "id" }
+const count = async filter => (await page(
+  "api.curated_slicks", {...params, ...filter}
+)).numberMatched
+return {all: await count({}), above_km2: km2,
+  selected: await count({filter: "area_m2 > " + km2 * 1e6})}`,
+        "Area is the full footprint, even when it extends beyond your box. Summed overlapping areas do not measure unique area or volume.",
+        1,
+      )
+      example(
+        "recent",
+        find,
+        "Check the last 72 hours",
+        "Set a rolling window. Keep detections admitted on geometry alone separate from scored ones.",
+        `const data = await get("api.curated_slicks", {
+  datetime: last(72), bbox: "11,35,20,43",
+  sortby: "-slick_timestamp,-id"
+})
+return rows(data).map(s => ({
+  id: s.id, utc: s.slick_timestamp,
+  basis: s.max_source_score == null ? "geometry" : "match",
+  vessel_run: s.vessel_analyzed_at,
+  structure_run: s.infrastructure_analyzed_at
+}))`,
+        "Label the last seven days provisional. A null analysis time means no completion was recorded. Recheck recent windows and periodically reconcile older ones. Reviews and reprocessing can change results and IDs.",
+        1,
+      )
+      example(
+        "review",
+        find,
+        "Read human classifications",
+        "Try adding AMBIGUOUS to the list to see how the population changes.",
+        `const codes = ["ANTHRO","INFRA","NATURAL","VESSEL",
+  "OLD_VESSEL","REC_VESSEL","COIN_VESSEL"]
+return get("api.curated_slicks", {
+  ${area},
+  filter: "classification IN ('" + codes.join("','") + "')",
+  properties: "id,classification,classification_name,reviewed_at,is_event_fragment"
+})`,
+        "These are human-classified apparent oil detections. A null class means unreviewed. Keep ambiguous reviews separate. A fragment can belong to a larger event.",
+        1,
+      )
+      example(
+        "one",
+        find,
+        "Inspect one detection",
+        "Change the ID. Open JSON for every field, or use the map link on live results to inspect the imagery.",
+        `const id = sample ? 1042 : 4111397
+return get("api.curated_slicks", {ids: id})`,
+        "Use /items/{id} for a single feature or ids for a collection. A historical ID may drop out of the screen or be replaced after reprocessing.",
+        0,
+      )
+      example(
+        "scene",
+        find,
+        "Find neighboring detections",
+        "Start with a detection and use its Sentinel-1 scene ID to find others from the same image.",
+        `const first = await get("api.curated_slicks", {
+  ids: sample ? 1042 : 4111397, properties: "id,scene_id"
+})
+const scene = rows(first)[0]?.scene_id
+if (!scene) throw Error("Choose a detection with a scene ID.")
+return get("api.curated_slicks", {scene_id: scene})`,
+        "A shared scene establishes when detections were observed. It does not link them to one event or establish continuous observation.",
+      )
+      example(
+        "vessel",
+        follow,
+        "Look up a vessel",
+        'Keep the MMSI in quotes to preserve leading zeros. Try adding filter: "source_rank <= 3".',
+        `return get("api.source_associations", {
+  source_type: "VESSEL",
+  source_ext_id: sample ? "000000042" : "215371000",
+  datetime: "2025-05-01T00:00:00Z/2025-05-08T00:00:00Z",
+  "geom-column": "none"
+})`,
+        "Each row is a candidate match. Its id identifies the association and slick_id identifies the detection. The time filter uses image acquisition. Original ranks may have gaps.",
+        1,
+      )
+      example(
+        "structure",
+        follow,
+        "Trace an offshore structure",
+        "Choose a structure from the location catalog and find its candidate matches. Replace the ID to follow a specific structure.",
+        `const sites = await page("api.source_catalog", {
+  bbox: "11,32,20,42", limit: 1
+})
+const id = rows(sites)[0]?.source_ext_id
+if (!id) throw Error("Expand the box to find a structure.")
+return get("api.source_associations", {
+  source_type: "INFRA", source_ext_id: id,
+  "bbox-only": true
+})`,
+        "The catalog maps structure locations. The association geometry maps the potential slick. A nearby structure is an investigation lead.",
+      )
+      example(
+        "matches",
+        follow,
+        "Compare positive and verified",
+        "Inspect the evidence for a batch of detections. Edit the IDs to check others.",
+        `const ids = sample ? [1042,1043] : [4111397,4112995]
+const data = await get("api.source_associations", {
+  filter: "slick_id IN (" + ids.join(",") + ")",
+  sortby: "slick_id,source_rank,id", "geom-column": "none"
+})
+return rows(data).map(m => ({
+  slick: m.slick_id, type: m.source_type,
+  candidate: m.source_ext_id, rank: m.source_rank,
+  score: m.source_score, positive: m.source_score > 0,
+  verified: m.source_verified === true
+}))`,
+        "Public matches are active, non-rejected and positive or verified. Verified pairs can have a nonpositive score. Null verification means undecided. No match establishes responsibility.",
+        1,
+      )
+      example(
+        "origins",
+        follow,
+        "Estimate possible origins",
+        "Use a specific human review first. Otherwise compare all positive public candidate types across ranks.",
+        `const slicks = await get("api.curated_slicks", {
+  ${area}
+})
+const matches = rows(await get("api.source_associations", {
+  ${area}, filter: "source_score > 0", "geom-column": "none"
+}))
+return rows(slicks).map(s => {
+  const types = [...new Set(matches.filter(m =>
+    m.slick_id == s.id).map(m => m.source_type))]
+  const human = /^(NATURAL|INFRA|VESSEL|OLD_VESSEL|REC_VESSEL|COIN_VESSEL)$/.test(s.classification)
+  return {id:s.id, public_types: types,
+    possible_origin: human ? s.classification_name :
+      types.length > 1 ? "Uncertain" : types[0] || "Unknown",
+    basis: human ? "human review" : "public candidates only"}
+})`,
+        "Public types exclude DARK. Even one visible type can have hidden competition. Never claim sole support across all sources, infer DARK from missing IDs or infer pending status from a null timestamp.",
+        1,
+      )
+      for (const [key, name, title, intro, note] of [
+        [
+          "sites",
+          "source_catalog",
+          "Map infrastructure",
+          "Locate structures with public matches to curated detections.",
+          "Only infrastructure has locations in this catalog. Join its text id to an INFRA match’s source_ext_id.",
+        ],
+        [
+          "classes",
+          "classification_catalog",
+          "Explore review codes",
+          "Follow parent_id to understand how more specific classes relate.",
+          "Read the latest human classification from the detection. Catalog entries describe possible labels.",
+        ],
+        [
+          "types",
+          "source_type_catalog",
+          "Decode source identifiers",
+          "Look up the meaning of each external ID and its provider credit.",
+          "Always pair source_type with the text identifier. Preserve provider attribution when exporting.",
+        ],
+      ])
+        example(
+          key,
+          follow,
+          title,
+          intro,
+          `return get("api.${name}", {
+  ${key === "sites" ? 'bbox: "11,32,20,42"' : 'sortby: "id"'}
+})`,
+          note,
+          key === "sites" ? 0 : 1,
+        )
+      example(
+        "count",
+        more,
+        "Count without downloading",
+        "Fetch one small record and read the total for your scope.",
+        `const data = await page("api.curated_slicks", {
+  ${area}, limit: 1,
+  properties: "id", "geom-column": "none"
+})
+return {total: data.numberMatched, received: data.numberReturned}`,
+        "The server computes the full count even with limit 1. Scope the request first. Use page for one page and get for all pages.",
+        1,
+      )
+      example(
+        "batch",
+        more,
+        "Fetch a list of IDs",
+        "Paste a comma-separated list. Skip geometry and choose only the fields you need.",
+        `return get("api.curated_slicks", {
+  ids: sample ? "1042,1043,1044,1045" : "4111397,4112995",
+  properties: "id,slick_timestamp,area_m2,source_ids",
+  "geom-column": "none"
+})`,
+        "Batch long lists in groups of 100. A missing ID can mean the detection is no longer curated. Compare returned IDs with the requested set.",
+        1,
+      )
+      example(
+        "export",
+        more,
+        "Page, enrich and export",
+        "Open Requests to inspect every page. Download the derived features as CSV or GeoJSON and keep a run log for reproducibility.",
+        `const data = await get("api.curated_slicks", {
+  ${area}, limit: 2,
+  sortby: "-slick_timestamp,-id"
+})
+for (const {properties: p} of data.features) {
+  p.area_km2 = p.area_m2 / 1e6
+  p.evidence = p.reviewed_at ? "Reviewed" : "Unreviewed"
+}
+return data`,
+        "Stable ordering needs an ID tie-breaker. The helper checks unique IDs and totals across pages. For publication, credit SkyTruth Cerulean and describe your edits.",
+        1,
+      )
+      example(
+        "screen",
+        more,
+        "What passes the screen?",
+        "Edit an input below. This local model explains the score gate after the class check. It makes no API requests.",
+        `const tests = [
+  // active, excluded class, best score, geometry
+  [true, false, 0.1, 0.4],
+  [true, false, 0,   0.99],
+  [true, false, null,0.8],
+  [true, false, null,0.81],
+  [true, true,  0.9, 1]
+]
+return tests.map(([active, excluded, best, geometry]) => ({
+  active, excluded, best, geometry,
+  included: active && !excluded &&
+    (best === null ? geometry > 0.8 : best > 0)
+}))`,
+        "The latest human class overrides the automatic class. The Not Oil family is excluded. Reviews do not waive the score gate. The maximum includes active, non-rejected hidden matches. Only a null maximum allows the geometric fallback.",
+        1,
+      )
+      example(
+        "first",
+        more,
+        "Inspect the first page",
+        "Compare this global query with a scoped count. Add a bbox or date before using Live on a large dataset.",
+        `const first = await page("api.curated_slicks", {
+  limit: 10, sortby: "id"
+})
+return first`,
+        "An unfiltered page can be expensive even with a small limit. This example returns only one page. Use the Requests tab to compare returned and matched totals.",
+        1,
+      )
+    </script>
+    <!-- BEGIN ARCHIVABLE V1 -->
+    <details id="retired">
+      <summary>Older integrations</summary>
+      <p>
+        API v1 is being retired. Use this only to reproduce historical work or for coverage, named areas and
+        DARK support. These requests use separate populations and evidence rules.
+      </p>
+      <button id="enable">Open v1 examples</button>
+    </details>
+    <script>
+      function enableLegacy() {
+        $("search").placeholder = "Find a field or v1 name"
+        const group = "Legacy v1 · retiring"
+        const legacyScreen =
+          "max_source_collated_score > 0 OR (max_source_collated_score IS NULL AND slick_confidence > 0.8)"
+        const classes = [
+          "",
+          "NOT_OIL",
+          "ANTHRO",
+          "NATURAL",
+          "INFRA",
+          "VESSEL",
+          "OLD_VESSEL",
+          "REC_VESSEL",
+          "COIN_VESSEL",
+          "AMBIGUOUS",
+        ]
+        Object.assign(oldNames, {
+          s1_scene_id: "scene_id",
+          area: "area_m2",
+          length: "length_m",
+          hitl_cls: "classification",
+          hitl_cls_name: "classification_name",
+          max_source_collated_score: "max_source_score",
+          source_collated_score: "source_score",
+          mmsi_or_structure_id: "source_ext_id",
+        })
+        featureKey = (collection, f) =>
+          collection === "public.source_plus"
+            ? [f.properties.slick_id, f.properties.source_id].every((x) => x != null)
+              ? f.properties.slick_id + ":" + f.properties.source_id
+              : null
+            : (f.id ?? f.properties.id)
+        data["public.slick_plus"] = detections.map(({ properties: p, geometry }, i) =>
+          feature(
+            {
+              id: p.id,
+              slick_timestamp: p.slick_timestamp,
+              s1_scene_id: p.scene_id,
+              area: p.area_m2,
+              length: p.length_m,
+              hitl_cls: p.classification ? classes.indexOf(p.classification) : null,
+              hitl_cls_name: p.classification_name,
+              max_source_collated_score: p.max_source_score,
+              slick_confidence: p.slick_confidence,
+              machine_confidence: i === 2 ? 0.65 : 0.87,
+              slick_url: null,
+              aoi_type_1_ids: i === 3 ? [] : [224],
+              aoi_type_2_ids: [225],
+              aoi_type_3_ids: [226],
+            },
+            geometry,
+          ),
+        )
+        data["public.source_plus"] = [
+          ...associations,
+          ...[3, 5].map((i) =>
+            feature({ slick_id: 1042 + i, source_type: "DARK", source_score: demo[i][6], source_rank: 1 }),
+          ),
+        ].map(({ properties: p }, i) =>
+          feature({
+            slick_id: p.slick_id,
+            source_id: 701 + i,
+            source_collated_score: p.source_score,
+            source_type: p.source_type,
+            source_rank: p.source_rank,
+            mmsi_or_structure_id: p.source_ext_id ?? null,
+          }),
+        )
+        data["public.sentinel1_grd"] = demo.map(([x, y, day], i) =>
+          feature(
+            {
+              id: i + 1,
+              scene_id: "DEMO-S1-" + day,
+              start_time: detections[i].properties.slick_timestamp,
+              end_time: detections[i].properties.slick_timestamp.replace("56", "57"),
+              absolute_orbit_number: 400 + i,
+            },
+            box([x - 1, y - 0.85, x + 1, y + 0.85]),
+          ),
+        )
+        const outline = poly([
+          [11.6, 35.55],
+          [15.8, 35.55],
+          [17.25, 38],
+          [17.25, 39.1],
+          [11.6, 39.1],
+        ])
+        data["public.aoi"] = ["eez", "iho", "mpa"].map((type, i) => {
+          data["public.aoi_" + type] = [
+            feature({ id: 1, [i === 2 ? "wdpaid" : "mrgid"]: 5682, aoi_id: 224 + i }),
+          ]
+          return feature({ id: 224 + i }, i ? box([11, 35, 18, 40]) : outline)
+        })
+        const loadSlicks = `const slicks = await get("public.slick_plus", {
+  ${area},
+  filter: "${legacyScreen}"
+})`
+        example(
+          "previous",
+          group,
+          "Reproduce the v1 screen",
+          "Run the historical quality filter explicitly. Find the corresponding v2 field names under Fields.",
+          loadSlicks + "\nreturn slicks",
+          "V1 and v2 populations can differ because of exclusions, reviews and rejected matches. Do not combine their totals.",
+        )
+        example(
+          "notebook",
+          group,
+          "Reproduce the notebook’s 72 hours",
+          "Compare the notebook’s original thresholds. Keep these counts separate from the recommended screen.",
+          `const scope = {datetime:last(72), bbox:"11,35,20,43"}
+const count = async filter => (await get(
+  "public.slick_plus", {...scope, filter}
+)).features.length
+return {
+  scored: await count("machine_confidence >= 0.7 AND max_source_collated_score >= 0"),
+  provisional: await count("machine_confidence >= 0.7 AND max_source_collated_score IS NULL AND (slick_confidence >= 0.8 OR slick_confidence IS NULL)")
+}`,
+          "For parity only. The notebook includes zero scores and may include unscored records with null geometric confidence. V2 uses a stricter rule.",
+          1,
+        )
+        const support = `${loadSlicks}
+const ids = rows(slicks).map(s=>s.id), matches = []
+for (let i=0; i<ids.length; i+=100) {
+  const batch = ids.slice(i,i+100).join(",")
+  matches.push(...rows(await get("public.source_plus", {
+    filter: "slick_id IN ("+batch+") AND source_collated_score > 0",
+    sortby: "slick_id,source_id", "geom-column": "none"
+  })))
+}
+const pending = [] // only IDs with explicit pending evidence
+for (const {properties:s} of slicks.features) {
+  const types = [...new Set(matches.filter(m =>
+    m.slick_id == s.id).map(m => m.source_type))]
+  const h = s.hitl_cls
+  const human = h===3 ? "Natural" : h===4 ? "Infrastructure" :
+    h>=5 && h<=8 ? "Vessel" : null
+  const waiting = pending.includes(s.id)
+  const labels = {INFRA:waiting?"Infrastructure (Pending)":"Infrastructure",
+    DARK:"Dark", VESSEL:"Vessel", NATURAL:"Natural"}
+  s.possible_origin = human || (types.length>1 ? "Uncertain" :
+    labels[types[0]] || (waiting?"Pending":"Unknown"))
+  s.basis = human ? "human" : types.length ? "candidates" : "no support"
+  s.positive_types = types
+  if (types.includes("DARK")) {
+    s.dark_group = human && human!=="Vessel" ? "conflicting_human_origin" :
+      (human?"reviewed_vessel_":"") + (types.length===1?"dark_only":"dark_mixed")
+  }
+}`
+        example(
+          "allTypes",
+          group,
+          "Estimate origins including DARK",
+          "Review and export the enriched results. The code checks all candidate types before assigning a label.",
+          support + "\nreturn slicks",
+          "Legacy scores can include rejected matches. A human origin takes precedence. Missing analysis status cannot establish pending work.",
+          1,
+        )
+        example(
+          "dark",
+          group,
+          "Separate DARK-only and mixed support",
+          "Count detections once and keep reviewed vessels and conflicting reviews apart.",
+          support +
+            `
+const groups = ["dark_only","dark_mixed","reviewed_vessel_dark_only",
+  "reviewed_vessel_dark_mixed","conflicting_human_origin"]
+return groups.map(group => {
+  const ids = rows(slicks).filter(s=>s.dark_group===group).map(s=>s.id)
+  return {group, count:ids.length, ids}
+})`,
+          "A human Vessel review does not establish DARK. DARK support is a candidate type, never proof of concealment or responsibility.",
+          1,
+        )
+        const coverage = `const scenes = await get("public.sentinel1_grd", {
+  bbox, datetime, "datetime-column":"start_time", limit:100
+})
+return coverage(scenes, shape, datetime)`
+        example(
+          "coverage",
+          group,
+          "Measure inventory coverage",
+          "Estimate the fraction covered at least once and list gaps between distinct acquisition starts.",
+          `const bbox = "11.6,35.55,17.25,39.1"
+const shape = box(bbox.split(",").map(Number))
+const datetime = "2025-05-01T00:00:00Z/2025-05-08T00:00:00Z"
+${coverage}`,
+          "An equal-area sampling grid approximates the union inside the area. Check exact intersections for publication. Footprints do not establish successful processing. Overlapping slices can belong to one visit.",
+          2,
+        )
+        const aoi = `const kind = "eez" // eez, iho or mpa
+const externalId = 5682 // replace with MRGID or WDPAID
+const datetime = "2025-05-01T00:00:00Z/2025-05-08T00:00:00Z"
+const hit = await get("public.aoi_"+kind, {
+  [kind==="mpa"?"wdpaid":"mrgid"]: externalId, sortby: "aoi_id"
+})
+if (hit.features.length!==1) throw Error("Check the area ID.")
+const id = rows(hit)[0].aoi_id
+const shape = (await get("public.aoi",{ids:id})).features[0].geometry
+const bbox = bounds(shape).join(",")`
+        example(
+          "membership",
+          group,
+          "Select an EEZ, sea or MPA",
+          "Try Italy’s EEZ. Change the area type and its external ID together.",
+          `${aoi}
+const key = {eez:"aoi_type_1_ids",iho:"aoi_type_2_ids",mpa:"aoi_type_3_ids"}[kind]
+const result = await get("public.slick_plus", {
+  bbox, datetime, filter: "${legacyScreen}"
+})
+const features = result.features.filter(f =>
+  f.properties[key]?.some(value => value == id))
+return {type:"FeatureCollection", features}`,
+          "The bbox reduces the download. Precomputed membership is the final test. A slick can intersect several areas. Sample outlines are fictional.",
+        )
+        example(
+          "areaCoverage",
+          group,
+          "Check named-area coverage",
+          "Use the area outline to exclude satellite swaths outside its boundary.",
+          aoi + "\n" + coverage,
+          "The estimate uses full scene footprints and a 120 × 120 equal-area grid. For small islands and complex boundaries, use exact polygon operations. Gaps include both period boundaries.",
+          2,
+        )
+        extraHelpers = [
+          box,
+          poly,
+          bounds,
+          function coverage(scenes, shape, datetime) {
+            const polygons = (g) => (g.type === "MultiPolygon" ? g.coordinates : [g.coordinates])
+            const inside = (x, y, rings) =>
+              rings.reduce((hit, ring) => {
+                for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+                  const [a, b] = ring[i],
+                    [c, d] = ring[j]
+                  if (b > y !== d > y && x < ((c - a) * (y - b)) / (d - b) + a) hit = !hit
+                }
+                return hit
+              }, false)
+            const [w, s, e, n] = bounds(shape),
+              rad = Math.PI / 180
+            if (e - w > 180) throw Error("Split areas spanning the date line.")
+            const unique = new Map(scenes.features.map((f) => [f.properties.scene_id, f]))
+            const pieces = polygons(shape).map((r) => ({ r, b: bounds({ coordinates: r }) }))
+            const footprints = [...unique.values()].flatMap((f) =>
+              polygons(f.geometry).map((r) => ({ r, b: bounds({ coordinates: r }), f })),
+            )
+            const hits = new Set()
+            let total = 0,
+              covered = 0
+            for (let i = 0; i < 120; i++)
+              for (let j = 0; j < 120; j++) {
+                const x = w + ((e - w) * (i + 0.5)) / 120,
+                  y =
+                    Math.asin(
+                      Math.sin(s * rad) + ((Math.sin(n * rad) - Math.sin(s * rad)) * (j + 0.5)) / 120,
+                    ) / rad
+                const contains = ({ r, b }) =>
+                  x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3] && inside(x, y, r)
+                if (!pieces.some(contains)) continue
+                total++
+                let seen = false
+                for (const p of footprints)
+                  if (contains(p)) {
+                    seen = true
+                    hits.add(p.f)
+                  }
+                if (seen) covered++
+              }
+            if (!total) throw Error("Area too small for this grid.")
+            const starts = [...new Set([...hits].map((f) => f.properties.start_time))].sort()
+            const [start, end] = datetime.split("/"),
+              times = [start, ...starts, end].map(Date.parse)
+            return {
+              inventory_scenes_in_box: unique.size,
+              scenes_sampled_inside: hits.size,
+              estimated_percent_seen_once: +((100 * covered) / total).toFixed(1),
+              starts_utc: starts,
+              gaps_hours: times.slice(1).map((t, i) => +((t - times[i]) / 36e5).toFixed(2)),
+            }
+          },
+        ]
+          .map((fn) =>
+            fn.name === "box" || fn.name === "poly" ? "const " + fn.name + "=" + fn : fn.toString(),
+          )
+          .join("\n")
+      }
+      $("enable").onclick = () => {
+        const at = examples.length
+        enableLegacy()
+        $("retired").hidden = true
+        buildMenu()
+        choose(at)
+        $("explorer").scrollIntoView()
+      }
+    </script>
+    <!-- END ARCHIVABLE V1 -->
+    <script>
+      const numeric = (v, min, max) => {
+        const n = Number(v)
+        if (!Number.isInteger(n) || n < min || n > max)
+          throw Error("Expected a whole number from " + min + " to " + max + ".")
+        return n
+      }
+      function condition(input, checkField) {
+        const tokens = input.match(/'(?:[^']|'')*'|[a-z_]\w*|[+-]?\d*\.?\d+|>=|<=|<>|!=|\S/gi) || []
+        const accept = (t) => tokens[0]?.toUpperCase() === t && tokens.shift()
+        const expect = (t) => {
+          if (!accept(t)) throw Error("Expected " + t + " in the sample filter.")
+        }
+        function value() {
+          const v = tokens.shift()
+          if (/^'.*'$/.test(v)) return v.slice(1, -1).replaceAll("''", "'")
+          if (/^(true|false)$/i.test(v)) return v.toLowerCase() === "true"
+          if (Number.isFinite(Number(v))) return Number(v)
+          throw Error("Quote strings with single quotes in your filter.")
+        }
+        function test() {
+          if (accept("(")) {
+            const inner = or()
+            expect(")")
+            return inner
+          }
+          const k = checkField(tokens.shift())
+          if (accept("IS")) {
+            expect("NULL")
+            return (r) => r[k] == null
+          }
+          if (accept("IN")) {
+            expect("(")
+            const values = [value()]
+            while (accept(",")) values.push(value())
+            expect(")")
+            return (r) => values.includes(r[k])
+          }
+          const op = tokens.shift(),
+            v = value()
+          const compare = {
+            "=": (x) => x === v,
+            ">": (x) => x > v,
+            "<": (x) => x < v,
+            ">=": (x) => x >= v,
+            "<=": (x) => x <= v,
+            "<>": (x) => x !== v,
+            "!=": (x) => x !== v,
+          }
+          if (!Object.hasOwn(compare, op)) throw Error("Unsupported sample comparison.")
+          return (r) => r[k] != null && compare[op](r[k])
+        }
+        const and = () => {
+          const list = [test()]
+          while (accept("AND")) list.push(test())
+          return (r) => list.every((fn) => fn(r))
+        }
+        const or = () => {
+          const list = [and()]
+          while (accept("OR")) list.push(and())
+          return (r) => list.some((fn) => fn(r))
+        }
+        const predicate = or()
+        if (tokens.length) throw Error("Unsupported sample filter near " + tokens[0])
+        return predicate
+      }
+      function samplePage(name, p) {
+        let list = data[name].slice()
+        const check = (k) => {
+          if (!Object.hasOwn(listFields, k)) throw Error("Unknown sample field “" + k + "” in " + name)
+          return k
+        }
+        const listFields = list[0].properties
+        if (p.ids) list = list.filter((f) => p.ids.split(",").includes(String(f.id)))
+        if (p.bbox) {
+          const [w, s, e, n] = p.bbox.split(",").map(Number)
+          if (!(
+            w < e &&
+            s < n &&
+            s >= -90 &&
+            n <= 90 &&
+            w >= -180 &&
+            e <= 180 &&
+            p.bbox.split(",").length === 4
+          ))
+            throw Error("Use west,south,east,north in degrees.")
+          list = list.filter((f) => {
+            if (!f.geometry) throw Error("This collection has no sample geometry.")
+            const [a, b, c, d] = bounds(f.geometry)
+            return a <= e && c >= w && b <= n && d >= s
+          })
+        }
+        if (p.datetime) {
+          const [a, b] = p.datetime.split("/").map(Date.parse)
+          if (!(a < b)) throw Error("Use a UTC start/end interval.")
+          const k = check(p["datetime-column"] || "slick_timestamp")
+          list = list.filter((f) => {
+            const t = Date.parse(f.properties[k])
+            return t >= a && t < b
+          })
+        }
+        if (p.filter) {
+          const where = condition(p.filter, check)
+          list = list.filter((f) => where(f.properties))
+        }
+        for (const [k, v] of Object.entries(p)) {
+          if (
+            [
+              "bbox",
+              "datetime",
+              "datetime-column",
+              "ids",
+              "filter",
+              "sortby",
+              "properties",
+              "limit",
+              "offset",
+              "bbox-only",
+              "geom-column",
+            ].includes(k)
+          )
+            continue
+          check(k)
+          list = list.filter((f) => String(f.properties[k]) === v)
+        }
+        if (p.sortby)
+          for (const key of p.sortby.split(",").reverse()) {
+            const k = check(key.replace(/^[+-]/, "")),
+              dir = key.startsWith("-") ? -1 : 1
+            list.sort((a, b) => {
+              const x = a.properties[k],
+                y = b.properties[k]
+              return dir * (x === y ? 0 : x == null ? 1 : y == null ? -1 : x < y ? -1 : 1)
+            })
+          }
+        const columns = p.properties?.split(",").map(check)
+        const features = list.slice(+p.offset, +p.offset + +p.limit).map((f) => ({
+          ...f,
+          properties: columns ? Object.fromEntries(columns.map((k) => [k, f.properties[k]])) : f.properties,
+          geometry:
+            p["geom-column"] === "none"
+              ? null
+              : p["bbox-only"] === "true" && f.geometry
+                ? box(bounds(f.geometry))
+                : f.geometry,
+        }))
+        return {
+          type: "FeatureCollection",
+          numberMatched: list.length,
+          numberReturned: features.length,
+          features,
+        }
+      }
+
+      let live = false,
+        current = 0,
+        job = null,
+        result = null,
+        run = null,
+        selected = 0,
+        view = 0
+      const drafts = new Map()
+      const buttonGroup = (id, index) =>
+        Array.from($(id).children).forEach((el, i) => {
+          el.classList.toggle("on", i === index)
+          el.setAttribute("aria-pressed", i === index)
+        })
+      const escapeHtml = (s) =>
+        String(s).replace(
+          /[&<>"']/g,
+          (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+        )
+      const fmt = (x) => (typeof x === "object" && x !== null ? JSON.stringify(x) : String(x ?? "—"))
+      function attributed(url) {
+        for (const [k, v] of Object.entries(run.attribution)) url.searchParams.set(k, v)
+        return url.href
+      }
+      async function request(task, { collection, params, seq }) {
+        if (!Object.hasOwn(data, collection) || typeof collection !== "string")
+          throw Error("Pick a collection from the field guide.")
+        if (!Number.isInteger(seq) || !params || typeof params !== "object" || Array.isArray(params))
+          throw Error("Use an object for request parameters.")
+        if (run.requests.length >= 40) throw Error("40 requests reached. Narrow the scope.")
+        const url = new URL("https://api.cerulean.skytruth.org/collections/" + collection + "/items")
+        const p = Object.create(null)
+        for (const [k, v] of Object.entries(params)) {
+          if (
+            !/^[a-z][a-z0-9_-]*$/i.test(k) ||
+            /^(utm_|f$)/i.test(k) ||
+            !["string", "number", "boolean"].includes(typeof v)
+          )
+            throw Error("Invalid parameter " + k + ". Use strings, booleans or numbers.")
+          p[k] = String(v)
+        }
+        p.limit = String(numeric(p.limit ?? 10, 1, 1000))
+        p.offset = String(numeric(p.offset ?? 0, 0, 1e7))
+        url.search = new URLSearchParams({ ...p, f: "geojson" })
+        const entry = {
+          url: attributed(url),
+          utc: new Date().toISOString(),
+          status: live ? "Sending" : "Sample",
+        }
+        run.requests.push(entry)
+        $("status").textContent = (live ? "Live" : "Sample") + " · request " + run.requests.length
+        const before = performance.now()
+        let response
+        if (live) {
+          const res = await fetch(entry.url, {
+            signal: task.abort.signal,
+            credentials: "omit",
+            redirect: "error",
+            referrerPolicy: "no-referrer",
+          })
+          entry.status = res.status
+          entry.raw = await res.text()
+          if (!res.ok)
+            throw Error(
+              "HTTP " +
+                res.status +
+                " · " +
+                (res.status === 404 ? "Collection unavailable on this deployment." : entry.raw.slice(0, 200)),
+            )
+          response = JSON.parse(entry.raw)
+        } else {
+          response = samplePage(collection, p)
+          entry.raw = JSON.stringify(response)
+        }
+        entry.ms = Math.round(performance.now() - before)
+        if (
+          !Array.isArray(response.features) ||
+          !Number.isInteger(response.numberMatched) ||
+          response.numberMatched < response.features.length ||
+          response.numberReturned !== response.features.length
+        )
+          throw Error("Incomplete response. Check counts and raw data in the run log.")
+        entry.matched = response.numberMatched
+        entry.returned = response.numberReturned
+        if (task === job) task.frame.contentWindow.postMessage({ seq, response }, "*")
+      }
+      // Each edit runs in a disposable, opaque-origin worker. Only the parent can issue GETs.
+      const bridge = `<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline';worker-src blob:">
+<script>
+let worker
+onmessage=e=>{
+  if(e.source!==parent)return
+  if(worker)return worker.postMessage(e.data)
+  worker=new Worker(URL.createObjectURL(new Blob([e.data],{type:"text/javascript"})))
+  worker.onmessage=event=>parent.postMessage(event.data,"*")
+  worker.onerror=event=>parent.postMessage({failure:event.message||"Check JavaScript syntax."},"*")
+}
+<\/script>`
+      function clearRun() {
+        if (job) {
+          clearTimeout(job.timer)
+          job.abort.abort()
+          job.frame.remove()
+          job = null
+        }
+        $("send").classList.remove("running")
+        $("send").textContent = "▶  Send"
+      }
+      function finish(output, problem) {
+        const ms = Math.round(performance.now() - job.start)
+        clearRun()
+        result = output
+        if (problem)
+          for (const entry of run.requests) if (entry.status === "Sending") entry.status = "Incomplete"
+        run.error = problem
+        run.ms = ms
+        $("status").classList.toggle("bad", Boolean(problem))
+        const n = output?.features?.length ?? (Array.isArray(output) ? output.length : null)
+        const source = run.requests.length ? (live ? "Live" : "Sample") : "Local"
+        $("status").textContent =
+          source + " · " + (problem ? "Stopped" : (n === null ? "" : n + " rows · ") + ms + " ms")
+        $("dirty").textContent =
+          $("code").value !== run.code
+            ? "Edited · send to refresh"
+            : live
+              ? "Public API · GET only"
+              : "Fictional data · offline"
+        display(problem ? 1 : examples[current].view)
+      }
+      window.addEventListener("message", async (event) => {
+        const task = job
+        if (!task || event.source !== task.frame.contentWindow || !event.data) return
+        const m = event.data
+        try {
+          if (m.failure) throw Error(String(m.failure))
+          if (Object.hasOwn(m, "result")) {
+            if (m.result === undefined) throw Error("Use return to display the result.")
+            const output = JSON.parse(JSON.stringify(m.result))
+            if (
+              output?.features &&
+              (!Array.isArray(output.features) || output.features.some((f) => !f?.properties))
+            )
+              throw Error("Return a valid feature collection.")
+            finish(output)
+          } else await request(task, m)
+        } catch (error) {
+          if (task === job)
+            finish(
+              null,
+              error.message === "Failed to fetch"
+                ? "Could not reach the live service. Check your connection and browser access or try the curl command in Requests."
+                : error.message,
+            )
+        }
+      })
+      $("handle").oninput = () => $("handle").setCustomValidity("")
+      function send() {
+        if (job) return finish(null, "Run cancelled. No complete result.")
+        const handle = $("handle").value.trim() || "unidentified-api-user"
+        if (live && !/^[\w.-]{1,64}$/.test(handle)) {
+          $("handle").setCustomValidity(
+            "Use a public handle with letters, numbers, dots, dashes or underscores.",
+          )
+          $("handle").reportValidity()
+          return
+        }
+        const frame = document.createElement("iframe")
+        frame.hidden = true
+        frame.setAttribute("sandbox", "allow-scripts")
+        frame.srcdoc = bridge
+        result = null
+        selected = 0
+        run = {
+          example: examples[current].key,
+          mode: live ? "Live" : "Fictional sample",
+          code: $("code").value,
+          requests: [],
+          attribution: { utm_medium: "api-guide", utm_source: live ? handle : "unidentified-api-user" },
+        }
+        const source = `"use strict";
+const sample=${!live}
+const featureKey=${featureKey}
+${$("engine").textContent}
+${extraHelpers}
+;(async()=>{
+${run.code}
+})().then(result=>postMessage({result})).catch(error=>postMessage({failure:String(error)}))`
+        job = {
+          frame,
+          abort: new AbortController(),
+          start: performance.now(),
+          timer: setTimeout(() => finish(null, "Time limit reached. Narrow your scope."), 60000),
+        }
+        frame.onload = () => {
+          if (job?.frame === frame) frame.contentWindow.postMessage(source, "*")
+        }
+        $("send").classList.add("running")
+        $("send").textContent = "■ Stop"
+        $("status").textContent = "Running…"
+        $("status").classList.remove("bad")
+        display(1)
+        document.body.append(frame)
+      }
+      function evidence(p) {
+        if (!live || !p.slick_url) return ""
+        try {
+          const url = new URL(p.slick_url)
+          if (url.origin === "https://cerulean.skytruth.org" && !url.username && !url.password)
+            return `<a target="_blank" rel="noopener noreferrer" href="${escapeHtml(attributed(url))}">Inspect imagery ↗</a>`
+        } catch {}
+        return ""
+      }
+      const coast =
+        "M-483,-428 -482,-426 -476,-427 -476,-428ZM500,-426 499,-422 501,-421 503,-425ZM563,-426 563,-424 571,-423 564,-420 564,-417 573,-417 573,-415 590,-414 596,-416 597,-418 613,-415 618,-417 620,-416 620,-418 616,-419 612,-423 592,-424 583,-422 574,-424 572,-426ZM675,-401 675,-398 677,-397 678,-399ZM550,-399 549,-397 553,-397 553,-399ZM681,-396 681,-394 684,-393 684,-395ZM578,-399 583,-393 588,-394 589,-392 594,-396 594,-399ZM-60,-412 -65,-403 -71,-406 -74,-406 -74,-403 -77,-401 -80,-404 -87,-404 -90,-402 -89,-395 -87,-393 -75,-393 -76,-395 -70,-394 -70,-397 -69,-394 -67,-394 -67,-397 -65,-397 -62,-391 -57,-390 -56,-394 -59,-396 -59,-398 -56,-399 -57,-405 -55,-408 -57,-410 -57,-412ZM684,-396 686,-392 688,-392 689,-390 693,-391 689,-395ZM637,-403 636,-401 633,-401 633,-398 642,-397 644,-395 647,-396 656,-392 665,-392 676,-387 674,-392 672,-393 660,-395 658,-397 647,-399 644,-401 641,-400 639,-403ZM694,-390 694,-385 698,-386 697,-388ZM-92,-380 -92,-377 -96,-376 -96,-373 -90,-373ZM-12,-351 -14,-345 -10,-341 -7,-341 -7,-349ZM-70,-346 -72,-341 -67,-340 -67,-344ZM10,-335 9,-331 12,-331 12,-335ZM-166,-428 -164,-418 -167,-416 -167,-410 -168,-405 -166,-403 -167,-390 -171,-387 -177,-395 -186,-395 -191,-393 -194,-390 -194,-385 -198,-383 -208,-383 -212,-381 -212,-379 -218,-379 -221,-373 -227,-374 -228,-376 -228,-369 -234,-366 -235,-362 -232,-362 -234,-355 -239,-355 -240,-351 -242,-351 -243,-349 -246,-350 -244,-344 -239,-346 -237,-343 -240,-341 -233,-340 -232,-337 -231,-337 -232,-335 -239,-335 -240,-333 -245,-332 -242,-330 -243,-323 -241,-323 -242,-321 -241,-318 -235,-317 -235,-315 -230,-316 -230,-312 -226,-310 -227,-307 -234,-303 -233,-298 -240,-297 -237,-294 -238,-290 -227,-291 -227,-294 -222,-293 -220,-290 -222,-279 -227,-276 -230,-268 -222,-270 -222,-266 -217,-267 -217,-265 -208,-262 -208,-260 -211,-260 -211,-257 -217,-256 -218,-254 -221,-255 -222,-250 -218,-245 -215,-245 -215,-241 -212,-243 -212,-240 -208,-240 -208,-238 -201,-237 -197,-234 -192,-236 -193,-232 -187,-232 -191,-226 -187,-227 -182,-223 -179,-223 -177,-225 -181,-231 -175,-233 -174,-236 -172,-236 -174,-237 -174,-243 -172,-243 -172,-245 -166,-249 -169,-251 -172,-248 -173,-253 -171,-253 -171,-255 -167,-254 -166,-257 -163,-257 -164,-261 -161,-264 -162,-290 -160,-293 -162,-293 -162,-297 -159,-298 -160,-301 -155,-301 -147,-312 -145,-318 -146,-317 -148,-318 -144,-322 -144,-340 -147,-346 -146,-360 -147,-362 -147,-373 -147,-375 -151,-374 -155,-381 -154,-394 -151,-401 -154,-427ZM-163,-215 -167,-214 -167,-210 -162,-212 -159,-210 -159,-213ZM-168,-208 -167,-204 -164,-204 -164,-208ZM-141,-186 -143,-185 -143,-183 -139,-184 -139,-186ZM184,-169 184,-165 185,-165 187,-169ZM-127,-167 -131,-163 -133,-163 -133,-161 -127,-163 -126,-167ZM199,-168 194,-166 193,-162 195,-159 198,-161 197,-165 201,-166 201,-168ZM-127,-161 -129,-160 -129,-157 -126,-157ZM243,-151 240,-149 240,-147 243,-148ZM300,-146 300,-143 303,-142 303,-146ZM286,-145 285,-139 288,-136 293,-136 297,-139 294,-144ZM319,-121 319,-117 326,-117 328,-119 327,-121ZM839,-115 840,-112 843,-112 843,-114ZM827,-113 827,-111 829,-108 830,-111ZM-271,-49 -271,-46 -269,-46 -268,-49ZM858,-37 858,-35 860,-34 860,-37ZM838,-34 838,-29 841,-28 843,-33ZM-692,-62 -694,-57 -697,-59 -700,-58 -700,-39 -692,-37 -691,-34 -687,-33 -679,-26 -671,-25 -668,-34 -672,-40 -672,-45 -673,-44 -674,-49 -678,-48 -680,-54 -682,-52 -684,-59 -686,-59 -687,-56 -688,-58 -690,-57ZM884,-27 881,-23 868,-24 864,-20 866,-14 868,-14 868,-9 873,-7 874,-2 878,-1 878,2 882,2 883,4 887,19 891,19 893,20 891,22 895,22 900,26 912,30 913,28 908,19 902,22 901,19 893,16 892,7 893,-2 885,-5 884,-12 893,-16 896,-22ZM913,45 913,48 917,54 921,54 918,47ZM-269,51 -270,54 -273,53 -274,55 -278,56 -278,60 -276,60 -274,65 -270,65 -268,63 -269,55 -267,53ZM-159,-210 -162,-205 -163,-205 -162,-202 -160,-202 -161,-198 -163,-199 -163,-202 -169,-202 -170,-199 -170,-203 -176,-208 -182,-208 -183,-206 -187,-207 -187,-204 -184,-204 -185,-195 -188,-195 -190,-192 -197,-193 -200,-191 -207,-182 -214,-177 -213,-174 -218,-168 -223,-165 -232,-165 -243,-154 -256,-153 -258,-155 -267,-155 -276,-163 -276,-170 -278,-171 -278,-173 -273,-173 -275,-177 -273,-182 -266,-182 -265,-188 -267,-188 -268,-191 -269,-191 -269,-189 -273,-189 -272,-186 -276,-182 -278,-182 -279,-172 -282,-169 -282,-164 -278,-161 -284,-150 -284,-145 -288,-142 -281,-135 -282,-130 -286,-129 -286,-121 -283,-120 -280,-127 -281,-121 -270,-123 -268,-113 -263,-111 -261,-105 -262,-91 -258,-91 -257,-89 -254,-89 -252,-85 -255,-70 -252,-64 -252,-59 -255,-56 -262,-56 -262,-52 -259,-51 -262,-47 -261,-36 -258,-36 -258,-31 -256,-31 -254,-36 -247,-37 -245,-31 -246,-23 -250,-15 -256,-21 -254,5 -262,18 -262,21 -259,21 -259,24 -263,28 -261,36 -258,38 -258,42 -265,47 -260,57 -257,58 -257,63 -264,62 -266,68 -260,83 -255,81 -255,76 -252,69 -243,71 -244,78 -242,83 -238,83 -240,91 -236,90 -237,95 -233,92 -232,88 -228,88 -227,86 -222,88 -221,91 -213,92 -203,84 -200,79 -198,80 -195,71 -198,65 -198,60 -196,55 -191,50 -183,55 -182,50 -177,48 -176,50 -171,50 -170,55 -169,51 -163,55 -161,60 -157,60 -157,62 -150,61 -151,63 -147,65 -147,62 -144,61 -142,56 -142,45 -139,40 -137,40 -140,32 -135,20 -137,12 -136,8 -134,8 -135,-6 -132,-13 -132,-25 -130,-29 -132,-37 -131,-39 -128,-39 -128,-42 -131,-42 -131,-48 -126,-60 -134,-67 -137,-81 -128,-96 -122,-99 -122,-103 -120,-104 -117,-115 -124,-124 -126,-129 -124,-134 -128,-139 -127,-144 -132,-148 -131,-153 -127,-154 -127,-156 -131,-156 -134,-162 -137,-161 -135,-166 -140,-166 -140,-164 -142,-164 -142,-168 -140,-170 -142,-173 -137,-174 -135,-172 -133,-175 -139,-178 -143,-177 -143,-181 -147,-181 -147,-185 -143,-185 -143,-187 -142,-187 -142,-192 -145,-191 -147,-196 -154,-194 -154,-190 -156,-189 -155,-193 -157,-193 -157,-198 -155,-196 -151,-197 -151,-204 -152,-207 -155,-207 -156,-205 -156,-208ZM421,101 419,104 423,106 424,101ZM218,110 215,113 217,117 221,112ZM405,121 406,125 408,124 408,121ZM978,118 974,120 977,126 978,126 977,121 981,121 981,118ZM994,120 989,122 988,129 989,129 989,126 997,122 997,120ZM353,128 355,133 359,133 358,129ZM993,128 990,131 990,133 993,130ZM380,129 379,133 388,135 388,129ZM334,132 333,137 338,137 338,133ZM982,140 980,141 980,143 983,143 983,140ZM391,137 389,144 393,145 395,148 393,149 394,155 401,158 401,153 397,149 396,143 398,143 397,137ZM966,140 966,143 963,143 962,145 964,147 969,162 973,165 977,163 975,162 976,155 974,153 971,153 971,155 968,156 971,147 970,145 968,145 968,141ZM602,-428 608,-424 623,-424 636,-416 641,-417 643,-414 646,-414 644,-413 645,-410 659,-406 671,-401 675,-401 674,-403 678,-402 678,-400 680,-402 685,-402 688,-396 707,-386 707,-382 711,-382 712,-380 713,-381 718,-378 722,-379 723,-375 721,-374 723,-374 723,-371 742,-360 743,-357 746,-358 752,-352 752,-354 753,-354 751,-357 752,-359 755,-357 758,-358 759,-356 755,-355 758,-350 763,-346 766,-346 766,-350 769,-350 769,-344 771,-344 771,-341 776,-336 788,-336 791,-328 797,-326 797,-322 800,-321 801,-318 807,-318 807,-316 809,-315 808,-311 815,-307 814,-297 817,-296 815,-294 830,-288 837,-281 845,-283 860,-277 860,-275 862,-275 860,-271 861,-266 858,-267 859,-264 857,-256 860,-256 861,-253 859,-254 859,-251 854,-247 846,-248 848,-244 852,-243 852,-236 845,-230 845,-226 842,-225 843,-215 849,-214 853,-209 853,-205 849,-202 848,-194 844,-193 846,-190 844,-175 848,-173 846,-164 849,-171 853,-170 853,-164 849,-161 843,-162 845,-163 845,-166 844,-164 843,-166 839,-164 839,-161 841,-162 842,-159 838,-154 838,-140 834,-133 831,-132 833,-131 833,-129 838,-122 838,-115 840,-117 839,-120 843,-123 844,-119 846,-119 846,-112 843,-111 847,-106 850,-105 848,-92 843,-89 841,-98 837,-102 831,-104 830,-101 835,-97 838,-92 838,-87 845,-78 864,-67 866,-64 868,-65 876,-61 878,-56 878,-58 880,-57 879,-55 884,-56 890,-49 893,-43 891,-37 902,-33 900,-21 898,-20 899,-16 898,-9 906,-9 913,-4 917,-4 918,1 917,1 917,6 915,6 914,9 918,9 922,13 926,12 926,15 923,14 922,16 928,20 922,20 922,22 923,26 928,27 928,36 932,37 933,40 948,41 948,49 954,53 960,62 968,65 971,69 971,79 973,83 976,83 977,80 983,82 983,80 976,76 981,68 984,72 991,72 993,76 995,72 998,72 998,76 1007,76 1007,71 1008,74 1008,70 1012,70 1016,78 1014,87 1018,89 1018,92 1012,87 1009,88 1008,92 1003,89 1003,85 1000,86 1000,84 993,83 993,85 988,86 987,82 984,86 979,86 978,83 977,83 975,87 979,93 974,92 973,101 972,98 969,98 972,97 969,95 968,98 965,98 963,103 960,104 958,113 956,116 955,131 959,123 961,123 962,127 964,127 964,129 966,126 969,126 970,123 973,123 971,118 974,111 973,103 976,103 976,105 979,107 988,102 990,116 993,119 998,118 1000,124 1003,126 1003,139 1004,140 1010,135 1009,143 1011,148 1016,148 1016,150 1014,149 1008,150 1010,152 1011,150 1013,151 1013,154 1010,154 1009,156 1011,156 1011,160 1013,160 1015,165 1019,163 1020,165 1025,165 1018,160 1024,162 1027,160 1026,156 1034,154 1036,147 1031,143 1032,140 1037,145 1038,152 1042,153 1042,158 1048,158 1049,165 1052,165 1055,162 1064,158 1078,161 1078,156 1082,153 1090,156 1094,151 1100,152 1100,-428 647,-428 653,-420 657,-420 656,-418 664,-415 667,-411 653,-418 653,-416 649,-416 648,-418 646,-417 645,-421 628,-428ZM1011,163 1010,164 1010,166 1013,165 1013,163ZM955,143 953,147 955,149 954,160 948,164 948,162 945,162 945,158 942,160 940,158 939,167 938,169 936,169 934,180 938,183 944,182 945,173 943,168 945,167 949,177 948,183 951,189 958,191 958,189 964,188 971,194 980,194 982,187 973,175 971,170 968,169 968,167 966,170 963,170 961,166 961,164 963,163 963,159 958,144ZM133,200 132,205 135,205 136,203ZM103,204 104,209 109,210 108,204ZM-49,-428 -52,-426 -51,-418 -45,-417 -43,-421 -32,-421 -24,-417 -22,-415 -23,-405 -27,-404 -27,-401 -22,-398 -19,-399 -11,-397 -3,-393 0,-383 8,-381 12,-371 16,-372 18,-370 18,-360 17,-357 9,-358 8,-352 10,-350 14,-349 14,-346 19,-346 23,-354 28,-354 28,-352 39,-352 41,-350 50,-348 58,-343 59,-340 63,-339 70,-331 74,-318 81,-311 83,-304 93,-306 95,-301 102,-300 105,-295 113,-292 121,-278 122,-269 133,-265 143,-256 158,-239 161,-231 168,-232 176,-226 178,-228 186,-227 194,-222 200,-214 203,-205 205,-203 210,-203 218,-210 226,-210 228,-212 237,-211 254,-201 259,-201 258,-205 262,-208 265,-208 267,-206 273,-207 284,-195 289,-188 292,-178 302,-167 304,-161 304,-148 308,-148 308,-153 316,-152 318,-149 321,-149 323,-153 328,-155 338,-146 347,-143 348,-136 344,-136 338,-128 334,-129 332,-121 335,-121 348,-128 354,-125 358,-126 363,-130 368,-128 373,-133 378,-133 388,-122 392,-112 399,-101 399,-94 393,-91 394,-84 389,-82 392,-78 396,-79 396,-77 399,-77 402,-71 407,-69 413,-71 418,-64 421,-64 428,-58 428,-54 427,-54 427,-51 433,-52 433,-49 437,-49 437,-47 444,-47 443,-49 447,-54 449,-54 452,-58 455,-59 461,-59 464,-54 467,-54 468,-49 472,-46 473,-41 478,-37 478,-34 477,-33 479,-33 477,-29 480,-18 479,-10 483,-7 487,7 495,14 503,33 506,59 509,71 513,77 515,83 521,85 522,88 522,101 515,111 498,111 497,114 487,118 483,121 483,125 493,133 489,147 487,149 486,154 483,156 483,162 478,168 463,173 463,180 465,183 465,187 463,189 465,198 463,200 463,202 467,209 469,209 472,212 478,214 488,212 507,213 509,211 515,201 518,185 524,179 532,166 548,161 558,149 558,129 557,116 554,112 562,100 579,89 593,85 599,85 600,88 608,87 608,90 610,90 618,83 617,78 622,74 615,70 614,65 612,63 616,50 611,43 616,26 608,23 602,15 598,15 588,9 578,-2 563,-1 556,-4 553,-7 553,-15 549,-19 551,-27 563,-43 560,-54 561,-60 570,-68 578,-87 594,-108 606,-114 617,-113 618,-109 623,-109 624,-112 627,-112 627,-110 632,-112 630,-108 623,-109 625,-105 620,-101 627,-99 632,-94 636,-94 638,-91 644,-91 645,-88 649,-88 650,-86 672,-87 676,-85 686,-85 686,-83 692,-78 692,-71 701,-62 700,-58 697,-56 701,-55 702,-50 698,-48 705,-39 719,-28 727,-28 734,-22 739,-25 741,-46 744,-52 748,-55 748,-58 753,-62 751,-64 753,-66 749,-68 743,-87 739,-88 724,-106 716,-111 713,-111 704,-120 705,-125 702,-128 703,-130 700,-132 698,-131 694,-136 683,-136 668,-147 651,-152 635,-164 630,-171 624,-175 621,-175 618,-180 613,-181 608,-185 589,-190 587,-194 580,-193 578,-196 562,-199 553,-206 545,-208 542,-211 539,-211 532,-215 526,-216 522,-220 516,-222 495,-233 489,-244 490,-252 494,-256 503,-259 507,-264 508,-262 512,-267 515,-267 518,-272 520,-273 519,-287 508,-295 498,-295 476,-291 461,-293 458,-291 442,-289 435,-291 418,-291 407,-294 404,-298 401,-299 400,-302 385,-306 379,-311 373,-313 372,-323 363,-326 351,-333 348,-339 343,-341 339,-350 337,-350 323,-359 306,-379 295,-400 288,-428ZM130,208 127,210 128,214 133,213 134,215 137,215 138,212ZM970,211 963,217 963,225 968,229 972,237 976,238 982,247 987,246 984,242 990,235 1000,240 999,236 991,231 992,227 981,222 976,222 972,215 972,211ZM-207,260 -210,263 -209,265 -204,264 -204,260ZM-19,311 -21,313 -21,315 -17,314ZM1070,355 1070,361 1071,361 1072,355ZM94,349 92,351 92,354 95,356 98,362 104,362 107,358 106,354 98,349ZM1085,160 1082,163 1078,163 1068,182 1062,184 1052,183 1047,177 1040,180 1038,175 1037,188 1031,197 1032,202 1030,204 1028,203 1020,211 1013,210 1011,222 1023,226 1030,231 1032,239 1031,249 1033,245 1043,249 1045,252 1056,258 1064,270 1070,285 1070,292 1058,305 1058,320 1067,333 1068,332 1068,334 1072,335 1068,341 1071,352 1073,352 1076,355 1082,353 1083,357 1089,363 1091,360 1094,359 1095,355 1098,355 1093,351 1093,331 1100,327 1100,163 1096,161 1088,162 1088,160ZM1076,359 1075,363 1078,365 1079,360ZM453,164 443,172 431,176 426,176 425,169 422,168 423,169 423,174 421,180 411,187 407,186 405,183 397,183 395,180 390,179 389,181 381,183 373,182 367,191 360,194 355,194 352,197 343,196 340,200 322,201 317,198 308,200 302,196 278,206 266,203 265,201 257,197 253,187 250,187 250,189 248,190 238,188 238,179 233,176 233,173 230,173 228,176 223,175 223,179 220,181 217,181 217,179 213,177 209,179 205,185 207,192 196,198 189,198 183,194 179,187 179,183 178,183 178,179 172,179 173,186 171,189 165,188 163,193 157,193 152,200 148,201 150,202 149,208 145,215 143,215 144,223 146,216 147,225 144,225 142,228 147,235 147,242 151,246 157,246 160,248 166,258 172,258 175,256 193,256 198,260 201,267 217,267 226,276 227,280 230,280 232,284 240,287 242,291 247,293 256,293 261,299 264,300 267,306 273,308 274,311 283,311 288,317 308,315 320,318 321,320 328,323 339,336 344,345 345,353 348,356 359,357 364,359 368,364 375,364 378,366 385,363 390,363 394,368 402,366 409,373 416,369 410,356 415,340 419,337 419,335 426,333 427,329 434,329 433,323 428,323 431,316 424,314 423,312 424,309 421,309 419,305 420,299 423,301 426,297 421,291 416,292 413,289 410,289 409,267 418,256 418,249 421,247 423,240 423,232 428,227 428,223 431,222 431,218 435,215 438,208 451,193 454,184 458,180 458,177 457,177 458,174 462,170 466,170 466,168 461,168ZM321,444 319,445 319,450 322,450 323,453 328,454 334,452 331,446ZM185,470 186,474 188,474 188,470ZM334,456 333,458 334,459 333,463 335,463 333,465 334,471 348,479 354,480 355,476 357,478 357,468 353,467 349,462 340,460 340,458 337,458 338,456ZM152,515 152,517 163,519 163,515ZM25,602 25,606 23,607 23,612 20,612 18,610 13,623 32,613 29,609 32,603 28,604ZM2,621 -2,623 -2,626 3,629 7,629 8,626 13,625 11,624 13,622 10,621ZM-24,719 -25,733 -27,735 -26,742 -22,744 -19,740 -16,740 -12,746 -12,751 -11,752 -11,749 -9,747 -7,748 -4,741 -2,743 -1,738 3,738 4,735 7,735 7,728 -1,726 -4,720 -13,721 -16,719ZM-126,285 -128,287 -133,286 -139,291 -145,290 -152,295 -158,294 -166,299 -177,300 -177,298 -179,298 -184,306 -195,309 -202,314 -207,323 -221,334 -229,332 -236,336 -244,337 -253,341 -258,341 -260,338 -273,338 -273,336 -278,334 -291,342 -304,348 -321,347 -322,344 -322,339 -323,338 -321,332 -324,334 -329,334 -333,331 -338,333 -349,322 -361,321 -361,317 -362,317 -362,319 -374,319 -376,317 -382,318 -381,321 -374,326 -378,334 -382,338 -392,338 -406,343 -412,341 -412,336 -415,336 -415,334 -423,335 -425,333 -428,335 -441,332 -443,330 -441,327 -445,324 -445,321 -448,321 -450,317 -460,317 -473,324 -473,328 -476,330 -474,336 -477,339 -489,342 -495,347 -508,351 -531,351 -537,356 -542,357 -548,368 -567,374 -574,374 -585,370 -592,363 -589,356 -597,355 -601,351 -603,352 -608,347 -610,348 -614,344 -618,344 -621,341 -631,343 -649,342 -655,339 -658,339 -658,341 -700,340 -700,958 436,958 437,937 433,932 430,920 421,909 388,902 375,903 366,897 350,895 346,893 343,887 338,885 333,878 326,875 324,870 321,870 319,868 304,867 298,864 296,861 284,860 282,858 260,859 242,848 240,845 233,845 229,843 222,845 218,844 216,847 213,847 198,855 178,859 163,859 132,854 121,848 89,824 82,821 80,823 80,820 78,822 66,820 61,817 59,813 50,811 42,804 41,806 45,809 43,811 41,809 31,809 28,806 18,806 13,794 17,793 28,798 30,797 19,792 17,786 12,788 14,785 14,782 13,783 11,779 13,762 7,754 3,752 -6,753 -8,755 -5,760 -7,765 -15,768 -20,772 -25,772 -30,770 -31,765 -31,762 -27,760 -26,755 -25,744 -27,742 -30,742 -36,748 -42,749 -42,752 -43,750 -51,752 -52,749 -62,747 -71,739 -72,735 -81,730 -92,712 -96,701 -97,686 -90,670 -85,666 -82,666 -81,662 -78,664 -76,660 -72,660 -72,656 -64,656 -65,653 -62,654 -53,643 -41,641 -39,633 -35,627 -27,625 -24,621 -24,615 -22,615 -21,611 -17,610 -16,607 -12,607 -12,601 -7,593 -7,585 -2,580 1,580 3,574 5,562 9,560 12,553 17,553 16,550 10,546 4,538 6,519 8,517 4,512 5,501 -16,492 -17,490 -17,481 -27,483 -32,480 -40,465 -46,459 -47,450 -51,448 -52,441 -52,423 -47,411 -42,404 -37,405 -27,399 -18,397 -12,379 -2,361 7,352 10,350 13,351 14,343 12,342 11,335 7,329 8,321 4,317 0,321 -9,322 -9,328 -12,332 -21,336 -27,342 -40,344 -46,359 -59,364 -64,363 -71,356 -71,353 -64,343 -67,341 -67,338 -71,338 -77,333 -82,324 -82,319 -79,316 -76,317 -76,314 -81,311 -85,312 -85,309 -81,308 -77,308 -79,311 -77,311 -72,307 -72,305 -78,305 -86,298 -91,298 -92,295 -97,295 -97,297 -109,296 -112,294 -113,287 -123,287ZM1070,840 1068,842 1062,842 1049,856 1042,860 1030,862 1008,862 1002,866 994,868 986,876 957,889 950,897 938,905 928,917 920,923 916,928 916,931 910,936 904,950 898,958 1100,958 1100,845 1085,845Z"
+      function map(features) {
+        const points = features.map((f) => {
+          const [a, b, c, d] = bounds(f.geometry)
+          return [(a + c) / 2, (b + d) / 2, f]
+        })
+        const boxString = run.requests.findLast((r) => new URL(r.url).searchParams.has("bbox"))
+        const bbox = boxString ? new URL(boxString.url).searchParams.get("bbox").split(",").map(Number) : null
+        const regional = points.every(([x, y]) => x > 11 && x < 18 && y > 35 && y < 39.6)
+        const px = points.map((p) => p[0]),
+          py = points.map((p) => p[1])
+        const west = Math.min(...px),
+          east = Math.max(...px),
+          north = Math.max(...py),
+          south = Math.min(...py)
+        const project = ([x, y]) =>
+          regional
+            ? [(x - 11) * 100, (39.6 - y) * 126]
+            : [60 + (580 * (x - west)) / (east - west || 1), 60 + (270 * (north - y)) / (north - south || 1)]
+        const wide = $("viewport").clientWidth / $("viewport").clientHeight
+        const width = Math.max(760, wide * 610)
+        const [lon, lat, f] = points[selected]
+        const p = f.properties
+        const area = p.area_m2 ?? p.area
+        const info = [
+          area != null ? (area / 1e6).toFixed(2) + " km²" : null,
+          p.classification_name ?? p.hitl_cls_name ?? (p.source_type || "Unreviewed"),
+        ].filter(Boolean)
+        const drawShape = (g) => {
+          if (g.type === "Point") return ""
+          const polys = g.type === "MultiPolygon" ? g.coordinates : [g.coordinates]
+          return polys
+            .flatMap((poly) =>
+              poly.map((ring) => "M" + ring.map((point) => project(point).join(",")).join("L") + "Z"),
+            )
+            .join("")
+        }
+        const path = drawShape(f.geometry)
+        const frame =
+          bbox && regional
+            ? `<path d="${drawShape(box(bbox))}" fill="#30e5be" fill-opacity=".045" stroke="#6aebcd" stroke-dasharray="8 7" stroke-width="1.8"/>`
+            : ""
+        const markers = points
+          .map(([x, y, row], i) => {
+            const [u, v] = project([x, y])
+            const label = escapeHtml(row.properties.slick_id ?? row.id ?? i + 1)
+            return `<g transform="translate(${u} ${v})" tabindex="0" data-point="${i}" role="button" aria-label="Select ${label}"><title>${label} · ${x.toFixed(2)}, ${y.toFixed(2)}</title>
+    <circle r="26" fill="#ffd66a" opacity="${i === selected ? 0.23 : 0.09}"/><circle class="ring" r="${i === selected ? 18 : 13}" stroke="#ffe291" stroke-width="1.6" fill="#c69932" fill-opacity=".14"/>
+    <circle r="${i === selected ? 10 : 7}" stroke="#122f40" stroke-width="2" fill="#ffdc74"/></g>`
+          })
+          .join("")
+        $("viewport").innerHTML = `<div id="chart">
+  <svg viewBox="${345 - width / 2} -10 ${width} 610" preserveAspectRatio="xMidYMin meet" aria-label="${regional ? "Sicily" : "Coordinate grid"} · footprint centers">
+    <defs>
+      <radialGradient id="sea" cx=".58" cy=".36" r=".75"><stop stop-color="#145b70"/><stop offset="1" stop-color="#09253f"/></radialGradient>
+      <linearGradient id="land" x2="1" y2="1"><stop stop-color="#528b8a"/><stop offset="1" stop-color="#246172"/></linearGradient>
+      <pattern id="grid" width="100" height="126" patternUnits="userSpaceOnUse"><path d="M0 126V0H100" stroke="#b5eeff" opacity=".26" stroke-width="1.5" fill="none"/></pattern>
+      <pattern id="texture" width="7" height="7" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r=".9" fill="#bce7d9" opacity=".28"/></pattern>
+      <path id="landmass" d="${coast}"/>
+    </defs>
+    <rect x="-1200" y="-500" width="3200" height="1700" fill="url(#sea)"/>
+    ${
+      regional
+        ? `<g stroke="#83dcc8" stroke-linejoin="round" fill="none">
+    <use href="#landmass" stroke-width="108" opacity=".035"/><use href="#landmass" stroke-width="62" opacity=".05"/>
+    <use href="#landmass" stroke-width="32" opacity=".08"/><use href="#landmass" stroke-width="13" opacity=".14"/>
+    <use href="#landmass" stroke-width="1.7" fill="url(#land)"/>
+    <use href="#landmass" stroke="none" fill="url(#texture)"/></g>`
+        : ""
+    }
+    <rect x="-1200" y="-500" width="3200" height="1700" fill="url(#grid)"/>
+    ${frame}
+    ${
+      regional
+        ? `<g fill="#d9f0e9" text-anchor="middle" font-size="18" letter-spacing="5"><text x="293" y="251">SICILY</text><text x="580" y="80" transform="rotate(-36 580 80)">CALABRIA</text><text x="334" y="510" font-size="15">MALTA</text></g>
+    <g fill="#addbe0" font-style="italic" font-family="Georgia,serif" font-size="23" opacity=".85"><text x="78" y="103">Tyrrhenian Sea</text><text x="574" y="287">Ionian Sea</text></g>`
+        : ""
+    }
+    <g transform="translate(${345 + width / 2 - 54} 47)" fill="#cce6eb" text-anchor="middle" font-size="18"><text>N</text><path d="M0 8 10 38 0 31 -10 38Z"/></g>
+    <path d="${path}" fill="#f8cf6380" stroke="#ffdd87" stroke-width="2"/>
+    ${markers}
+  </svg>
+  <div id="readout"><small>${live ? "Live" : "Sample"} · ${p.slick_timestamp ? escapeHtml(String(p.slick_timestamp).slice(0, 10)) : "Location"}</small>
+  <div class="row spread"><strong>${p.slick_timestamp ? "#" : ""}${escapeHtml(p.slick_id ?? f.id ?? selected + 1)}</strong>
+  <div class="row"><button id="prevPoint" aria-label="Previous point">‹</button><button id="nextPoint" aria-label="Next point">›</button></div></div>
+  <p>${escapeHtml(info.join(" · "))}</p><p>${lon.toFixed(2)}°, ${lat.toFixed(2)}° ${evidence(p)}</p></div></div>`
+        function pick(i, focus) {
+          selected = (i + points.length) % points.length
+          map(features)
+          if (focus) document.querySelector(focus)?.focus({ preventScroll: true })
+        }
+        $("prevPoint").onclick = () => pick(selected - 1, "#prevPoint")
+        $("nextPoint").onclick = () => pick(selected + 1, "#nextPoint")
+        document.querySelectorAll("[data-point]").forEach((el) => {
+          el.onclick = () => pick(+el.dataset.point)
+          el.onkeydown = (e) => {
+            if (["Enter", " "].includes(e.key)) {
+              e.preventDefault()
+              pick(+el.dataset.point, "[data-point='" + el.dataset.point + "']")
+            }
+          }
+        })
+      }
+      function records(withGeometry = false) {
+        if (result?.features)
+          return result.features.map((f) => ({
+            id: f.id,
+            ...f.properties,
+            ...(withGeometry ? { geometry: f.geometry } : {}),
+          }))
+        return (Array.isArray(result) ? result : [result]).map((item) =>
+          item && typeof item === "object" ? item : { value: item },
+        )
+      }
+      const curl = (entry) => "curl -fsS '" + entry.url + "'"
+      function display(index) {
+        view = index
+        buttonGroup("views", view)
+        const panel = $("viewport")
+        panel.scrollTop = panel.scrollLeft = 0
+        $("csv").disabled = result == null || !records().length
+        $("json").disabled = result?.type !== "FeatureCollection"
+        $("log").disabled = !run || !!job
+        const message = (s, bad = false) => {
+          panel.innerHTML = `<div class="message ${bad ? "bad" : ""}">${escapeHtml(s)}</div>`
+        }
+        if (view === 3) {
+          if (!run?.requests.length) return message("No requests yet. Local calculations run without a GET.")
+          panel.innerHTML = run.requests
+            .map(
+              (r, i) =>
+                `<div class="request"><div class="row spread"><b>${i + 1} · ${escapeHtml(r.status)} ${r.ms != null ? "· " + r.ms + " ms · " + r.returned + " of " + r.matched : ""}</b><button data-curl="${i}">Copy curl</button></div><code>${escapeHtml(decodeURIComponent(r.url.replaceAll("+", " ")))}</code>${r.utc}</div>`,
+            )
+            .join("")
+          panel
+            .querySelectorAll("[data-curl]")
+            .forEach((btn) => (btn.onclick = () => copy(btn, curl(run.requests[btn.dataset.curl]))))
+          return
+        }
+        if (job) return message("Running your code…")
+        if (!run) return message("Ready for a live request. Check the code and press Send.")
+        if (run.error) return message(run.error, true)
+        if (view === 2) {
+          const pre = document.createElement("pre")
+          pre.textContent = JSON.stringify(result, null, 2)
+          panel.replaceChildren(pre)
+          return
+        }
+        const list = records()
+        if (!list.length)
+          return message(
+            "No records matched. Broaden the search or check imagery coverage. An empty result cannot establish clean water.",
+          )
+        if (view === 0) {
+          const features = result?.features?.filter((f) => f.geometry?.coordinates?.length)
+          if (!features?.length)
+            return message("No geometry to map. Choose Rows or JSON, or remove geom-column: none.")
+          try {
+            return map(features)
+          } catch {
+            return message("Cannot draw this geometry. Inspect JSON for details.", true)
+          }
+        }
+        const keys = [...new Set(list.flatMap(Object.keys))]
+        panel.innerHTML = `<table><thead><tr>${keys.map((k) => "<th>" + escapeHtml(k) + "</th>").join("")}</tr></thead><tbody>${list
+          .slice(0, 200)
+          .map(
+            (r) =>
+              "<tr>" +
+              keys
+                .map((k) => "<td>" + ((k === "slick_url" && evidence(r)) || escapeHtml(fmt(r[k]))) + "</td>")
+                .join("") +
+              "</tr>",
+          )
+          .join(
+            "",
+          )}</tbody></table>${list.length > 200 ? "Showing 200 rows. Download all results below." : ""}`
+      }
+      function save(name, content, type = "application/json") {
+        const link = document.createElement("a")
+        link.download = (live ? "live" : "sample") + "-" + run.example + "." + name
+        link.href = URL.createObjectURL(new Blob([content], { type }))
+        link.click()
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+      }
+      $("json").onclick = () => save("geojson", JSON.stringify(result), "application/geo+json")
+      $("log").onclick = () => save("log.json", JSON.stringify({ ...run, result }, null, 2))
+      $("csv").onclick = () => {
+        const list = records(true)
+        const keys = [...new Set(list.flatMap(Object.keys))]
+        const cell = (v) => {
+          const s = v == null ? "" : fmt(v)
+          return (
+            '"' + (typeof v === "string" && /^\s*[=+\-@]/.test(s) ? "'" : "") + s.replaceAll('"', '""') + '"'
+          )
+        }
+        save(
+          "csv",
+          [keys, ...list.map((row) => keys.map((k) => row[k]))]
+            .map((row) => row.map(cell).join(","))
+            .join("\r\n"),
+          "text/csv",
+        )
+      }
+      async function copy(btn, text) {
+        const original = btn.textContent
+        try {
+          await navigator.clipboard.writeText(text)
+          btn.textContent = "Copied"
+        } catch {
+          const area = document.createElement("textarea")
+          area.value = text
+          area.setAttribute("aria-label", "Select and copy")
+          btn.parentElement.after(area)
+          area.select()
+          if (document.execCommand("copy")) {
+            btn.textContent = "Copied"
+            area.remove()
+          } else area.onblur = () => area.remove()
+        }
+        setTimeout(() => (btn.textContent = original), 1400)
+      }
+      function buildMenu() {
+        $("recipes").replaceChildren()
+        let group
+        examples.forEach((item, i) => {
+          if (group?.label !== item.group) {
+            group = document.createElement("optgroup")
+            group.label = item.group
+            $("recipes").append(group)
+          }
+          group.append(new Option(String(i + 1).padStart(2, "0") + "  /  " + item.title, i))
+        })
+      }
+      function tab(i) {
+        buttonGroup("tabs", i)
+        $("explorer").hidden = i === 1 || i === 3
+        $("reference").hidden = i !== 1
+        $("speed").hidden = i !== 3
+      }
+      function paint() {
+        const text = $("code").value
+        const token =
+          /\/\/[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:return|const|let|if|else|for|of|await|async|throw|true|false|null|[0-9]+(?:\.[0-9]+)?)\b/g
+        let html = "",
+          at = 0
+        for (const match of text.matchAll(token)) {
+          const s = match[0],
+            tag = s.startsWith("//") ? "i" : /^['"]/.test(s) ? "em" : "b"
+          html += escapeHtml(text.slice(at, match.index)) + "<" + tag + ">" + escapeHtml(s) + "</" + tag + ">"
+          at = match.index + s.length
+        }
+        $("paint").innerHTML = html + escapeHtml(text.slice(at)) + "\n"
+        $("paint").style.width = $("code").clientWidth + "px"
+        $("paint").scrollTop = $("code").scrollTop
+      }
+      $("code").onscroll = () => ($("paint").scrollTop = $("code").scrollTop)
+      new ResizeObserver(() => {
+        if ($("code").clientWidth) paint()
+      }).observe($("code"))
+      function choose(i, reset = false) {
+        clearRun()
+        current = (i + examples.length) % examples.length
+        const item = examples[current]
+        tab(item.key === "screen" ? 2 : 0)
+        $("recipes").value = current
+        $("title").textContent = item.title
+        $("intro").textContent = item.intro
+        $("note").textContent = item.note
+        if (reset) drafts.delete(current)
+        $("code").value = drafts.get(current) ?? item.code
+        $("code").scrollTop = $("code").scrollLeft = 0
+        paint()
+        $("liveHelp").hidden = !live
+        buttonGroup("modes", +live)
+        run = result = null
+        $("status").classList.remove("bad")
+        $("status").textContent = "Live · ready"
+        $("dirty").textContent = "Edit any value, then send"
+        if (!live || item.key === "screen") send()
+        else display(item.view)
+      }
+      const openExample = (key) => choose(examples.findIndex((e) => e.key === key))
+      function events(id, action) {
+        Array.from($(id).children).forEach((b, i) => (b.onclick = () => action(i)))
+      }
+      events("views", display)
+      events("tabs", (i) => {
+        if (i === 2) return openExample("screen")
+        if (i === 1) dictionary()
+        if (i === 0 && examples[current].key === "screen") return choose(0)
+        tab(i)
+      })
+      events("modes", (i) => {
+        if (live !== Boolean(i)) {
+          live = Boolean(i)
+          choose(current)
+        }
+      })
+      $("forward").onclick = () => choose(current + 1)
+      $("back").onclick = () => choose(current - 1)
+      $("reset").onclick = () => choose(current, true)
+      $("copy").onclick = () => copy($("copy"), $("code").value)
+      $("send").onclick = send
+      $("recipes").onchange = (e) => choose(+e.target.value)
+      $("code").oninput = () => {
+        paint()
+        drafts.set(current, $("code").value)
+        $("dirty").textContent = "Edited · send to refresh"
+      }
+      $("code").onkeydown = (e) => {
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+          e.preventDefault()
+          send()
+        }
+      }
+      const targets = {
+        curated_slicks: "area",
+        source_associations: "matches",
+        source_catalog: "sites",
+        classification_catalog: "classes",
+        source_type_catalog: "types",
+      }
+      $("collection").append(new Option("All collections", ""))
+      for (const key of Object.keys(targets)) $("collection").append(new Option("api." + key, key))
+      function dictionary() {
+        const term = $("search").value.trim().toLowerCase()
+        let html = ""
+        for (const [name, target] of Object.entries(targets)) {
+          if ($("collection").value && $("collection").value !== name) continue
+          const matches = Object.entries(fields[name]).filter(([k, v]) =>
+            [name, k, v, ...Object.keys(oldNames).filter((old) => oldNames[old] === k)]
+              .join(" ")
+              .toLowerCase()
+              .includes(term),
+          )
+          if (matches.length)
+            html += `<div class="toolbar spread"><b>api.${name}</b><button data-target="${target}">Try it ↗</button></div><table>${matches.map(([k, v]) => `<tr><td><code>${k}</code></td><td>${v}</td></tr>`).join("")}</table>`
+        }
+        $("dictionary").innerHTML = html || '<p class="message">No fields match. Try “score” or “time”.</p>'
+        $("dictionary")
+          .querySelectorAll("button")
+          .forEach((btn) => (btn.onclick = () => openExample(btn.dataset.target)))
+      }
+      $("search").oninput = $("collection").onchange = dictionary
+      const timings = [
+        ["structure", "Structure", 0.79, 1.8],
+        ["one", "One detection", 0.82, 1.28],
+        ["vessel", "Vessel", 1.33, 2.06],
+        ["area", "Week + box", 1.43, 1.98],
+        ["batch", "Ten IDs", 1.56, 2.12],
+        ["first", "Global page", 145.09, 149.19],
+      ]
+      $("bars").innerHTML =
+        '<div class="row spread"><b>Server time · milliseconds</b><div class="switch" id="metric"><button>Median</button><button>p95</button></div></div><div id="plot"></div>'
+      function plot(i) {
+        buttonGroup("metric", i)
+        $("plot").innerHTML = timings
+          .map(([key, label, median, p95]) => {
+            const value = i ? p95 : median
+            return `<button class="bar" data-key="${key}"><span>${label} ↗</span><i style="width:${(100 * value) / timings.at(-1)[2 + i]}%"></i><span>${value.toFixed(2)}</span></button>`
+          })
+          .join("")
+        $("plot")
+          .querySelectorAll("button")
+          .forEach((b) => (b.onclick = () => openExample(b.dataset.key)))
+      }
+      events("metric", plot)
+      plot(0)
+      buildMenu()
+      choose(0)
+    </script>
+  </body>
+</html>
