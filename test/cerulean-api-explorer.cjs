@@ -64,6 +64,29 @@ async function check(browser) {
   await page.goto("https://explorer.test/v2")
   const quick = page.locator("#quickstart .lab")
   await waitForRun(quick)
+  // The standalone guide should load its typeface offline and follow the same theme as Cerulean.
+  await page.evaluate(() => document.fonts.ready)
+  assert.match(await page.locator("body").evaluate((el) => getComputedStyle(el).fontFamily), /^Roboto/)
+  assert.deepEqual(
+    await page.evaluate(() =>
+      [...document.fonts]
+        .filter((f) => f.family === "Roboto" && f.status === "loaded")
+        .map((f) => f.weight)
+        .sort(),
+    ),
+    ["400", "500", "700"],
+  )
+  const logo = page.getByRole("link", { name: "SkyTruth Cerulean documentation" }).locator("svg")
+  const marker = quick.locator("[data-point] circle:last-child").first()
+  for (const [colorScheme, ink, slick] of [
+    ["dark", "rgb(255, 255, 255)", "rgb(255, 163, 0)"],
+    ["light", "rgb(0, 0, 0)", "rgb(230, 102, 0)"],
+  ]) {
+    await page.emulateMedia({ colorScheme })
+    await logo.waitFor()
+    assert.equal(await logo.evaluate((el) => getComputedStyle(el).fill), ink)
+    assert.equal(await marker.evaluate((el) => getComputedStyle(el).fill), slick)
+  }
   assert.equal(await quick.locator("[data-point]").count(), 6)
   await ui(quick, "nextPoint").click()
   assert.match(await quick.locator(".readout").innerText(), /1043/)
@@ -121,12 +144,14 @@ async function check(browser) {
   await page.fill("#query", "verified_source_count")
   await page.press("#query", "Enter")
   await page.waitForURL(/#field-curated_slicks\.verified_source_count$/)
+  await page.waitForFunction(() => document.querySelector("#search").value === "verified_source_count")
   assert.equal(await page.locator("#dictionary tr").count(), 1)
   await page.click("#dictionary button")
   await page.waitForFunction(
     () => Math.abs(document.querySelector("#quickstart .lab").getBoundingClientRect().top) < 150,
   )
 
+  await page.emulateMedia({ colorScheme: "dark" })
   await page.goto("https://explorer.test/#example-batch")
   await page.waitForSelector('#scenes .lab[data-active="batch"][data-state="complete"]')
   assert.equal(await page.locator("article .lab").count(), 9)
@@ -161,7 +186,7 @@ async function check(browser) {
   assert.equal(requests[1].searchParams.get("f"), "geojson")
   assert.deepEqual(errors, [])
   console.log(
-    "Passed example, editing, map, export, search, navigation, layout and mocked live paging checks.",
+    "Passed theme, example, editing, map, export, search, navigation, layout and mocked live paging checks.",
   )
 }
 
