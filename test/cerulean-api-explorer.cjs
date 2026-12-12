@@ -6,12 +6,13 @@ const html = fs.readFileSync("docs/cerulean-api-explorer.html", "utf8")
 
 async function check(browser) {
   const page = await browser.newPage({ viewport: { width: 1100, height: 800 } })
-  page.setDefaultTimeout(5000)
+  page.setDefaultTimeout(8000)
   const errors = [],
     requests = []
   page.on("pageerror", (err) => errors.push(err.message))
   await page.route("https://**/*", (route) => {
     requests.push(new URL(route.request().url()))
+    // Repeat the same ID on page two. A complete export must reject this.
     return route.fulfill({
       headers: { "Access-Control-Allow-Origin": "*" },
       json: {
@@ -22,47 +23,6 @@ async function check(browser) {
       },
     })
   })
-  const done = async () => {
-    await page.waitForFunction(() => !job)
-    return page.evaluate(() => ({
-      name: run.example,
-      error: run.error,
-      n: run.requests.length,
-      output: result,
-      urls: run.requests.map((r) => r.url),
-    }))
-  }
-  async function checkExamples(start) {
-    const end = await page.locator("#recipes option").count()
-    for (let i = start; i < end; i++) {
-      await page.selectOption("#recipes", String(i))
-      const { error, name, n, output, urls } = await done()
-      assert(!error, name + ": " + error)
-      assert(output, name)
-      if (!start)
-        assert(
-          urls.every((url) => url.includes("/collections/api.")),
-          name,
-        )
-      if (name === "export") assert.equal(n, 3)
-      if (name === "size") assert.deepEqual(output, { all: 6, above_km2: 5, selected: 2 })
-      if (name === "screen")
-        assert.deepEqual(
-          output.map((row) => row.included),
-          [true, false, false, true, false],
-        )
-      if (name === "dark")
-        assert.deepEqual(
-          output.map((row) => row.count),
-          [1, 0, 0, 1, 0],
-        )
-      if (name === "coverage")
-        assert(output.estimated_percent_seen_once > 0 && output.estimated_percent_seen_once < 100)
-      if (name === "membership") assert.equal(output.features.length, 5)
-    }
-    return end
-  }
-  // Prove that archiving the optional legacy block leaves every v2 recipe usable.
   await page.route("https://explorer.test/**", (route) => {
     const v2 = html.replace(/<!-- BEGIN ARCHIVABLE V1 -->[\s\S]*?<!-- END ARCHIVABLE V1 -->/, "")
     return route.fulfill({
@@ -70,43 +30,139 @@ async function check(browser) {
       body: route.request().url().endsWith("/v2") ? v2 : html,
     })
   })
+  const ui = (lab, name) => lab.locator(`[data-ui="${name}"]`)
+  const waitForRun = async (lab, state = "complete") => {
+    await lab.locator(`:scope[data-state="${state}"]`).waitFor({ state: "attached" })
+  }
+  async function inspect(lab, key) {
+    await waitForRun(lab)
+    assert.equal(await lab.getAttribute("data-active"), key)
+    await ui(lab, "views").getByText("JSON", { exact: true }).click()
+    const output = JSON.parse(await ui(lab, "viewport").innerText())
+    assert(output, key)
+    if (key === "size") assert.deepEqual(output, { all: 6, above_km2: 5, selected: 2 })
+    if (key === "screen")
+      assert.deepEqual(
+        output.map((r) => r.included),
+        [true, false, false, true, false],
+      )
+    if (key === "dark")
+      assert.deepEqual(
+        output.map((r) => r.count),
+        [1, 0, 0, 1, 0],
+      )
+    if (key === "coverage")
+      assert(output.estimated_percent_seen_once > 0 && output.estimated_percent_seen_once < 100)
+    if (key === "membership") assert.equal(output.features.length, 5)
+    await ui(lab, "views").getByText("Requests").click()
+    if (key === "export") assert.equal(await lab.locator(".request").count(), 3)
+    if (!(await page.locator("#retired").count())) {
+      for (const url of await lab.locator(".request code").allTextContents())
+        assert.match(url, /\/collections\/api\./)
+    }
+  }
   await page.goto("https://explorer.test/v2")
-  await done()
-  assert.equal(await page.locator("[data-point]").count(), 6)
-  await page.click("#nextPoint")
-  assert.match(await page.innerText("#readout"), /1043/)
-  await page.fill("#code", 'return get("api.curated_slicks", {filter:"area_m2 > 5000000"})')
-  await page.click("#send")
-  assert.equal((await done()).output.features.length, 2)
-  await page.fill("#code", 'return get("api.curated_slicks", {filter:"unknown > 0"})')
-  await page.press("#code", "Control+Enter")
-  assert.match((await done()).error, /Unknown sample field/)
-  await page.click("#reset")
-  assert.equal((await done()).output.features.length, 6)
-  const count = await checkExamples(0)
-  assert(count >= 19)
-  await page.goto("https://explorer.test/")
-  await done()
-  assert.equal(await page.locator("#recipes option").count(), count)
+  const quick = page.locator("#quickstart .lab")
+  await waitForRun(quick)
+  assert.equal(await quick.locator("[data-point]").count(), 6)
+  await ui(quick, "nextPoint").click()
+  assert.match(await quick.locator(".readout").innerText(), /1043/)
+  const editor = ui(quick, "code")
+  const edited = (await editor.inputValue()).replace("2025-05-08", "2025-05-05")
+  await editor.fill(edited)
+  await ui(quick, "send").click()
+  await waitForRun(quick)
+  assert.equal(await quick.locator("[data-point]").count(), 3)
+  assert.match(await page.innerText("#snippet"), /curl -fsS .*2025-05-05/)
+  await page.getByRole("button", { name: "Python", exact: true }).click()
+  assert.match(await page.innerText("#snippet"), /urlopen/)
+  await page.getByRole("button", { name: "JavaScript", exact: true }).click()
+  assert.match(await page.innerText("#snippet"), /await fetch/)
+  const download = page.waitForEvent("download")
+  await ui(quick, "json").click()
+  const geojson = JSON.parse(fs.readFileSync(await (await download).path(), "utf8"))
+  assert.equal(geojson.features.length, 3)
+  await editor.fill('return get("api.curated_slicks",{filter:"unknown > 0"})')
+  await editor.press("Control+Enter")
+  await waitForRun(quick, "error")
+  assert.match(await ui(quick, "viewport").innerText(), /Unknown sample field/)
+  await ui(quick, "reset").click()
+  await waitForRun(quick)
+  assert.equal(await quick.locator("[data-point]").count(), 6)
+  assert.equal(await page.locator("#retired").count(), 0)
+  const seen = new Set()
+  for (const lab of await page.locator("article .lab").all()) {
+    await lab.scrollIntoViewIfNeeded()
+    const keys = (await lab.getAttribute("data-examples")).split(" ")
+    for (const [i, key] of keys.entries()) {
+      if (keys.length > 1) await ui(lab, "choices").locator("button").nth(i).click()
+      await inspect(lab, key)
+      seen.add(key)
+    }
+  }
+  assert.equal(seen.size, 19)
+  assert.deepEqual(
+    await page.evaluate(() =>
+      [...document.querySelectorAll("#contents a")]
+        .filter((a) => !document.querySelector(a.hash))
+        .map((a) => a.hash),
+    ),
+    [],
+  )
+  // Each editor owns its draft and selected result.
+  const filters = page.locator("#detections .lab")
+  await filters.getByText("Filter by area", { exact: true }).click()
+  await ui(filters, "code").fill("return { edited: true }")
+  await filters.getByText("Rank by score", { exact: true }).click()
+  await filters.getByText("Filter by area", { exact: true }).click()
+  assert.equal(await ui(filters, "code").inputValue(), "return { edited: true }")
+  assert.match(await editor.inputValue(), /api.curated_slicks/)
+  await page.keyboard.press("Control+k")
+  await page.fill("#query", "verified_source_count")
+  await page.press("#query", "Enter")
+  await page.waitForURL(/#field-curated_slicks\.verified_source_count$/)
+  assert.equal(await page.locator("#dictionary tr").count(), 1)
+  await page.click("#dictionary button")
+  await page.waitForFunction(
+    () => Math.abs(document.querySelector("#quickstart .lab").getBoundingClientRect().top) < 150,
+  )
+
+  await page.goto("https://explorer.test/#example-batch")
+  await page.waitForSelector('#scenes .lab[data-active="batch"][data-state="complete"]')
+  assert.equal(await page.locator("article .lab").count(), 9)
   if (await page.locator("#enable").count()) {
     await page.click("#retired summary")
     await page.click("#enable")
-    await checkExamples(count)
+    const legacy = page.locator("#retired .lab")
+    for (const key of (await legacy.getAttribute("data-examples")).split(" ")) {
+      await legacy.locator("select").selectOption(key)
+      await inspect(legacy, key)
+    }
   }
-  await page.selectOption("#recipes", "0")
-  await done()
+  for (const width of [320, 375, 728, 960, 1440]) {
+    await page.setViewportSize({ width, height: 800 })
+    assert(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      "overflow at " + width,
+    )
+  }
   await page.setViewportSize({ width: 375, height: 800 })
-  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
-  await page.click("#modes button:last-child")
+  await page.click("#drawer")
+  await page.click('#contents a[href="#quickstart"]')
+  assert.equal(await page.getAttribute("#drawer", "aria-expanded"), "false")
+  await ui(quick, "modes").getByText("Live API").click()
   assert.equal(requests.length, 0)
-  await page.click("#send")
-  assert.match((await done()).error, /repeated ID/)
+  await ui(quick, "send").click()
+  await waitForRun(quick, "error")
+  assert.match(await ui(quick, "viewport").innerText(), /repeated ID/)
   assert.equal(requests.length, 2)
   assert.equal(requests[1].searchParams.get("offset"), "1")
   assert.equal(requests[1].searchParams.get("utm_medium"), "api-guide")
   assert.equal(requests[1].searchParams.get("f"), "geojson")
   assert.deepEqual(errors, [])
-  console.log("Passed all explorer examples, editing, map selection, mobile layout and mocked live paging.")
+  console.log(
+    "Passed example, editing, map, export, search, navigation, layout and mocked live paging checks.",
+  )
 }
 
 ;(async () => {
