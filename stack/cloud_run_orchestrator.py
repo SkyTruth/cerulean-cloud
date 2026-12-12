@@ -10,6 +10,7 @@ import cloud_run_infer
 import git
 import pulumi
 import pulumi_gcp as gcp
+from ci_access import run_policy, runtime_access
 import titiler_sentinel
 from database import instance, sql_instance_url_with_asyncpg
 from utils import construct_name
@@ -41,32 +42,23 @@ cloud_function_service_account = gcp.serviceaccount.Account(
     display_name="Service Account for cloud run.",
 )
 
-cloud_function_service_account_iam = gcp.projects.IAMMember(
-    construct_name("cr-orchestrator-cloudTasksEnqueuer"),
-    project=pulumi.Config("gcp").require("project"),
-    role="roles/cloudtasks.enqueuer",
-    member=cloud_function_service_account.email.apply(
-        lambda email: f"serviceAccount:{email}"
-    ),
+runtime_grants = runtime_access(
+    cloud_function_service_account,
+    {
+        "cr-orchestrator-cloudSqlClient": "roles/cloudsql.client",
+        "cr-orchestrator-secretmanagerSecretAccessor": "roles/secretmanager.secretAccessor",
+        "cr-orchestrator-cloudTasksEnqueuer": "roles/cloudtasks.enqueuer",
+    },
+    secrets=[
+        (
+            "orchestrator-tiler",
+            pulumi.Config("cerulean-cloud").require("titiler_keyname"),
+        )
+    ],
+    queues=[("orchestrator-asa", cloud_function_asa.queue)],
+    sql_binding="cr-orchestrator-cloudSqlClient",
 )
 
-cloud_function_service_account_iam = gcp.projects.IAMMember(
-    construct_name("cr-orchestrator-cloudSqlClient"),
-    project=pulumi.Config("gcp").require("project"),
-    role="roles/cloudsql.client",
-    member=cloud_function_service_account.email.apply(
-        lambda email: f"serviceAccount:{email}"
-    ),
-)
-
-cloud_function_service_account_iam = gcp.projects.IAMMember(
-    construct_name("cr-orchestrator-secretmanagerSecretAccessor"),
-    project=pulumi.Config("gcp").require("project"),
-    role="roles/secretmanager.secretAccessor",
-    member=cloud_function_service_account.email.apply(
-        lambda email: f"serviceAccount:{email}"
-    ),
-)
 
 # IAM Binding for Secret Manager access
 secret_accessor_binding = gcp.secretmanager.SecretIamMember(
@@ -83,6 +75,7 @@ cloud_run_service_dependencies = [
     titiler_sentinel.lambda_api,
     cloud_run_infer.default,
     secret_accessor_binding,
+    *runtime_grants,
 ]
 
 
@@ -218,5 +211,5 @@ noauth_iam_policy = gcp.cloudrun.IamPolicy(
     location=default.location,
     project=default.project,
     service=default.name,
-    policy_data=cloud_run_infer.noauth_iam_policy_data.policy_data,
+    policy_data=run_policy(["allUsers"]),
 )

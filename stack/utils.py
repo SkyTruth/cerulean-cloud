@@ -11,7 +11,15 @@ from typing import List, Optional
 
 import docker
 import pulumi
+import pulumi_gcp as gcp
 from google.cloud import storage
+
+
+def api_secret(key):
+    name = pulumi.Config("cerulean-cloud").require(key)
+    if pulumi.runtime.is_dry_run():
+        return pulumi.Output.secret(pulumi.UNKNOWN)
+    return gcp.secretmanager.get_secret_version_output(secret=name).secret_data
 
 
 def construct_name(resource_name: str) -> str:

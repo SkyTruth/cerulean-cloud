@@ -1,0 +1,14 @@
+assertion.repository_owner_id == '2915622' &&
+assertion.repository_id == '447670654' &&
+assertion.workflow_ref == 'SkyTruth/cerulean-cloud/.github/workflows/test_and_deploy.yml@' + assertion.ref
+? (
+    assertion.event_name == 'pull_request' && assertion.base_ref == 'main' &&
+        assertion.ref.startsWith('refs/pull/') ? 'preview' :
+    assertion.event_name == 'workflow_dispatch' && assertion.environment == 'test' &&
+        assertion.ref.startsWith('refs/heads/') ? 'test' :
+    assertion.event_name == 'push' && (
+        (assertion.environment == 'staging' && assertion.ref == 'refs/heads/main') ||
+        (assertion.environment == 'prod20240903' && assertion.ref.startsWith('refs/tags/'))
+    ) ? 'release' : 'deny'
+)
+: 'deny'

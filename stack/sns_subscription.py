@@ -3,12 +3,9 @@
 import cloud_function_scene_relevancy
 import pulumi
 import pulumi_aws as aws
-import pulumi_gcp as gcp
-from utils import construct_name, pulumi_create_zip
+from utils import api_secret, construct_name, pulumi_create_zip
 
-keyname = pulumi.Config("cerulean-cloud").require("keyname")
-secret = gcp.secretmanager.get_secret(secret_id=keyname)
-api_key = gcp.secretmanager.get_secret_version_output(secret=keyname).secret_data
+api_key = api_secret("keyname")
 
 
 iam_for_lambda = aws.iam.Role(

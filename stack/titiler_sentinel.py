@@ -4,14 +4,9 @@ import asyncio
 
 import pulumi
 import pulumi_aws as aws
-import pulumi_gcp as gcp
-from utils import construct_name, create_package, filebase64sha256
+from utils import api_secret, construct_name, create_package, filebase64sha256
 
-titiler_keyname = pulumi.Config("cerulean-cloud").require("titiler_keyname")
-secret = gcp.secretmanager.get_secret(secret_id=titiler_keyname)
-titiler_api_key = gcp.secretmanager.get_secret_version_output(
-    secret=titiler_keyname
-).secret_data
+titiler_api_key = api_secret("titiler_keyname")
 
 
 s3_bucket = aws.s3.Bucket(construct_name("titiler-lambda-archive"))

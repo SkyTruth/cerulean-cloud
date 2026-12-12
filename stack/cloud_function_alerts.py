@@ -6,6 +6,7 @@ import cloud_function_asa
 import cloud_run_tipg
 import pulumi
 import pulumi_gcp as gcp
+from ci_access import function_build
 from utils import construct_name, pulumi_create_zip
 
 PATH_TO_SOURCE_CODE = "../cerulean_cloud/cloud_function_alerts"
@@ -57,6 +58,7 @@ fxn = gcp.cloudfunctionsv2.Function(
     location=pulumi.Config("gcp").require("region"),
     description="Cloud Function for Pipeline Failure Alerting",
     build_config=gcp.cloudfunctionsv2.FunctionBuildConfigArgs(
+        **function_build(),
         runtime="python311",
         entry_point="main",
         source=gcp.cloudfunctionsv2.FunctionBuildConfigSourceArgs(
@@ -67,11 +69,13 @@ fxn = gcp.cloudfunctionsv2.Function(
         ),
     ),
     service_config=gcp.cloudfunctionsv2.FunctionServiceConfigArgs(
+        service_account_email=service_account.email if stack == "test" else None,
         max_instance_count=1,
         available_memory="128Mi",
         timeout_seconds=300,
         ingress_settings="ALLOW_INTERNAL_ONLY",
         environment_variables={
+            **({"SLACK_ALERTS_WEBHOOK": ""} if stack == "test" else {}),
             "GCP_PROJECT": gcp.config.project,
             "TIPG_URL": cloud_run_tipg.default.statuses[0].url,
             "IS_DRY_RUN": pulumi.Config("cerulean-cloud").require("dryrun_alerts"),
@@ -81,7 +85,7 @@ fxn = gcp.cloudfunctionsv2.Function(
                 cloud_function_asa.scheduler_job.name,
             ).apply(lambda a: f"projects/{a[0]}/locations/{a[1]}/jobs/{a[2]}"),
         },
-        secret_environment_variables=[slack_webhooks],
+        secret_environment_variables=[] if stack == "test" else [slack_webhooks],
     ),
 )
 

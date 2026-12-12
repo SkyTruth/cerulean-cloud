@@ -19,10 +19,15 @@ def _assert_tipg_revision_uses_image_digest(patch, digest):
     from stack.tipg_staff_access import STAFF_TABLES
 
     policies = {}
+    sql_access = []
 
     class TiPGMocks(MyMocks):
         def new_resource(self, args):
             identifier, outputs = super().new_resource(args)
+            if args.typ == "gcp:serviceaccount/account:Account":
+                outputs["email"] = "test-tipg@example.org"
+            if outputs.get("role") == "roles/cloudsql.client":
+                sql_access.append(outputs["condition"]["expression"])
             if args.typ == "gcp:cloudrun/iamPolicy:IamPolicy":
                 policies[args.name] = json.loads(outputs["policyData"])
             return identifier, outputs
@@ -53,15 +58,10 @@ def _assert_tipg_revision_uses_image_digest(patch, digest):
         "database",
         SimpleNamespace(
             instance=SimpleNamespace(
-                connection_name="test-project:europe-west1:database"
+                name="test-db", connection_name="test-project:europe-west1:database"
             ),
             sql_instance_url="postgresql://test",
         ),
-    )
-    patch.setitem(
-        sys.modules,
-        "cloud_run_infer",
-        SimpleNamespace(noauth_iam_policy_data=SimpleNamespace(policy_data="{}")),
     )
     patch.setitem(
         sys.modules,
@@ -97,14 +97,16 @@ def _assert_tipg_revision_uses_image_digest(patch, digest):
         )
 
     check_revision()
+    assert sql_access == ["resource.name == 'projects/test-project/instances/test-db'"]
     staff_policy = policies.pop("cerulean-cloud-test-cr-tipg-staff-invoker", None)
     assert list(policies) == ["cerulean-cloud-test-cr-noauth-iam-policy-tipg"]
     deployer = (
-        "serviceAccount:git-cerulean-cloud@cerulean-338116.iam.gserviceaccount.com"
+        "serviceAccount:cerulean-test-deploy@cerulean-338116.iam.gserviceaccount.com"
     )
     members = ["domain:example.org", deployer]
     binding = {"role": "roles/run.invoker", "members": members}
-    assert staff_policy == ({"bindings": [binding]} if with_staff else None)
+    access = {"role": "roles/run.developer", "members": [deployer]}
+    assert staff_policy == ({"bindings": [binding, access]} if with_staff else None)
 
 
 @pytest.mark.parametrize("member", ["allUsers", "allAuthenticatedUsers"])
@@ -112,7 +114,7 @@ def test_staff_readers_refuse_public_members(member):
     from stack.tipg_staff_access import staff_invoker_members
 
     with pytest.raises(ValueError, match=member):
-        staff_invoker_members(["domain:example.org", member])
+        staff_invoker_members(["domain:example.org", member], "test")
 
 
 @pytest.mark.parametrize("digest", ["a" * 64, "b" * 64])

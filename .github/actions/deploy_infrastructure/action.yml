@@ -49,8 +49,8 @@ runs:
     - name: Configure GCP Credentials
       uses: google-github-actions/auth@v2
       with:
-        workload_identity_provider: "projects/734798842681/locations/global/workloadIdentityPools/my-pool/providers/gh-provider"
-        service_account: "git-cerulean-cloud@cerulean-338116.iam.gserviceaccount.com"
+        workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
+        service_account: ${{ inputs.environment == 'test' && 'cerulean-test-deploy' || 'git-cerulean-cloud' }}@cerulean-338116.iam.gserviceaccount.com
 
     - name: Configure AWS credentials
       uses: aws-actions/configure-aws-credentials@v4
@@ -100,7 +100,8 @@ runs:
         pulumi-version: ${{ inputs.pulumi-version }}
         command: up
         stack-name: ${{ inputs.environment }}
-        refresh: true
+        # SQL user and database refresh would require access across all stages.
+        refresh: ${{ inputs.environment != 'test' }}
         diff: true
         comment-on-summary: true
 
@@ -155,8 +156,8 @@ runs:
       if: steps.pulumi.outputs.cloud_run_tipg_staff_url != ''
       uses: google-github-actions/auth@v2
       with:
-        workload_identity_provider: "projects/734798842681/locations/global/workloadIdentityPools/my-pool/providers/gh-provider"
-        service_account: "git-cerulean-cloud@cerulean-338116.iam.gserviceaccount.com"
+        workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
+        service_account: ${{ inputs.environment == 'test' && 'cerulean-test-deploy' || 'git-cerulean-cloud' }}@cerulean-338116.iam.gserviceaccount.com
         token_format: id_token
         id_token_audience: ${{ steps.pulumi.outputs.cloud_run_tipg_staff_url }}
         create_credentials_file: false

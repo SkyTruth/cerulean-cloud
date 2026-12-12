@@ -9,10 +9,10 @@ from pulumi_gcp import (
     cloudfunctionsv2,
     cloudrun,
     cloudtasks,
-    projects,
     serviceaccount,
     storage,
 )
+from ci_access import function_build, runtime_access
 from utils import construct_name, pulumi_create_zip
 from vpc_connector import vpc_connector
 
@@ -78,21 +78,19 @@ cloud_function_service_account = serviceaccount.Account(
     account_id=f"{stack}-cf-sr",
     display_name="Service Account for cloud function.",
 )
-cloud_function_service_account_iam = projects.IAMMember(
-    construct_name("cf-sr-iam"),
-    project=pulumi.Config("gcp").require("project"),
-    role="projects/cerulean-338116/roles/cloudfunctionscenerelevancyrole",
-    member=cloud_function_service_account.email.apply(
-        lambda email: f"serviceAccount:{email}"
-    ),
-)
-
 apikey = {
     "key": "API_KEY",
     "secret": pulumi.Config("cerulean-cloud").require("keyname"),
     "version": "latest",
     "project_id": pulumi.Config("gcp").require("project"),
 }
+
+runtime_grants = runtime_access(
+    cloud_function_service_account,
+    {"cf-sr-iam": "projects/cerulean-338116/roles/cloudfunctionscenerelevancyrole"},
+    secrets=[("sr-api", apikey["secret"])],
+    queues=[("sr-orchestrator", queue)],
+)
 
 # Create the Cloud Function (Gen2)
 fxn = cloudfunctionsv2.Function(
@@ -101,6 +99,7 @@ fxn = cloudfunctionsv2.Function(
     location=pulumi.Config("gcp").require("region"),
     description="Cloud Function for Scene Relevancy",
     build_config={
+        **function_build(),
         "runtime": "python311",
         "entry_point": "main",
         "source": {
@@ -118,7 +117,7 @@ fxn = cloudfunctionsv2.Function(
         "vpc_connector": vpc_connector.id,
     },
     opts=pulumi.ResourceOptions(
-        depends_on=[cloud_function_service_account_iam],
+        depends_on=runtime_grants,
     ),
 )
 
