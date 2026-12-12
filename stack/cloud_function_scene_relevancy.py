@@ -52,7 +52,7 @@ config_values = {
     "QUEUE": queue.name,
     "ORCHESTRATOR_URL": cloud_run_orchestrator.default.statuses[0].url,
     "FUNCTIONNAME": function_name,
-    "IS_DRY_RUN": pulumi.Config("cerulean-cloud").require("dryrun_relevancy"),
+    "IS_DRY_RUN": database.dry_run("dryrun_relevancy"),
 }
 
 # The Cloud Function source code itself needs to be zipped up into an

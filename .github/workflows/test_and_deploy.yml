@@ -7,6 +7,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      isolated_database:
+        description: Force a fresh TEST snapshot (automatic for migration branches)
+        type: boolean
+        default: false
 
 permissions:
   id-token: write
@@ -29,7 +34,7 @@ jobs:
         id: pip-cache
         run: |
           python -m pip install pip --upgrade
-          echo "PIP_CACHE_DIR=$(python -m pip cache dir)" >> $GITHUB_ENV
+          echo "PIP_CACHE_DIR=$(python -m pip cache dir)" >> "$GITHUB_ENV"
 
       - name: Cache pip
         uses: actions/cache@v4
@@ -58,6 +63,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y "postgresql-${postgres_major}-postgis-3"
           test -f "$(pg_config --sharedir)/extension/postgis.control"
+          # Use the client tools matching the pytest-postgresql server.
+          pg_bindir="$(pg_config --bindir)"
+          test -x "$pg_bindir/pg_dump" && test -x "$pg_bindir/pg_restore"
+          echo "$pg_bindir" >> "$GITHUB_PATH"
 
       - name: Run pytest
         run: python -m pytest --disable-pytest-warnings --deselect test/test_cerulean_cloud/test_database_client.py
@@ -128,6 +137,29 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - id: database
+        name: Select TEST database
+        env:
+          FORCE_ISOLATION: ${{ inputs.isolated_database }}
+        run: |
+          # Comparing trees needs only the two tips, even on an old branch.
+          git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+          python3 -m scripts.branch_db.select_database
+
+      - name: Check TEST selection before deployment
+        env:
+          SELECTED: ${{ steps.database.outputs.name }}
+          BUCKET: ${{ vars.TEST_SNAPSHOT_BUCKET }}
+          PASSWORD: ${{ secrets.TEST_BRANCH_PASSWORD }}
+        run: |
+          if [[ "$SELECTED" != shared ]]; then
+            [[ "$SELECTED" == "ceru_test_${GITHUB_RUN_ID}_${GITHUB_RUN_ATTEMPT}" ]]
+            if [[ -z "$BUCKET" || -z "$PASSWORD" ]]; then
+              echo '::error::Configure isolated TEST using docs/test_database_snapshots.md'
+              exit 1
+            fi
+          fi
+
       - id: configure-docker
         name: Configure Docker
         uses: ./.github/actions/configure-docker
@@ -137,6 +169,9 @@ jobs:
         uses: ./.github/actions/deploy_infrastructure
         with:
           environment: test
+          test-branch-database: ${{ steps.database.outputs.name != 'shared' && steps.database.outputs.name || '' }}
+          test-branch-password: ${{ secrets.TEST_BRANCH_PASSWORD }}
+          test-snapshot-bucket: ${{ vars.TEST_SNAPSHOT_BUCKET }}
           pulumi-version: 3.121.0
           pulumi-stack-passphrase: test
           infer-gpus: '1'
@@ -147,7 +182,7 @@ jobs:
     environment: staging
     concurrency: staging
     needs: [tests]
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -170,7 +205,7 @@ jobs:
     environment: prod20240903
     concurrency: prod20240903
     needs: [tests]
-    if: startsWith(github.event.ref, 'refs/tags')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

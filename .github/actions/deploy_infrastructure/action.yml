@@ -19,6 +19,15 @@ inputs:
     description: |-
       The passphrahse to encrypt secrets in the Pulumi stack
     required: true
+  test-branch-database:
+    description: Fresh TEST database name, empty for normal deploys
+    default: ''
+  test-branch-password:
+    description: Login for isolated TEST databases only
+    default: ''
+  test-snapshot-bucket:
+    description: Private bucket of sanitized archives
+    default: ''
   infer-gpus:
     description: Max L4 inference instances. Use 0 for CPU inference.
     default: '0'
@@ -36,7 +45,7 @@ runs:
       shell: bash
       run: |
         python -m pip install pip --upgrade
-        echo "PIP_CACHE_DIR=$(python -m pip cache dir)" >> $GITHUB_ENV
+        echo "PIP_CACHE_DIR=$(python -m pip cache dir)" >> "$GITHUB_ENV"
 
     - name: Cache pip
       uses: actions/cache@v4
@@ -79,6 +88,25 @@ runs:
         command: up
         stack-name: ${{ inputs.environment }}
 
+    - name: Connect to existing TEST instance
+      if: inputs.environment == 'test' && inputs.test-branch-database != ''
+      uses: ./.github/actions/branch_db_tools
+      env:
+        PULUMI_CONFIG_PASSPHRASE: ${{ inputs.pulumi-stack-passphrase }}
+
+    - name: Restore, migrate and validate isolated TEST before switching services
+      if: inputs.environment == 'test' && inputs.test-branch-database != ''
+      shell: bash
+      env:
+        PULUMI_CONFIG_PASSPHRASE: ${{ inputs.pulumi-stack-passphrase }}
+        TEST_BRANCH_DATABASE: ${{ inputs.test-branch-database }}
+        TEST_BRANCH_PASSWORD: ${{ inputs.test-branch-password }}
+        TEST_SNAPSHOT_BUCKET: ${{ inputs.test-snapshot-bucket }}
+      run: |
+        set -euo pipefail
+        pip install -r requirements.txt
+        python -m scripts.branch_db.deploy prepare
+
     # Copy shared database_client.py files
     - name: Copy Shared File
       shell: bash
@@ -96,6 +124,8 @@ runs:
       env:
         PULUMI_CONFIG_PASSPHRASE: ${{ inputs.pulumi-stack-passphrase }}
         MODEL: ${{ steps.pulumi-images.outputs.model }}
+        TEST_BRANCH_DATABASE: ${{ inputs.test-branch-database }}
+        TEST_BRANCH_PASSWORD: ${{ inputs.test-branch-password }}
       with:
         pulumi-version: ${{ inputs.pulumi-version }}
         command: up
@@ -105,11 +135,13 @@ runs:
         comment-on-summary: true
 
     - name: Start Google Cloud SQL Proxy
+      if: inputs.test-branch-database == ''
       uses: wagnerpereira/gce-cloudsql-proxy-action@v2
       with:
         instance: ${{ steps.pulumi.outputs.database_instance_name }}
 
     - name: Run database migrations
+      if: inputs.test-branch-database == ''
       shell: bash
       env:
         DB_URL: ${{ steps.pulumi.outputs.database_url_alembic }}
@@ -179,3 +211,12 @@ runs:
         ids = {c["id"] for c in json.load(sys.stdin)["collections"]}
         diff = ids ^ {f"public.{t}" for t in STAFF_TABLES}
         sys.exit(f"Unexpected staff catalog: {diff}" if diff else 0)'
+
+    - name: Retire previously served TEST databases after successful rollout
+      if: inputs.environment == 'test' && inputs.test-snapshot-bucket != ''
+      shell: bash
+      env:
+        PULUMI_CONFIG_PASSPHRASE: ${{ inputs.pulumi-stack-passphrase }}
+        TEST_BRANCH_DATABASE: ${{ inputs.test-branch-database }}
+        TEST_INSTANCE: ${{ steps.pulumi.outputs.database_instance_name }}
+      run: python -m scripts.branch_db.deploy retire

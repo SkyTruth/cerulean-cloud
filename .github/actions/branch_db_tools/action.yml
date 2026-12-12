@@ -1,0 +1,52 @@
+name: Connect to snapshot databases
+description: PostgreSQL 18 client tools and a loopback-only Cloud SQL Auth Proxy
+inputs:
+  source:
+    description: Protected snapshot source connection name on port 5433.
+    default: ''
+    required: false
+  staging:
+    description: Protected STAGING destination on port 5434. With both inputs empty use TEST only.
+    default: ''
+    required: false
+runs:
+  using: composite
+  steps:
+    - name: Install PostgreSQL client
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [[ ! -x /usr/lib/postgresql/18/bin/pg_restore ]]; then
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-18
+        fi
+        echo '/usr/lib/postgresql/18/bin' >> "$GITHUB_PATH"
+
+    - name: Connect
+      shell: bash
+      env:
+        SOURCE: ${{ inputs.source }}
+        STAGING: ${{ inputs.staging }}
+      run: |
+        set -euo pipefail
+        connect_proxy() {
+          local instance="$1" port="$2"
+          docker run --detach --rm --network host --user "$(id -u):$(id -g)" \
+            --volume "$GOOGLE_APPLICATION_CREDENTIALS:/adc.json:ro" \
+            us-docker.pkg.dev/cloudsql-proxy/cloud-sql-proxy:2.28.2 \
+            --credentials-file=/adc.json --address=127.0.0.1 --port="$port" "$instance"
+          timeout 60 bash -c 'until pg_isready -q -h 127.0.0.1 -p "$1"; do sleep 1; done' _ "$port"
+        }
+        if [[ -n "$SOURCE" ]]; then
+          [[ "$SOURCE" =~ ^cerulean-338116:europe-west1:cerulean-cloud-prod20240903-database-instance-[a-z0-9-]+$ ]]
+          connect_proxy "$SOURCE" 5433
+        fi
+        if [[ -n "$STAGING" ]]; then
+          [[ "$STAGING" =~ ^cerulean-338116:europe-west1:cerulean-cloud-staging-database-instance-[a-z0-9-]+$ ]]
+          connect_proxy "$STAGING" 5434
+        elif [[ -z "$SOURCE" ]]; then
+          instance="$(pulumi stack output database_instance_name --stack test)"
+          [[ "$instance" =~ ^cerulean-338116:europe-west1:cerulean-cloud-test-database-instance-[a-z0-9-]+$ ]]
+          echo "TEST_INSTANCE=$instance" >> "$GITHUB_ENV"
+          connect_proxy "$instance" 5433
+        fi

@@ -1,0 +1,76 @@
+name: Refresh sanitized STAGING
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Prepare a candidate, promote it during maintenance, or delete the offline predecessor
+        type: choice
+        required: true
+        options:
+          - prepare
+          - promote
+          - remove-retired
+  schedule:
+    - cron: '17 3 1 * *'
+
+permissions:
+  contents: read
+  id-token: write
+
+# Serialize the single candidate slot without blocking regular main deploys
+# during a long copy. Only the switch must also exclude ordinary deployments.
+concurrency: refresh-staging-database
+jobs:
+  refresh:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || vars.ENABLE_MONTHLY_STAGING_PREPARE == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    environment: staging-refresh
+    concurrency: ${{ inputs.action == 'promote' && 'staging' || 'staging-copy' }}
+    env:
+      ACTION: ${{ inputs.action || 'prepare' }}
+      STAGING_REFRESH_INSTANCE: ${{ vars.STAGING_REFRESH_INSTANCE }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Check targets and install dependencies
+        env:
+          SOURCE: ${{ vars.SNAPSHOT_SOURCE_INSTANCE }}
+        run: |
+          set -euo pipefail
+          [[ -n "$STAGING_REFRESH_INSTANCE" ]]
+          if [[ "$ACTION" == prepare ]]; then
+            [[ -n "$SOURCE" ]]
+          fi
+          if [[ "$ACTION" == promote ]]; then
+            python -m pip install -r requirements.txt
+          else
+            python -m pip install psycopg2-binary google-cloud-storage
+          fi
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.SNAPSHOT_WIF_PROVIDER }}
+          service_account: ${{ vars.SNAPSHOT_SERVICE_ACCOUNT }}
+      - uses: ./.github/actions/branch_db_tools
+        with:
+          source: ${{ env.ACTION == 'prepare' && vars.SNAPSHOT_SOURCE_INSTANCE || '' }}
+          staging: ${{ vars.STAGING_REFRESH_INSTANCE }}
+      - name: Stream sanitized full history into a new candidate
+        if: env.ACTION == 'prepare'
+        env:
+          SNAPSHOT_READER_PASSWORD: ${{ secrets.SNAPSHOT_READER_PASSWORD }}
+          STAGING_REFRESH_PASSWORD: ${{ secrets.STAGING_REFRESH_PASSWORD }}
+          APPROVED_SCHEMA_SHA256: ${{ vars.APPROVED_SCHEMA_SHA256 }}
+        run: python -m scripts.branch_db.staging prepare
+      - name: Run the selected STAGING maintenance operation
+        if: github.event_name == 'workflow_dispatch' && env.ACTION != 'prepare'
+        env:
+          STAGING_REFRESH_PASSWORD: ${{ secrets.STAGING_REFRESH_PASSWORD }}
+        run: python -m scripts.branch_db.staging "$ACTION"

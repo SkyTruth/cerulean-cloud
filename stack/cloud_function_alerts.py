@@ -4,6 +4,7 @@ import time
 
 import cloud_function_asa
 import cloud_run_tipg
+import database
 import pulumi
 import pulumi_gcp as gcp
 from utils import construct_name, pulumi_create_zip
@@ -74,7 +75,7 @@ fxn = gcp.cloudfunctionsv2.Function(
         environment_variables={
             "GCP_PROJECT": gcp.config.project,
             "TIPG_URL": cloud_run_tipg.default.statuses[0].url,
-            "IS_DRY_RUN": pulumi.Config("cerulean-cloud").require("dryrun_alerts"),
+            "IS_DRY_RUN": database.dry_run("dryrun_alerts"),
             "ASA_SCHEDULER_JOB": pulumi.Output.all(
                 cloud_function_asa.scheduler_job.project,
                 cloud_function_asa.scheduler_job.region,
@@ -120,6 +121,7 @@ job = gcp.cloudscheduler.Job(
     description="Run test daily",
     schedule="0 8 * * *",  # 8 AM
     time_zone="America/New_York",
+    paused=True if database.branch_database else None,
     http_target=http_target,
     opts=pulumi.ResourceOptions(replace_on_changes=["schedule"]),
 )
@@ -138,6 +140,7 @@ asa_batch_check = gcp.cloudscheduler.Job(
     description="Alert in Slack when the ASA daily batch failed",
     schedule="45 9 * * *",
     time_zone="Etc/UTC",
+    paused=True if database.branch_database else None,
     http_target=gcp.cloudscheduler.JobHttpTargetArgs(
         http_method="POST",
         uri=fxn.service_config.uri,

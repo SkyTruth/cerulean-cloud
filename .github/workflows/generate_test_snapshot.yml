@@ -1,0 +1,59 @@
+name: Generate TEST Database Snapshot
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["Test and Deploy"]
+    types: [completed]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency: generate-test-database-snapshot
+jobs:
+  snapshot:
+    # The only non-main push trigger of Test and Deploy is a release tag.
+    # Never run code from the triggering workflow or consume its artifacts.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || vars.TEST_SNAPSHOT_BUCKET != '') &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch != 'main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: production-snapshot
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Prepare ephemeral PostGIS builder
+        run: |
+          set -euo pipefail
+          python -m pip install psycopg2-binary google-cloud-storage
+          docker build -t snapshot-builder - < Dockerfile
+          password="$(openssl rand -hex 32)"
+          echo "::add-mask::$password"
+          echo "SCRATCH_PASSWORD=$password" >> "$GITHUB_ENV"
+          docker run --detach --rm --name scratch --publish 127.0.0.1:55432:5432 \
+            -e POSTGRES_DB=snapshot_build -e POSTGRES_PASSWORD="$password" snapshot-builder postgres
+          timeout 90 bash -c 'until docker exec scratch pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; done'
+          docker exec scratch psql -U postgres -d snapshot_build -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION postgis'
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.SNAPSHOT_WIF_PROVIDER }}
+          service_account: ${{ vars.SNAPSHOT_SERVICE_ACCOUNT }}
+      - uses: ./.github/actions/branch_db_tools
+        with:
+          source: ${{ vars.SNAPSHOT_SOURCE_INSTANCE }}
+      - name: Validate and publish sanitized data
+        env:
+          SNAPSHOT_READER_PASSWORD: ${{ secrets.SNAPSHOT_READER_PASSWORD }}
+          APPROVED_SCHEMA_SHA256: ${{ vars.APPROVED_SCHEMA_SHA256 }}
+          TEST_SNAPSHOT_BUCKET: ${{ vars.TEST_SNAPSHOT_BUCKET }}
+        run: python -m scripts.branch_db.snapshot

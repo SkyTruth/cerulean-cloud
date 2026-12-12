@@ -224,13 +224,26 @@ psql ${database_url_alembic}
 
 ### Migrations
 
+For a migration branch, dispatch **Test and Deploy** on that branch. The workflow restores a
+sanitized sample of up to 1,000 PROD orchestrator runs and related data into a fresh
+database on the TEST instance, upgrades it and validates
+the result before routing TEST services to it. The **isolated_database** checkbox also
+requests this path for branches without migration changes. See [TEST database snapshots](docs/test_database_snapshots.md)
+for one-time setup, data coverage, cleanup and recovery. Never point a branch migration at
+the shared TEST connection above.
+
+Pushes to main migrate the existing STAGING database. The separate
+[Refresh sanitized STAGING workflow](docs/test_database_snapshots.md#refresh-staging)
+loads full observation history into a replacement database and requires an explicit
+promotion. Existing raw copies need a maintenance window for the initial switch.
+
 We are using [alembic](https://alembic.sqlalchemy.org/en/latest/tutorial.html) to run migration in our database. You can create a new revision using:
 ```sh
 alembic revision -m "Add new table"
 ```
 And apply this revision with:
 ```sh
-# Ensure you have access to your database and have setup DB_URL environment variable with the connection string above
+# For branch migrations, set DB_URL to a disposable local PostGIS database.
 alembic upgrade head
 ```
 

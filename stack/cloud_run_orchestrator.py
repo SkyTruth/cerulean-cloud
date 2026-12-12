@@ -11,7 +11,7 @@ import git
 import pulumi
 import pulumi_gcp as gcp
 import titiler_sentinel
-from database import instance, sql_instance_url_with_asyncpg
+from database import dry_run, instance, sql_instance_url_with_asyncpg
 from utils import construct_name
 
 stack = pulumi.get_stack()
@@ -171,7 +171,7 @@ default = gcp.cloudrun.Service(
                         ),
                         gcp.cloudrun.ServiceTemplateSpecContainerEnvArgs(
                             name="ASA_IS_DRY_RUN",
-                            value=pulumi.Config("cerulean-cloud").require("dryrun_asa"),
+                            value=dry_run("dryrun_asa"),
                         ),
                         gcp.cloudrun.ServiceTemplateSpecContainerEnvArgs(
                             name="FUNCTION_URL",

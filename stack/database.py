@@ -1,7 +1,10 @@
 """database configurations"""
 
+import os
+
 import pulumi
 import pulumi_gcp as gcp
+from branch_database import BRANCH_ROLE, check_target
 from utils import construct_name
 
 # See versions at https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/sql_database_instance#database_version
@@ -75,35 +78,52 @@ database = gcp.sql.Database(
     opts=pulumi.ResourceOptions(depends_on=[users]),
 )
 
+# The Pulumi-managed shared database and login always retain their original names.
+# Branch databases are prepared outside Pulumi before any service is switched.
+branch_database = os.environ.get("TEST_BRANCH_DATABASE")
+runtime_database = branch_database or db_name
+runtime_user = db_name
+runtime_password = pulumi.Config("db").require_secret("db-password")
+if branch_database:
+    password = os.environ.get("TEST_BRANCH_PASSWORD", "")
+    check_target(pulumi.get_stack(), branch_database, password)
+    runtime_user = BRANCH_ROLE
+    runtime_password = pulumi.Output.secret(password)
+
+
+def dry_run(key):
+    return "True" if branch_database else pulumi.Config("cerulean-cloud").require(key)
+
+
 sql_instance_url_with_asyncpg = pulumi.Output.concat(
     "postgresql+asyncpg://",
-    db_name,
+    runtime_user,
     ":",
-    pulumi.Config("db").require_secret("db-password"),
+    runtime_password,
     "@/",
-    db_name,
+    runtime_database,
     "?host=/cloudsql/",
     instance.connection_name,
 )
 sql_instance_url = pulumi.Output.concat(
     "postgresql://",
-    db_name,
+    runtime_user,
     ":",
-    pulumi.Config("db").require_secret("db-password"),
+    runtime_password,
     "@/",
-    db_name,
+    runtime_database,
     "?host=/cloudsql/",
     instance.connection_name,
 )
 sql_instance_url_alembic = pulumi.Output.concat(
     "postgresql://",
-    db_name,
+    runtime_user,
     ":",
-    pulumi.Config("db").require_secret("db-password"),
+    runtime_password,
     "@",
     "127.0.0.1",
     "/",
-    db_name,
+    runtime_database,
 )
 
 private_ip = instance.ip_addresses.apply(
@@ -112,21 +132,21 @@ private_ip = instance.ip_addresses.apply(
 
 sql_instance_url_with_ip = pulumi.Output.concat(
     "postgresql://",
-    db_name,
+    runtime_user,
     ":",
-    pulumi.Config("db").require_secret("db-password"),
+    runtime_password,
     "@",
     private_ip,
     ":5432/",
-    db_name,
+    runtime_database,
 )
 sql_instance_url_with_ip_asyncpg = pulumi.Output.concat(
     "postgresql+asyncpg://",
-    db_name,
+    runtime_user,
     ":",
-    pulumi.Config("db").require_secret("db-password"),
+    runtime_password,
     "@",
     private_ip,
     ":5432/",
-    db_name,
+    runtime_database,
 )
