@@ -112,6 +112,11 @@ async function check(browser) {
   await page.goto("https://explorer.test/v2")
   const quick = page.locator("#quickstart .lab")
   await waitForRun(quick)
+  const warning = "DRAFT, DO NOT USE"
+  assert((await page.title()).startsWith(warning))
+  assert.equal(await page.getAttribute('meta[name="robots"]', "content"), "noindex, nofollow")
+  assert.deepEqual(await page.locator(".draft-banner").allInnerTexts(), [warning, warning])
+  assert((await page.innerText("#interpretation")).includes(warning))
   // The standalone guide should load its typeface offline and follow the same theme as Cerulean.
   await page.evaluate(() => document.fonts.ready)
   assert.match(await page.locator("body").evaluate((el) => getComputedStyle(el).fontFamily), /^Roboto/)
@@ -363,13 +368,19 @@ return data`)
   await page.waitForFunction(() => document.querySelector("#search").value === "verified_source_count")
   assert.equal(await page.locator("#dictionary tr").count(), 1)
   await page.click("#dictionary button")
-  await page.waitForFunction(
-    () => Math.abs(document.querySelector("#quickstart .lab").getBoundingClientRect().top) < 150,
-  )
+  // Sticky notices must leave the targeted editor visible after navigation.
+  const checkTarget = (selector) =>
+    page.waitForFunction((selector) => {
+      const top = document.querySelector(selector).getBoundingClientRect().top
+      const header = document.querySelector("header").getBoundingClientRect()
+      return top >= header.bottom && top < innerHeight / 2
+    }, selector)
+  await checkTarget("#quickstart .lab")
 
   await page.emulateMedia({ colorScheme: "dark" })
   await page.goto("https://explorer.test/#example-batch")
   await page.waitForSelector('#scenes .lab[data-active="batch"][data-state="complete"]')
+  await checkTarget("#scenes .lab")
   assert.equal(await page.locator("article .lab").count(), 12)
   if (await page.locator("#enable").count()) {
     await page.click("#retired summary")
@@ -383,6 +394,8 @@ return data`)
   for (const width of [320, 375, 655, 656, 728, 960, 1440, 1600]) {
     await page.setViewportSize({ width, height: 800 })
     assert.equal(await logo.count(), 1, "one visible Cerulean logo at " + width)
+    const notice = await page.locator("header .draft-banner").boundingBox()
+    assert(notice.y >= 0 && notice.y + notice.height < 150, "visible draft warning at " + width)
     if (width >= 960) {
       const bounds = await map.boundingBox()
       assert(Math.abs(bounds.width - bounds.height) <= 1, "square result map at " + width)
@@ -396,6 +409,7 @@ return data`)
   await page.click("#drawer")
   await page.click('#contents a[href="#quickstart"]')
   assert.equal(await page.getAttribute("#drawer", "aria-expanded"), "false")
+  await checkTarget("#quickstart")
   await ui(quick, "modes").getByText("Live API").click()
   await boxes.check()
   assert.match(await editor.inputValue(), /"bbox-only": true/)

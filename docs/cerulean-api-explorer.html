@@ -3,11 +3,12 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
     <meta
       name="description"
-      content="Explore SkyTruth Cerulean detections and candidate sources. Run editable API examples against fictional data or the public service."
+      content="DRAFT, DO NOT USE. This Cerulean API guide is for review and testing only. Do not use it for integrations or automated requests."
     />
-    <title>Cerulean API v2 · Documentation</title>
+    <title>DRAFT, DO NOT USE · Cerulean API v2 · Documentation</title>
     <link rel="icon" href="data:image/png;base64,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" />
     <style>
       /* Roboto Latin, @fontsource/roboto 5.2.10. Bundled for offline use.
@@ -154,7 +155,9 @@
         --labels: #263e41;
         --aoi: #5d5dee;
         --mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
-        --header: 76px;
+        --mast: 76px;
+        --draft-height: 48px;
+        --header: calc(var(--mast) + var(--draft-height));
         --gap: clamp(32px, 4.6vw, 74px);
         --rail: 226px;
         --pad: clamp(24px, 3.8vw, 68px);
@@ -180,7 +183,7 @@
         scroll-padding-top: calc(var(--header) + 25px);
       }
       body {
-        --shrink: calc((var(--header) - 54px) * var(--collapse, 0));
+        --shrink: calc((var(--mast) - 54px) * var(--collapse, 0));
         margin: 0;
         background: var(--surface);
         color: var(--text);
@@ -406,10 +409,28 @@
         padding: 0 var(--pad);
       }
       .mast {
-        height: var(--header);
+        height: var(--mast);
         padding-top: var(--shrink);
         gap: clamp(20px, 2.6vw, 44px);
         white-space: nowrap;
+      }
+      .draft-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        height: var(--draft-height);
+        background: #b51e26;
+        color: white;
+        font-size: clamp(18px, 3vw, 24px);
+        font-weight: 700;
+        letter-spacing: 0.06em;
+      }
+      .draft-banner::before,
+      .draft-banner::after {
+        content: "";
+        width: min(12vw, 144px);
+        height: 100%;
+        background: repeating-linear-gradient(-55deg, #fff3 0 9px, transparent 9px 18px);
       }
       header a,
       #contents a,
@@ -1570,7 +1591,8 @@
       @media (max-width: 655px) {
         :root {
           --pad: 18px;
-          --header: 56px;
+          --mast: 56px;
+          --draft-height: 40px;
         }
         body {
           font-size: 15px;
@@ -1966,6 +1988,7 @@
             /></svg
         ></a>
       </div>
+      <div class="draft-banner" role="note">DRAFT, DO NOT USE</div>
       <div id="progress"></div>
     </header>
     <dialog id="finder" aria-label="Search documentation">
@@ -2024,6 +2047,7 @@
               <div class="eyebrow">API documentation <span>v2 preview</span></div>
               <h1>Cerulean API</h1>
               <p class="lead">
+                <strong>Draft for review and testing only.</strong>
                 Search satellite detections of possible oil slicks, examine candidate sources and download the
                 evidence behind each result.
               </p>
@@ -2791,6 +2815,9 @@
               <div>
                 <strong>For agents and investigators</strong>
                 <p>
+                  <strong>DRAFT, DO NOT USE. Do not run automated requests or cite results from this guide.</strong>
+                </p>
+                <p>
                   Start with the <a href="https://github.com/SkyTruth/cerulean-cloud/blob/f60dddb9e3fbae3f6d2f94e4fd3689a5768db16b/docs/agent-skills/cerulean-investigation/SKILL.md">cerulean-investigation skill</a>
                   for v2. It covers query selection, completeness checks, source attribution and reporting.
                   Agents should read the <a href="https://raw.githubusercontent.com/SkyTruth/cerulean-cloud/f60dddb9e3fbae3f6d2f94e4fd3689a5768db16b/docs/agent-skills/cerulean-investigation/SKILL.md">Markdown instructions</a>
@@ -2829,6 +2856,7 @@
         <footer><span>SkyTruth · Cerulean API v2</span><a href="#overview">Back to top ↑</a></footer>
       </main>
     </div>
+    <div class="draft-banner" role="note">DRAFT, DO NOT USE</div>
     <template id="workbench">
       <div class="example-head">
         <div class="choices" data-ui="choices" aria-label="Examples"></div>
