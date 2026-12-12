@@ -76,13 +76,34 @@ def _assert_tipg_revision_uses_image_digest(patch, digest):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
 
-        def check_template(template):
+        def settings_for(template):
             assert template["spec"]["containers"][0]["image"] == pinned_image
+            envs = template["spec"]["containers"][0]["envs"]
+            return {env["name"]: env["value"] for env in envs}
+
+        def check_template(template):
+            settings = settings_for(template)
+            assert json.loads(settings["TIPG_DB_SCHEMAS"]) == ["public", "api"]
+            contract = (
+                root
+                / "docs/agent-skills/cerulean-investigation-maintenance/expected_contract.json"
+            )
+            collections = json.loads(settings["TIPG_DB_TABLES"]) + json.loads(
+                settings["TIPG_DB_FUNCTIONS"]
+            )
+            assert (
+                sorted(collections) == json.loads(contract.read_text())["collections"]
+            )
+            config = json.loads(settings["TIPG_TABLE_CONFIG"])
+            for name in ("api_curated_slicks", "api_source_associations"):
+                assert config[name] == {
+                    "pk": "id",
+                    "geomcol": "geometry",
+                    "datetimecol": "slick_timestamp",
+                }
 
         def check_staff(template):
-            check_template(template)
-            envs = template["spec"]["containers"][0]["envs"]
-            settings = {env["name"]: env["value"] for env in envs}
+            settings = settings_for(template)
             tables = [f"public.{table}" for table in STAFF_TABLES]
             assert settings["TIPG_DB_TABLES"] == json.dumps(tables)
             assert settings["TIPG_DB_FUNCTIONS"] == "[]"

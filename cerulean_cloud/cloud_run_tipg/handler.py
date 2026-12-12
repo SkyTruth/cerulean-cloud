@@ -12,12 +12,13 @@ Make sure to set in your environment:
 
 import logging
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, List, Optional
 
 import jinja2
 import pydantic_settings
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from mangum import Mangum
 from starlette.middleware.cors import CORSMiddleware
@@ -112,9 +113,47 @@ templates = Jinja2Templates(directory="cerulean_cloud/cloud_run_tipg/templates/"
 templates.env.loader = jinja2.ChoiceLoader(templates_location)
 app.state.guide_templates = templates
 
+_curated_request = ContextVar("curated_request", default=False)
+
+
+async def _collection_access(request: Request):
+    """Scope the restricted role to v2, including tiles and single items."""
+    if not request.path_params.get("collectionId", "").startswith("api."):
+        yield
+        return
+    if "mmsi_or_structure_id" in request.query_params:
+        raise HTTPException(
+            422,
+            "Use source_type=VESSEL or INFRA with source_ext_id on api.source_associations.",
+        )
+    token = _curated_request.set(True)
+    try:
+        yield
+    finally:
+        _curated_request.reset(token)
+
+
+async def _setup_connection(conn):
+    if _curated_request.get():
+        # SET ROLE does not apply login defaults. Let the planner start at a
+        # specific source instead of computing every slick before the join.
+        await conn.execute("""
+            SET ROLE cerulean_api_reader;
+            SET default_transaction_read_only = on;
+            SET statement_timeout = '10s';
+            SET from_collapse_limit = 20;
+            SET join_collapse_limit = 20;
+        """)
+
+
+async def _reset_connection(conn):
+    # PostgreSQL's RESET ALL omits the role. Restore it in the same round trip.
+    await conn.execute("RESET ROLE; " + conn.get_reset_query())
+
+
 # Register endpoints.
 endpoints = Endpoints(title=settings.name, templates=templates)
-app.include_router(endpoints.router)
+app.include_router(endpoints.router, dependencies=[Depends(_collection_access)])
 app.include_router(agent_docs_router)
 app.add_middleware(AgentDiscoveryMiddleware)
 
@@ -160,6 +199,8 @@ async def _initialize_db(app: FastAPI):
         app,
         settings=postgres_settings,
         schemas=db_settings.schemas,
+        setup=_setup_connection,
+        reset=_reset_connection,
     )
     await register_collection_catalog(app, db_settings=db_settings)
 

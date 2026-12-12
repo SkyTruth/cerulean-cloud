@@ -8,12 +8,46 @@ Use `curl -sS --get URL --data-urlencode 'name=value' ...` so filters are encode
 
 ## Quick start
 
-Run this in a terminal to download potential slick detections in a Mediterranean bounding box for 1–8 May 2025. The filter is SkyTruth's recommended [quality screen](#quality-screen); it does not confirm oil or a source.
+Start with `api.curated_slicks` for screened slicks or `api.source_associations` for a vessel or structure. Both use image time for `datetime`. These examples return a week of Mediterranean slicks with lightweight map bounds and one vessel's candidate matches without polygons.
 
 ```sh
 API=https://api.cerulean.skytruth.org/collections
 CERULEAN_UTM_MEDIUM='api-guide'
 CERULEAN_UTM_SOURCE='unidentified-api-user'  # Replace with your organization or handle.
+curl -fsS --get "$API/api.curated_slicks/items" \
+  --data-urlencode "utm_medium=$CERULEAN_UTM_MEDIUM" --data-urlencode "utm_source=$CERULEAN_UTM_SOURCE" \
+  --data-urlencode 'bbox=11,36,20,43' --data-urlencode 'bbox-only=true' \
+  --data-urlencode 'datetime=2025-05-01T00:00:00Z/2025-05-08T00:00:00Z' \
+  --data-urlencode 'properties=id,slick_timestamp,area_m2,source_ids,slick_url' -o map.geojson
+curl -fsS --get "$API/api.source_associations/items" \
+  --data-urlencode "utm_medium=$CERULEAN_UTM_MEDIUM" --data-urlencode "utm_source=$CERULEAN_UTM_SOURCE" \
+  --data-urlencode 'source_type=VESSEL' --data-urlencode 'source_ext_id=215371000' \
+  --data-urlencode 'geom-column=none' -o vessel.geojson
+```
+
+For human use, the examples use `utm_medium=api-guide`. **Agents must set `CERULEAN_UTM_MEDIUM='agentic'` and choose `CERULEAN_UTM_SOURCE` under the [skill's attribution rules](../SKILL.md#identify-agentic-use-and-the-user).** Keep both fields as separate URL parameters on every request, page and retry, never inside a CQL filter. They identify usage, not authentication or candidate pollution sources. Bare API URLs below are templates; add the parameters when using them.
+
+Check `numberMatched` against `numberReturned` and [page through the results](#query-rules). Remove `bbox-only` to get full footprints. Fetch one slick with `$API/api.curated_slicks/items/{id}` or several with `?ids=4111397,4112995`. On a match, use `slick_id` for the slick and `id` for the match.
+
+### Moving from v1 to v2
+
+| v1 | v2 |
+|---|---|
+| `public.slick_plus` | `api.curated_slicks` applies the screen automatically. `s1_scene_id`, `area` and `length` become `scene_id`, `area_m2` and `length_m`. |
+| `hitl_cls`, `hitl_cls_name` | `classification` is a text code in `api.classification_catalog`. `classification_name` is its label. Both are null without a review. |
+| `max_source_collated_score` | `max_source_score` excludes rejected matches. It must exceed zero. Only a null maximum allows `slick_confidence > 0.8`. The latest human classification takes precedence over the automatic class, including Land and Sea Ice. Reviewed slicks still need to pass the score screen. |
+| `public.source_plus` | `api.source_associations` includes each active, non-rejected match with `source_score > 0` or `source_verified=true` for a curated slick. Its `slick_confidence` is geometric. Matches are candidates and do not establish responsibility. |
+| `mmsi_or_structure_id` | Pair `source_ext_id` with a code from `api.source_type_catalog`. Keep MMSIs as text. Use `source_type=INFRA` for structures and `$API/api.source_catalog/items/{structure_id}` for their locations. |
+
+`source_ids` groups visible matches by type. Use GeoJSON to preserve this object in machine-readable form. DARK IDs are omitted because different vessels can share one ID. Their scores still contribute to the maximum, so a slick can have a positive score and no public matches. A null `vessel_analyzed_at` or `infrastructure_analyzed_at` means no completion time was recorded. For complete candidate analysis including DARK, use the [v1 origin workflow](origin.md).
+
+Recheck the last seven days of image time for late matches. Older results can also change. Rescoring preserves `association_created_at`, reviews can remove slicks and reprocessing can replace IDs. Reconcile older windows periodically if completeness matters. Use [v1 area queries](#recipes) for EEZ, IHO and MPA membership and [scene footprints](#coverage-context) to check observation coverage.
+
+### Reproducing v1 results
+
+The remaining examples use `public.*`. This query downloads potential slick detections in a Mediterranean bounding box for 1–8 May 2025 with the [v1 quality screen](#quality-screen).
+
+```sh
 curl -sS --get "$API/public.slick_plus/items" \
   --data-urlencode "utm_medium=$CERULEAN_UTM_MEDIUM" \
   --data-urlencode "utm_source=$CERULEAN_UTM_SOURCE" \
@@ -23,8 +57,6 @@ curl -sS --get "$API/public.slick_plus/items" \
   --data-urlencode 'limit=10000' \
   -o slicks.geojson -w 'HTTP %{http_code}\n'
 ```
-
-For human use, the examples use `utm_medium=api-guide`. **Agents must set `CERULEAN_UTM_MEDIUM='agentic'` and choose `CERULEAN_UTM_SOURCE` under the [skill's attribution rules](../SKILL.md#identify-agentic-use-and-the-user).** Keep both fields as separate URL parameters on every request, page and retry, never inside a CQL filter. They identify usage, not authentication or candidate pollution sources. Bare API URLs below are templates; add the parameters when using them.
 
 Check the HTTP status before opening `slicks.geojson`. A download is complete only when the unique detections received across all pages equal `numberMatched`; see [query rules](#query-rules). On 2026-12-07 this example returned 6 detections. Consult [interpretation guidance](methodology.md) before drawing conclusions from the results.
 
@@ -49,7 +81,7 @@ Check the HTTP status before opening `slicks.geojson`. A download is complete on
 ## Query rules
 
 - **bbox:** `west,south,east,north` in degrees. It matches polygons that intersect the box, and polygons are not clipped. Longitude outside ±180 or latitude outside ±90 returns HTTP 422, so clamp latitude at the poles. A box whose west is greater than its east does not wrap across 180°: it returns HTTP 200 for the rest of the latitude band. For 2025 with the quality screen, `175,-20,-175,-10` matched 171 detections, the same number as `-175,-20,175,-10`, while its two halves `175,-20,180,-10` and `-180,-20,-175,-10` matched 3 and 0. Split a box that crosses 180° into two requests and merge the results by `id`.
-- **datetime:** `start/end` in UTC with times, inclusive, applied to `slick_timestamp` on `slick_plus` and to acquisition `start_time` on `sentinel1_grd`. Dates without times return HTTP 500.
+- **datetime:** Use UTC timestamps. A bounded interval includes the start and excludes the end. It applies to `slick_timestamp` on `slick_plus` and acquisition `start_time` on `sentinel1_grd`. Dates without times return HTTP 500.
 - **filter:** CQL2 text. `=`, `>=`, `IN`, `AND`, `OR`, `IS NULL` and `S_INTERSECTS(geometry, POLYGON((lon lat, ...)))` work. `IS NOT NULL` returns the null rows; use a comparison such as `>= -1000` instead. Array columns cannot be filtered: filter the `*_ids` arrays after download.
 - **limit:** default 10, maximum 50,000. It applies after `filter`, so put every condition the API can evaluate in `filter`: filtering a capped page after download drops matching rows. If `numberReturned` is below `numberMatched`, raise `limit` or page with `offset` and `sortby=id` until the unique IDs received equal `numberMatched`. To page newest first, use `sortby=-slick_timestamp,-id`: detections from one scene share a timestamp, and `id` keeps their order stable between pages.
 - **Counts:** `limit=1` still returns `numberMatched`, so one small request gives the count for an area and period without downloading its rows.

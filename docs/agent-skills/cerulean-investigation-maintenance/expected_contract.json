@@ -1,6 +1,11 @@
 {
   "checked_at": "2026-12-07",
   "collections": [
+    "api.classification_catalog",
+    "api.curated_slicks",
+    "api.source_associations",
+    "api.source_catalog",
+    "api.source_type_catalog",
     "public.aoi",
     "public.aoi_eez",
     "public.aoi_iho",

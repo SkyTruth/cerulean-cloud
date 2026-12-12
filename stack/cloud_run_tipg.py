@@ -15,6 +15,16 @@ from utils import construct_name
 config = pulumi.Config()
 stack = pulumi.get_stack()
 
+# Only the public projections belong here. Keep v1 and staff collections separate.
+slick_config = {"pk": "id", "geomcol": "geometry", "datetimecol": "slick_timestamp"}
+api_tables = {
+    "curated_slicks": slick_config,
+    "source_associations": slick_config,
+    "source_catalog": {"pk": "id", "geomcol": "geometry"},
+    "classification_catalog": {"pk": "id"},
+    "source_type_catalog": {"pk": "id"},
+}
+
 # Service account for Cloud SQL access
 cloud_function_service_account = gcp.serviceaccount.Account(
     construct_name("cr-tipg"),
@@ -67,9 +77,19 @@ default = gcp.cloudrun.Service(
                         ),
                         # EditTheDatabase: explicitly opt collections into the public API.
                         gcp.cloudrun.ServiceTemplateSpecContainerEnvArgs(
+                            name="TIPG_DB_SCHEMAS", value=json.dumps(["public", "api"])
+                        ),
+                        gcp.cloudrun.ServiceTemplateSpecContainerEnvArgs(
+                            name="TIPG_TABLE_CONFIG",
+                            value=json.dumps(
+                                {f"api_{k}": v for k, v in api_tables.items()}
+                            ),
+                        ),
+                        gcp.cloudrun.ServiceTemplateSpecContainerEnvArgs(
                             name="TIPG_DB_TABLES",
                             value=json.dumps(
                                 [
+                                    *(f"api.{name}" for name in api_tables),
                                     "public.aoi",
                                     "public.aoi_eez",
                                     "public.aoi_iho",
