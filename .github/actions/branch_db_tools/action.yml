@@ -1,0 +1,57 @@
+name: Connect to snapshot databases
+description: Install PostgreSQL 18 tools and open only the required loopback proxies.
+inputs:
+  operation:
+    description: Database maintenance or isolated TEST operation
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      if: inputs.operation != 'isolate'
+      with: {python-version: '3.11'}
+    - shell: bash
+      run: |
+        set -euo pipefail
+        pip install 'psycopg[binary]>=3,<4' google-cloud-storage
+        if [[ ! -x /usr/lib/postgresql/18/bin/pg_restore ]]; then
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-18
+        fi
+        echo '/usr/lib/postgresql/18/bin' >> "$GITHUB_PATH"
+    - if: inputs.operation == 'isolate'
+      shell: bash
+      run: pip install -r requirements.txt
+    - if: inputs.operation == 'expire'
+      uses: google-github-actions/auth@v2
+      with:
+        workload_identity_provider: projects/734798842681/locations/global/workloadIdentityPools/my-pool/providers/gh-provider
+        service_account: git-cerulean-cloud@cerulean-338116.iam.gserviceaccount.com
+    - if: inputs.operation == 'snapshot'
+      uses: google-github-actions/auth@v2
+      with:
+        workload_identity_provider: ${{ vars.SNAPSHOT_WIF_PROVIDER }}
+        service_account: ${{ vars.SNAPSHOT_SERVICE_ACCOUNT }}
+    - shell: bash
+      env:
+        OPERATION: ${{ inputs.operation }}
+        SOURCE: ${{ vars.SNAPSHOT_SOURCE_INSTANCE }}
+      run: |
+        set -euo pipefail
+        connect_proxy() {
+          local stack="$1" instance="$2" port="$3"
+          [[ "$instance" =~ ^cerulean-338116:europe-west1:cerulean-cloud-${stack}-database-instance-[a-z0-9-]+$ ]]
+          docker run -d --rm --network host --user "$(id -u):$(id -g)" \
+            -v "$GOOGLE_APPLICATION_CREDENTIALS:/adc.json:ro" \
+            gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.28.2 \
+            --credentials-file=/adc.json --address=127.0.0.1 --port="$port" "$instance"
+          timeout 60 bash -c 'until pg_isready -q -h 127.0.0.1 -p "$1"; do sleep 1; done' _ "$port"
+        }
+        case "$OPERATION" in
+          isolate|expire)
+            instance="$(pulumi stack output database_instance_name --stack test)"
+            connect_proxy test "$instance" 5433
+            echo "TEST_INSTANCE=$instance" >> "$GITHUB_ENV" ;;
+          snapshot) connect_proxy prod20240903 "$SOURCE" 5433 ;;
+          *) exit 1 ;;
+        esac
