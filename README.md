@@ -276,6 +276,29 @@ after six hours. After a partial rollout, redeploy a known good branch to releas
 
 </details>
 
+**STAGING refresh.** First restrict access to the old raw copy and backups, review access logs
+and rotate any exposed credentials. Main pushes still migrate live STAGING. Use **Database
+maintenance** on protected main with a separate, reviewer-gated `staging-refresh` environment.
+Repeat the reader, approved digest and identity setup above for this environment. Also grant
+Cloud SQL Client on `STAGING_REFRESH_INSTANCE` (STAGING connection name) and set the existing
+database owner's `STAGING_REFRESH_PASSWORD`. Verify CREATEDB, PostGIS, ownership and rename rights.
+
+1. **prepare** streams full sanitized observation history into one private candidate. Prefer
+   an approved replica off peak. Budget for the long read, both databases, WAL and indexes.
+   Optional repository variable `ENABLE_MONTHLY_STAGING_PREPARE=true` schedules preparation only.
+   Review counts and grants. **discard** deletes a marked, unpromoted candidate.
+2. Before **promote**, deploy main and schedule downtime. Pause STAGING schedulers, scene intake
+   and the orchestrator, historical and ASA task queues. Let workers finish. Record scaling and
+   [scale to zero](https://docs.cloud.google.com/run/docs/configuring/services/manual-scaling)
+   both STAGING TiPG services and the orchestrator. Stop tagged traffic, close UI pools and
+   disconnect SQL clients. Check `pg_stat_activity` from `postgres`. Promotion checks both
+   databases for sessions and refuses a busy swap. Drain and retry without forcing disconnects.
+3. Promotion upgrades and validates the candidate, then swaps names atomically. STAGING-only
+   writes, account access and extra grants do not transfer. Restore required grants and scaling,
+   verify staff login, public queries and disabled alerts, then resume queues and intake. Keep
+   the predecessor offline until sign-off. **remove-retired** deletes only that marked copy.
+   Review retained backups separately. A third copy is blocked.
+
 We are using [alembic](https://alembic.sqlalchemy.org/en/latest/tutorial.html) to run migration in our database. You can create a new revision using:
 ```sh
 alembic revision -m "Add new table"

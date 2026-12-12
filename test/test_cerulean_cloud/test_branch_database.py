@@ -174,6 +174,56 @@ def test_isolation(database, postgresql, history, tmp_path, monkeypatch, empty_a
     assert not admin.execute(exists, (BRANCH,)).fetchone()
 
 
+def test_staging(database, postgresql, history):
+    reader, schema, approved = history
+
+    def run(action, digest=approved):
+        deploy.staging(postgresql, database, action, schema, reader, digest)
+
+    postgresql.execute('CREATE DATABASE "cerulean-cloud-staging-database"')
+    live = dict(database, dbname=deploy.LIVE)
+    candidate = dict(database, dbname=deploy.CANDIDATE)
+    with pytest.raises(ValueError, match="Review public DDL"):
+        run("prepare", "wrong")
+    postgresql.execute("CREATE DATABASE ceru_staging_candidate")
+    with pytest.raises(ValueError, match="validated"):
+        run("discard")
+    deploy.mark(postgresql, deploy.CANDIDATE, deploy.BUILDING)
+    run("discard")
+    run("prepare")
+    counts = snapshot.validate(candidate)
+    assert counts["orchestrator_run"] == 1101 and counts["source"] == 2
+    assert counts["aoi"] == counts["aoi_chunks"] == 0
+    with pytest.raises(psycopg.errors.DuplicateDatabase):
+        run("prepare")
+    with pytest.raises(ValueError, match="offline predecessor"):
+        run("remove-retired")
+    with psycopg.connect(**live, autocommit=True) as db:
+        db.execute(
+            "CREATE TABLE alembic_version(version_num text); INSERT INTO alembic_version VALUES ('old')"
+        )
+        with pytest.raises(ValueError, match="Deploy main"):
+            run("promote")
+        db.execute("UPDATE alembic_version SET version_num='feature'")
+        with psycopg.connect(**candidate, autocommit=True) as data:
+            data.execute("UPDATE users SET name='private'")
+            with pytest.raises(ValueError, match="sanitization"):
+                run("promote")
+            data.execute("UPDATE users SET name=NULL")
+        with pytest.raises(ValueError, match="Drain STAGING"):
+            run("promote")
+        assert db.execute("SELECT to_regclass('slick')").fetchone() == (None,)
+    run("promote")
+    assert snapshot.validate(live) == dict(counts, revision="feature")
+    assert not postgresql.execute(
+        "SELECT datallowconn FROM pg_database WHERE datname=%s", (deploy.RETIRED,)
+    ).fetchone()[0]
+    with pytest.raises(ValueError, match="offline STAGING"):
+        run("prepare")
+    run("remove-retired")
+    postgresql.execute('DROP DATABASE "cerulean-cloud-staging-database"')
+
+
 def test_selection_and_target_guards(monkeypatch):
     diff = Mock(side_effect=[b"", b"", b"", b"", b"added", b"modified"])
     monkeypatch.setattr(branch_database, "check_output", diff)
@@ -197,6 +247,12 @@ def test_selection_and_target_guards(monkeypatch):
     )
     with pytest.raises(ValueError, match="Unexpected TEST"):
         deploy.run("expire", Path("."))
+    monkeypatch.setenv(
+        "STAGING_REFRESH_INSTANCE",
+        "cerulean-338116:europe-west1:cerulean-cloud-test-database-instance-x",
+    )
+    with pytest.raises(ValueError, match="Unexpected STAGING"):
+        deploy.run("promote", Path("."))
 
 
 def test_cleanup_only_expires_abandoned_attempts():

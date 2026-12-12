@@ -21,12 +21,31 @@ SELECT id FROM (
 """
 
 
-def projections(src):
-    ids = [row[0] for row in src.execute(RUNS)]
-    runs = sql.Literal(ids).as_string(src) + "::bigint[]"
-    selected = f"FROM orchestrator_run WHERE id = ANY({runs})"
-    slicks = f"SELECT id FROM slick WHERE orchestrator_run = ANY({runs})"
-    linked = f" AND slick IN ({slicks})"
+def projections(src, full):
+    # Only STAGING streams the entire observation history, including unlinked rows.
+    if full:
+        run_filter = slick_filter = triggers = scenes = linked = ""
+        precursors = "precursor_slicks"
+        sources = """SELECT sid,fake,ST_SetSRID(ST_Point((fake*7919 % 36000)/100.0-180,
+            (fake*3571 % 16000)/100.0-80),4326)::geography AS point
+            FROM (SELECT id AS sid,row_number() OVER (ORDER BY id) AS fake FROM source) numbered"""
+    else:
+        ids = [row[0] for row in src.execute(RUNS)]
+        runs = sql.Literal(ids).as_string(src) + "::bigint[]"
+        run_filter = f"WHERE id = ANY({runs})"
+        slick_filter = f"WHERE orchestrator_run = ANY({runs})"
+        triggers = f"WHERE id IN (SELECT trigger FROM orchestrator_run {run_filter})"
+        scenes = (
+            f"WHERE id IN (SELECT sentinel1_grd FROM orchestrator_run {run_filter})"
+        )
+        slicks = f"SELECT id FROM slick {slick_filter}"
+        linked = f" AND slick IN ({slicks})"
+        precursors = f"""CASE WHEN precursor_slicks IS NOT NULL THEN
+            ARRAY(SELECT p FROM unnest(precursor_slicks) p WHERE p IN ({slicks})) END"""
+        sources = f"""SELECT sid,point,row_number() OVER (ORDER BY sid) AS fake FROM (
+            SELECT DISTINCT ON (a.source) a.source AS sid,ST_Centroid(s.geometry::geometry)::geography AS point
+            FROM slick_to_source a JOIN slick s ON s.id=a.slick
+            WHERE s.orchestrator_run = ANY({runs}) ORDER BY a.source,s.id) matched"""
     tags = "SELECT id FROM tag WHERE public IS TRUE"
 
     reference = {
@@ -64,23 +83,21 @@ def projections(src):
             SELECT {base}_id,locale,{fields},status,quality,source_checksum
             FROM {base}_i18n WHERE status='published'{public}"""
     queries["trigger"] = f"""SELECT id,trigger_time,scene_count,filtered_scene_count,
-        'redacted' AS trigger_logs,'snapshot' AS trigger_type FROM trigger WHERE id IN (SELECT trigger {selected})"""
+        'redacted' AS trigger_logs,'snapshot' AS trigger_type FROM trigger {triggers}"""
     queries["sentinel1_grd"] = f"""
         SELECT id,scene_id,absolute_orbit_number,mode,polarization,
         scihub_ingestion_time,start_time,end_time,geometry,'https://example.invalid/scene/' || id AS url
-        FROM sentinel1_grd WHERE id IN (SELECT sentinel1_grd {selected})"""
+        FROM sentinel1_grd {scenes}"""
     queries["orchestrator_run"] = f"""
         SELECT id,inference_start_time,inference_end_time,base_tiles,offset_tiles,
         git_hash,git_tag,zoom,scale,success,geometry,trigger,model,sentinel1_grd,asa_vessel_time,asa_infra_time,
         asa_dark_time,asa_natural_time,sea_ice_date,'redacted' AS inference_run_logs
-        {selected}"""
+        FROM orchestrator_run {run_filter}"""
     queries["slick"] = f"""
         SELECT id,slick_timestamp,create_time,geometry,centerlines,active,orchestrator_run,inference_idx,cls,hitl_cls,
         machine_confidence,aspect_ratio_factor,length,area,perimeter,centroid,polsby_popper,fill_factor,
         geometry_count,largest_area,median_area,geometric_slick_potential,
-        CASE WHEN precursor_slicks IS NOT NULL THEN
-            ARRAY(SELECT p FROM unnest(precursor_slicks) p WHERE p IN ({slicks})) END AS precursor_slicks
-        FROM slick WHERE orchestrator_run = ANY({runs})"""
+        {precursors} AS precursor_slicks FROM slick {slick_filter}"""
 
     # Stable replacement IDs across all tables without exporting profiles or tracks.
     reviewers = f"""(SELECT uid,row_number() OVER (ORDER BY uid) AS reviewer FROM (
@@ -97,10 +114,6 @@ def projections(src):
         queries[table] = f"""SELECT id,slick,{fields},reviewer AS "user" FROM {table} h
             JOIN {reviewers} ON h."user"=uid WHERE true {linked}"""
 
-    sources = f"""SELECT sid,point,row_number() OVER (ORDER BY sid) AS fake FROM (
-            SELECT DISTINCT ON (a.source) a.source AS sid,ST_Centroid(s.geometry::geometry)::geography AS point
-            FROM slick_to_source a JOIN slick s ON s.id=a.slick
-            WHERE s.orchestrator_run = ANY({runs}) ORDER BY a.source,s.id) matched"""
     queries["source"] = (
         f"SELECT type,fake AS id,'sample-' || fake AS ext_id FROM source JOIN ({sources}) x ON sid=id"
     )
@@ -113,10 +126,11 @@ def projections(src):
         SELECT source_type,tag,create_time,'sample-' || fake AS source_ext_id
         FROM source_to_tag t JOIN source s ON s.type=t.source_type AND s.ext_id=t.source_ext_id
         JOIN ({sources}) x ON sid=s.id WHERE tag IN ({tags})"""
+    point = "ST_Centroid(s.geometry::geometry)::geography" if full else "x.point"
     queries["slick_to_source"] = f"""
         SELECT a.id,slick,a.active,coincidence_score,collated_score,rank,a.create_time,
-        hitl_verification,hitl_confidence,hitl_time,fake AS source,reviewer AS hitl_user,x.point AS geometry,
+        hitl_verification,hitl_confidence,hitl_time,fake AS source,reviewer AS hitl_user,{point} AS geometry,
         '{{"type":"FeatureCollection","features":[]}}'::json AS geojson_fc
         FROM slick_to_source a JOIN ({sources}) x ON sid=a.source LEFT JOIN {reviewers} ON uid=a.hitl_user
-        WHERE true {linked}"""
+        {"JOIN slick s ON s.id=a.slick" if full else "WHERE true" + linked}"""
     return queries.items()
