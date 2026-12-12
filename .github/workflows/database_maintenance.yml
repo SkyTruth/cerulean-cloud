@@ -1,0 +1,72 @@
+name: Database maintenance
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        description: Refresh the TEST sample or clean up idle databases
+        options: [snapshot, expire]
+        required: true
+  workflow_run:
+    workflows: ["Test and Deploy"]
+    types: [completed]
+  schedule:
+    - cron: '31 4 * * *'
+    - cron: '17 3 * * 0'
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  snapshot:
+    # Only tag pushes deploy PROD. Always run the protected main implementation.
+    if: >-
+      github.ref == 'refs/heads/main' && (inputs.operation == 'snapshot' ||
+      (vars.TEST_SNAPSHOT_BUCKET != '' &&
+       (github.event.schedule == '17 3 * * 0' ||
+        (github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch != 'main'))))
+    environment: production-snapshot
+    concurrency: generate-test-database-snapshot
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: main, persist-credentials: false}
+      - name: Start disposable PostGIS builder
+        run: |
+          docker build -t snapshot-builder - < Dockerfile
+          password="$(openssl rand -hex 32)"
+          echo "::add-mask::$password"
+          echo "SCRATCH_PASSWORD=$password" >> "$GITHUB_ENV"
+          docker run -d --rm --name scratch -p 127.0.0.1:55432:5432 \
+            -e POSTGRES_DB=snapshot_build -e POSTGRES_PASSWORD="$password" snapshot-builder postgres
+          timeout 90 bash -c 'until docker exec scratch pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; done'
+          docker exec scratch psql -U postgres -d snapshot_build -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION postgis'
+      - uses: ./.github/actions/branch_db_tools
+        with: {operation: snapshot}
+      - run: python -m scripts.branch_db.deploy snapshot
+        env:
+          SNAPSHOT_READER_PASSWORD: ${{ secrets.SNAPSHOT_READER_PASSWORD }}
+          APPROVED_SCHEMA_SHA256: ${{ vars.APPROVED_SCHEMA_SHA256 }}
+          TEST_SNAPSHOT_BUCKET: ${{ vars.TEST_SNAPSHOT_BUCKET }}
+
+  expire:
+    if: >-
+      github.ref == 'refs/heads/main' && vars.TEST_SNAPSHOT_BUCKET != '' &&
+      (inputs.operation == 'expire' || github.event.schedule == '31 4 * * *')
+    environment: test
+    concurrency: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PULUMI_CONFIG_PASSPHRASE: test
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: pulumi/actions@v5
+        with: {pulumi-version: 3.121.0}
+      - uses: ./.github/actions/branch_db_tools
+        with: {operation: expire}
+      - run: python -m scripts.branch_db.deploy expire

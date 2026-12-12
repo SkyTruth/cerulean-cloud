@@ -112,7 +112,7 @@ config_values = {
     "ASA_BUCKET": bucket.name,
     "FUNCTION_URL": computed_function_url,
     "ASA_SCHEDULER_SA": scheduler_service_account.email,
-    "ASA_IS_DRY_RUN": pulumi.Config("cerulean-cloud").require("dryrun_asa"),
+    "ASA_IS_DRY_RUN": database.dry_run("dryrun_asa"),
 }
 
 # The Cloud Function source code itself needs to be zipped up into an
@@ -264,7 +264,7 @@ scheduler_job = cloudscheduler.Job(
     time_zone="Etc/UTC",
     # Each deploy leaves staging's job paused. Resume it in the console to run
     # batches there.
-    paused=stack == "staging",
+    paused=stack == "staging" or bool(database.branch_database),
     attempt_deadline=f"{timeout_seconds}s",
     http_target=batch_target(32),
     # A busy batch returns 503, and a timed-out attempt can keep running and hold
@@ -286,6 +286,8 @@ cloudscheduler.Job(
     opts=pulumi.ResourceOptions(
         depends_on=[cloud_run_invoker],
         # Operators choose the campaign window and when to resume or pause it.
-        ignore_changes=["paused", "httpTarget.body"],
+        ignore_changes=["httpTarget.body"]
+        if database.branch_database
+        else ["paused", "httpTarget.body"],
     ),
 )

@@ -7,6 +7,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      isolated_database:
+        description: Force a fresh TEST snapshot (automatic for migration branches)
+        type: boolean
+        default: false
 
 permissions:
   id-token: write
@@ -29,7 +34,7 @@ jobs:
         id: pip-cache
         run: |
           python -m pip install pip --upgrade
-          echo "PIP_CACHE_DIR=$(python -m pip cache dir)" >> $GITHUB_ENV
+          echo "PIP_CACHE_DIR=$(python -m pip cache dir)" >> "$GITHUB_ENV"
 
       - name: Cache pip
         uses: actions/cache@v4
@@ -58,6 +63,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y "postgresql-${postgres_major}-postgis-3"
           test -f "$(pg_config --sharedir)/extension/postgis.control"
+          # Use the client tools matching the pytest-postgresql server.
+          pg_bindir="$(pg_config --bindir)"
+          test -x "$pg_bindir/pg_dump" && test -x "$pg_bindir/pg_restore"
+          echo "$pg_bindir" >> "$GITHUB_PATH"
 
       - name: Run pytest
         run: python -m pytest --disable-pytest-warnings --deselect test/test_cerulean_cloud/test_database_client.py
@@ -121,12 +130,22 @@ jobs:
     name: Deploy [TEST]
     runs-on: ubuntu-latest
     environment: test
+    env:
+      TEST_SNAPSHOT_BUCKET: ${{ vars.TEST_SNAPSHOT_BUCKET }}
     concurrency: test
     needs: [tests]
     if: github.event_name == 'workflow_dispatch'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Select TEST database before deployment
+        env:
+          FORCE_ISOLATION: ${{ inputs.isolated_database }}
+          CONFIGURED: ${{ vars.TEST_SNAPSHOT_BUCKET != '' && secrets.TEST_BRANCH_PASSWORD != '' }}
+        run: |
+          git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+          python3 -m stack.branch_database
 
       - id: configure-docker
         name: Configure Docker
@@ -137,6 +156,7 @@ jobs:
         uses: ./.github/actions/deploy_infrastructure
         with:
           environment: test
+          test-branch-password: ${{ env.TEST_BRANCH_DATABASE && secrets.TEST_BRANCH_PASSWORD || '' }}
           pulumi-version: 3.121.0
           pulumi-stack-passphrase: test
           infer-gpus: '1'
@@ -147,7 +167,7 @@ jobs:
     environment: staging
     concurrency: staging
     needs: [tests]
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -170,7 +190,7 @@ jobs:
     environment: prod20240903
     concurrency: prod20240903
     needs: [tests]
-    if: startsWith(github.event.ref, 'refs/tags')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

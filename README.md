@@ -224,13 +224,65 @@ psql ${database_url_alembic}
 
 ### Migrations
 
+**TEST.** Sync with main before dispatching **Test and Deploy**. Older workflows can still
+migrate shared TEST. A new revision, other changes under `alembic/` or `alembic.ini`, or the
+`isolated_database` checkbox select a fresh database. Editing or removing a deployed revision
+fails. Other deployments skip the restore and use shared TEST.
+
+Isolation restores up to 1,000 recent, old and unusual orchestrator runs at PROD's recorded
+revision, upgrades to branch head and validates before switching services. Queues and services
+remain shared. Check in-flight work. ASA and alert schedules pause and ASA, alerts and relevancy
+use dry-run settings. Verify `pulumi stack output active_database --stack test` and the affected
+rows. Dispatch updated main without the checkbox to return to `shared`. Successful deployments
+retire previous copies. Daily cleanup retries idle drops and collects unfinished preparations
+after six hours. After a partial rollout, redeploy a known good branch to release protected copies.
+
+<details>
+<summary>One-time TEST setup and snapshot approval</summary>
+
+1. Run shared TEST once to export its routing. Create `cerulean_test_branch` on TEST and
+   `cerulean_snapshot_reader` on PROD with `LOGIN NOINHERIT NOCREATEDB NOCREATEROLE` and no
+   memberships. Give the branch role no shared grants. TEST's owner needs access to `postgres`,
+   CREATEDB and PostGIS. Set a random URL-safe `TEST_BRANCH_PASSWORD` (32–128 characters) in
+   the test environment. Apply [reader grants](scripts/branch_db/reader.sql) on PROD.
+2. Protect the `production-snapshot` GitHub environment. Bind a separate Google identity to this
+   repo, main, environment and [maintenance workflow](.github/workflows/database_maintenance.yml).
+   Set `SNAPSHOT_WIF_PROVIDER`, `SNAPSHOT_SERVICE_ACCOUNT`, `SNAPSHOT_SOURCE_INSTANCE` (PROD
+   connection name) and secret `SNAPSHOT_READER_PASSWORD` there. Grant Cloud SQL Client on the
+   source. Schema locks require read access to sensitive tables. Keep this identity off branches.
+3. Set repository variable `TEST_SNAPSHOT_BUCKET` to a private bucket with uniform access and
+   enforced public access prevention. Grant TEST object get/list only. Grant the publisher
+   bucket metadata read and object get/list/create/delete. Check inherited access and soft
+   delete. Only two live dumps are retained under `cerulean/v3/`.
+4. Run **Database maintenance → snapshot** on main. An unapproved schema stops before any row
+   transfer. Privately inspect the public DDL for embedded secrets and [exported fields](scripts/branch_db/sample.py)
+   for sharing rights. Check the digest against an independent PostgreSQL 18 schema dump before
+   setting `APPROVED_SCHEMA_SHA256` in the environment. Repeat after schema changes.
+
+   ```sh
+   # Use a trusted workstation with libpq configured for the reader. Keep the files private.
+   umask 077
+   pg_dump -Fc -n public --schema-only --no-comments --no-acl --no-security-labels --no-publications --no-subscriptions -f public.dump
+   pg_restore -n public --no-owner --no-acl --no-tablespaces --schema-only -f public.sql public.dump
+   python -c 'from scripts.branch_db.snapshot import ddl_digest; print(ddl_digest("public.dump"))'
+   ```
+
+5. Rerun **snapshot**, then force isolation. Check counts, elapsed time and limits (1 GiB dump,
+   4 GiB restored). Real scene and slick geometry and times remain. AOIs, profiles, credentials,
+   tracks and notes are omitted. Reviewers and sources are synthetic. A disabled subscription
+   exercises migrations. Verify public TiPG output. Refresh runs weekly and after successful PROD
+   releases. Samples older than 14 days fail closed. Keep projections compatible with deployed
+   PROD until release. Rehearse migration-specific updates and production-scale locking separately.
+
+</details>
+
 We are using [alembic](https://alembic.sqlalchemy.org/en/latest/tutorial.html) to run migration in our database. You can create a new revision using:
 ```sh
 alembic revision -m "Add new table"
 ```
 And apply this revision with:
 ```sh
-# Ensure you have access to your database and have setup DB_URL environment variable with the connection string above
+# For branch migrations, set DB_URL to a disposable local PostGIS database.
 alembic upgrade head
 ```
 
