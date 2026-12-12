@@ -86,6 +86,7 @@ if branch_database:
     check_target(pulumi.get_stack(), branch_database, secret)
     password = pulumi.Output.secret(secret)
 
+selected_database = branch_database or db_name
 credentials = pulumi.Output.concat(
     BRANCH_ROLE if branch_database else db_name, ":", password
 )
@@ -99,7 +100,7 @@ sql_instance_url_with_asyncpg = pulumi.Output.concat(
     "postgresql+asyncpg://",
     credentials,
     "@/",
-    branch_database or db_name,
+    selected_database,
     "?host=/cloudsql/",
     instance.connection_name,
 )
@@ -107,7 +108,7 @@ sql_instance_url = pulumi.Output.concat(
     "postgresql://",
     credentials,
     "@/",
-    branch_database or db_name,
+    selected_database,
     "?host=/cloudsql/",
     instance.connection_name,
 )
@@ -117,7 +118,7 @@ sql_instance_url_alembic = pulumi.Output.concat(
     "@",
     "127.0.0.1",
     "/",
-    branch_database or db_name,
+    selected_database,
 )
 
 private_ip = instance.ip_addresses.apply(
@@ -130,7 +131,7 @@ sql_instance_url_with_ip = pulumi.Output.concat(
     "@",
     private_ip,
     ":5432/",
-    branch_database or db_name,
+    selected_database,
 )
 sql_instance_url_with_ip_asyncpg = pulumi.Output.concat(
     "postgresql+asyncpg://",
@@ -138,5 +139,5 @@ sql_instance_url_with_ip_asyncpg = pulumi.Output.concat(
     "@",
     private_ip,
     ":5432/",
-    branch_database or db_name,
+    selected_database,
 )

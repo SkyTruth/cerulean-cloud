@@ -229,6 +229,12 @@ migrate shared TEST. A new revision, other changes under `alembic/` or `alembic.
 `isolated_database` checkbox select a fresh database. Editing or removing a deployed revision
 fails. Other deployments skip the restore and use shared TEST.
 
+**New columns.** In the migration, use `sa.Column("notes", sa.Text(), comment="needs-sanitization: true")`
+or `COMMENT ON COLUMN public.example.count IS 'needs-sanitization: false'`. CI checks each
+revision after `9c73b5c1d2e4` for unclassified public table columns before any deployment.
+Neither label exports data. Review [the explicit projections](scripts/branch_db/sample.py)
+for every new export. The schema digest separately protects executable SQL and defaults.
+
 Isolation restores up to 1,000 recent, old and unusual orchestrator runs at PROD's recorded
 revision, upgrades to branch head and validates before switching services. Queues and services
 remain shared. Check in-flight work. ASA and alert schedules pause and ASA, alerts and relevancy
@@ -237,10 +243,19 @@ rows. Dispatch updated main without the checkbox to return to `shared`. Successf
 retire previous copies. Daily cleanup retries idle drops and collects unfinished preparations
 after six hours. After a partial rollout, redeploy a known good branch to release protected copies.
 
+**Staff in refreshed copies.** Treat snapshots as internal data. They retain SkyTruth email
+addresses, IDs, verification and ban flags. Only verified, unbanned `@skytruth.org` accounts
+get the app's `admin` role. HITL decisions stay linked to staff for included slicks. Other
+reviewers get placeholders. Profiles, notes, escalations, accounts, sessions and tokens stay
+out. Sign in again. Shared TEST is unchanged. Point a separate test UI at the selected database
+with its restricted login and keep outbound email and CRM integrations in test mode.
+
 <details>
 <summary>One-time TEST setup and snapshot approval</summary>
 
-1. Run shared TEST once to export its routing. Create `cerulean_test_branch` on TEST and
+1. **Before enabling exports**, remove project Owner and any equivalent PROD access from
+   branch and preview identities. Restrict who can change Google IAM or write the bucket.
+   Run shared TEST once to export its routing. Create `cerulean_test_branch` on TEST and
    `cerulean_snapshot_reader` on PROD with `LOGIN NOINHERIT NOCREATEDB NOCREATEROLE` and no
    memberships. Give the branch role no shared grants. TEST's owner needs access to `postgres`,
    CREATEDB and PostGIS. Set a random URL-safe `TEST_BRANCH_PASSWORD` (32–128 characters) in
@@ -253,7 +268,7 @@ after six hours. After a partial rollout, redeploy a known good branch to releas
 3. Set repository variable `TEST_SNAPSHOT_BUCKET` to a private bucket with uniform access and
    enforced public access prevention. Grant TEST object get/list only. Grant the publisher
    bucket metadata read and object get/list/create/delete. Check inherited access and soft
-   delete. Only two live dumps are retained under `cerulean/v3/`.
+   delete. Only two live dumps are retained under `cerulean/v4/`.
 4. Run **Database maintenance → snapshot** on main. An unapproved schema stops before any row
    transfer. Privately inspect the public DDL for embedded secrets and [exported fields](scripts/branch_db/sample.py)
    for sharing rights. Check the digest against an independent PostgreSQL 18 schema dump before
@@ -268,8 +283,8 @@ after six hours. After a partial rollout, redeploy a known good branch to releas
    ```
 
 5. Rerun **snapshot**, then force isolation. Check counts, elapsed time and limits (1 GiB dump,
-   4 GiB restored). Real scene and slick geometry and times remain. AOIs, profiles, credentials,
-   tracks and notes are omitted. Reviewers and sources are synthetic. A disabled subscription
+   4 GiB restored). Real scene and slick geometry and times remain. AOIs, credentials and
+   tracks are omitted. Sources are synthetic. A disabled subscription on a placeholder user
    exercises migrations. Verify public TiPG output. Refresh runs weekly and after successful PROD
    releases. Samples older than 14 days fail closed. Keep projections compatible with deployed
    PROD until release. Rehearse migration-specific updates and production-scale locking separately.
