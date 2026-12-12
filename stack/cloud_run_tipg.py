@@ -19,6 +19,8 @@ stack = pulumi.get_stack()
 slick_config = {"pk": "id", "geomcol": "geometry", "datetimecol": "slick_timestamp"}
 api_tables = {
     "curated_slicks": slick_config,
+    "raw_detections": slick_config,
+    "scene_inventory": {"pk": "id", "geomcol": "geometry", "datetimecol": "start_time"},
     "source_associations": slick_config,
     "source_catalog": {"pk": "id", "geomcol": "geometry"},
     "classification_catalog": {"pk": "id"},

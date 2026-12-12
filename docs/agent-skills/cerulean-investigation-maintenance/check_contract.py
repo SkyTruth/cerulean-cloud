@@ -67,6 +67,32 @@ def main():
         check(f"score gate {slick['id']}", passes, True)
         check("public identifiers", set(slick["source_ids"]) <= codes, True)
     ids = ",".join(str(s["id"]) for s in slicks)
+    raw = items("raw_detections", ids=ids, **{"geom-column": "none"})
+    check(
+        "curated IDs retained",
+        sorted(s["id"] for s in raw),
+        sorted(s["id"] for s in slicks),
+    )
+    check(
+        "curated membership",
+        all(
+            s["active"] and s["is_curated"] and s["exclusion_reason"] is None
+            for s in raw
+        ),
+        True,
+    )
+    # Query one known scene without assuming the size of a full week's inventory.
+    scene = next((s["scene_id"] for s in slicks if s["scene_id"]), None)
+    if not scene:
+        raise ValueError("No linked scene in the sample window.")
+    inventory = items("scene_inventory", scene_id=scene, **{"geom-column": "none"})
+    check("one row per recorded scene", [s["scene_id"] for s in inventory], [scene])
+    attempt = inventory[0]
+    check(
+        "count requires successful processing",
+        attempt["detection_count"] is not None,
+        attempt["processing_status"] == "succeeded",
+    )
     pairs = items(
         "source_associations",
         filter=f"slick_id IN ({ids})",

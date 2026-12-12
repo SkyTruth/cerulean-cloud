@@ -95,12 +95,21 @@ def _assert_tipg_revision_uses_image_digest(patch, digest):
                 sorted(collections) == json.loads(contract.read_text())["collections"]
             )
             config = json.loads(settings["TIPG_TABLE_CONFIG"])
-            for name in ("api_curated_slicks", "api_source_associations"):
+            for name in (
+                "api_curated_slicks",
+                "api_raw_detections",
+                "api_source_associations",
+            ):
                 assert config[name] == {
                     "pk": "id",
                     "geomcol": "geometry",
                     "datetimecol": "slick_timestamp",
                 }
+            assert config["api_scene_inventory"] == {
+                "pk": "id",
+                "geomcol": "geometry",
+                "datetimecol": "start_time",
+            }
 
         def check_staff(template):
             settings = settings_for(template)

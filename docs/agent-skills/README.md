@@ -60,4 +60,4 @@ cd docs/agent-skills && zip -r -X /tmp/cerulean-investigation.zip cerulean-inves
 python3 docs/agent-skills/cerulean-investigation-maintenance/check_contract.py
 ```
 
-Run this after deploying v2. The check compares the public allowlist and all five v2 queryable schemas, then verifies catalogs, the automatic screen, visible match counts and lookup by source ID. It uses anonymous requests with `utm_medium=agentic` and `utm_source=skytruth-contract-check`. A deployment missing v2 fails at discovery. If results change, verify the contract before updating the skill and `expected_contract.json` together.
+Run this after deploying v2. The check compares the public allowlist and all seven v2 queryable schemas, then verifies catalogs, raw and curated membership, scene processing, visible match counts and lookup by source ID. It uses anonymous requests with `utm_medium=agentic` and `utm_source=skytruth-contract-check`. A deployment missing v2 fails at discovery. If results change, verify the contract before updating the skill and `expected_contract.json` together.

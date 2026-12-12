@@ -7,6 +7,8 @@ Use only when the historical contract is needed and the service still lists the 
 | v1 | v2 |
 |---|---|
 | `public.slick_plus` | `api.curated_slicks` applies the screen automatically. `s1_scene_id`, `area` and `length` become `scene_id`, `area_m2` and `length_m`. |
+| `public.sentinel1_grd` | [`api.scene_inventory`](api.md#coverage-context) adds the latest processing attempt and raw count for successful runs. |
+| `public.slick_history` | [`api.raw_detections`](api.md#recover-a-missing-id) includes retained inactive IDs. Follow recorded `precursor_ids` explicitly when present. |
 | `hitl_cls`, `hitl_cls_name` | `classification` is a text code in `api.classification_catalog`. `classification_name` is its label. Both are null without a review. |
 | `max_source_collated_score` | `max_source_score` excludes rejected matches. It must exceed zero. Only a null maximum allows `slick_confidence > 0.8`. The latest human classification takes precedence over the automatic class, including Land and Sea Ice. Reviewed slicks still need to pass the score screen. |
 | `public.source_plus` | `api.source_associations` includes each active, non-rejected match with `source_score > 0` or `source_verified=true` for a curated slick. Its `slick_confidence` is geometric. Matches are candidates and do not establish responsibility. |

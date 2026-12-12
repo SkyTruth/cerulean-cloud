@@ -37,6 +37,8 @@ Check status and [completeness](#query-rules) before interpreting results. Remov
 |---|---|---|
 | `api.curated_slicks` | One active detection passing the [quality screen](#quality-screen) | `id`, a detection identifier |
 | `api.source_associations` | One public candidate pair for a curated detection | `id` identifies the pair. `slick_id` joins to the detection. Use `source_type` and `source_ext_id` together. |
+| `api.scene_inventory` | One recorded Sentinel-1 scene, including those without detections | Join on `scene_id`. Compare `run_id` to distinguish processing attempts. |
+| `api.raw_detections` | One retained detection, including inactive rows and false positives | Same `id` as a curated record. Use for [ID recovery and screening audits](#recover-a-missing-id). |
 | `api.source_catalog` | One infrastructure location with a public match | Text `id` equals the structure’s `source_ext_id`. Geometry is the structure point. |
 | `api.classification_catalog` | One review class | Text `id` joins to `classification`. Follow `parent_id` for broader groups. |
 | `api.source_type_catalog` | One public source type | Text `id` joins to `source_type`. Keep `ext_id_name` and `citation` with exports. |
@@ -45,7 +47,7 @@ Both main collections carry the detection footprint, `scene_id`, `slick_timestam
 
 ## Quality screen
 
-The server applies both gates automatically.
+Both gates apply to `api.curated_slicks` and to the detections behind `api.source_associations`.
 
 1. The latest human classification takes precedence over the automatic class, including a Land or Sea Ice classification. The effective class must be outside `NOT_OIL` and its descendants. The returned `classification` and `classification_name` are human-only and null without review. `AMBIGUOUS` and `is_event_fragment` alone do not exclude a detection.
 2. The maximum score across all active, non-rejected candidates must be positive. **Only when `max_source_score` is null** can `slick_confidence > 0.8` qualify the detection. A zero score or an exact geometric score of 0.8 fails its respective gate. Human review never bypasses this rule.
@@ -105,10 +107,45 @@ cerulean_get api.source_type_catalog/items types.geojson --data-urlencode f=geoj
 - Use `f=geojson` explicitly to preserve features and nested IDs. Use `f=csv` for flat exports. Keep raw files separate from analysis. Check geometry format and record any conversion.
 - Stop on 401 or 403. Correct malformed requests and parameters on 400 or 422. Check availability on 404. Back off on 429, 502, 503 or 504. Bound retries and report persistent failures.
 
+## Recover a missing ID
+
+If a saved ID disappears from `api.curated_slicks`, check that the deployment lists `api.raw_detections`. Query that ID directly. A missing raw record establishes only that it is unavailable. Keep the original evidence and retrieval time.
+
+```sh
+cerulean_get api.raw_detections/items audit.geojson \
+  --data-urlencode ids=4111397 --data-urlencode f=geojson \
+  --data-urlencode properties=id,active,is_curated,exclusion_reason,automatic_classification,classification,scene_id,run_id,precursor_ids,updated_at,revision
+```
+
+`is_curated=true` matches the current screen. Otherwise `exclusion_reason` gives the first failed check in order.
+
+| Reason | Interpretation |
+|---|---|
+| `inactive` | Deactivated, potentially before reprocessing finished. A replacement may never appear. |
+| `not_oil` | The effective class is `NOT_OIL` or a descendant. `automatic_classification` includes mask overrides. A human `classification` takes precedence. |
+| `nonpositive_score` | The best eligible score is zero or negative. |
+| `low_or_missing_confidence` | No eligible score and geometric confidence is missing or at most 0.8. |
+
+Excluded detections have null source counts and IDs. Never infer an association from their scores. For a screening audit, scope the raw request by area and time and use `active=true` to exclude superseded runs. Count curated IDs separately.
+
+`precursor_ids` lists explicitly recorded earlier IDs. A null list means unknown. A shared scene alone cannot establish succession. The raw view shows the current state of retained records, without prior versions or physically deleted rows.
+
 ## Refreshes
 
 Report the most recent seven days of images separately as provisional. Query a rolling window again for late matches. A null `vessel_analyzed_at` or `infrastructure_analyzed_at` means no completion time is recorded. `created_at` and `association_created_at` are creation times. Rescoring, review and deactivation can change results without advancing them. Periodically reconcile earlier windows, replace removed associations and account for new IDs after reprocessing. Record `processing_git_tag`, `source_git_tag` and `source_git_hash` when present.
 
+For a known raw ID, `revision` counts tracked writes to the detection, reviews, matches and related processing or identifier fields. `updated_at` gives the latest such write in UTC. Older untouched rows start at revision 0 with null time. These values are local to the detection. A write can leave its public values unchanged, and changes to vocabulary definitions are outside this counter. Do not use it as a global cursor.
+
 ## Coverage context
 
-V2 returns scene identifiers on detections. It cannot count scenes without detections or establish imagery coverage. For a named area, intersect full footprints locally with a documented boundary or use the [map](computer-use.md). A bbox alone does not establish membership. When inventory footprints are available separately, intersect them with the area, union overlaps in an equal-area projection and report the area fraction observed at least once. Include acquisition dates and gaps to both period boundaries. Disclose unavailable coverage and the [limits of interpretation](methodology.md#coverage-context).
+Use `api.scene_inventory` for recorded Sentinel-1 footprints, including successful runs with zero detections. Filter by UTC acquisition start using `datetime`. Retrieve every page and retain full geometry.
+
+```sh
+cerulean_get api.scene_inventory/items scenes.geojson \
+  --data-urlencode f=geojson --data-urlencode bbox=11,36,20,43 \
+  --data-urlencode "datetime=$week" --data-urlencode sortby=id --data-urlencode limit=100
+```
+
+Each `scene_id` appears once with its latest attempt, ordered by inference start then run ID. Use `processing_status=succeeded` to measure successfully processed footprint coverage. `detection_count` counts retained raw records from that run, including excluded detections. A zero is meaningful only on success. Failed, unknown and absent runs (`failed`, `unknown`, `no_run`) return null. Report them separately. `analysis_status` describes recorded vessel and infrastructure completion times. Both yield `complete`, one yields `partial` and neither yields `unrecorded`. Missing timestamps cannot distinguish pending work from failure.
+
+Cerulean records only a subset of acquisitions. A recorded footprint cannot establish usable conditions across the entire scene. Intersect footprints with a documented boundary, union overlaps in an equal-area projection and report the area fraction covered at least once. Include acquisition dates and gaps to both period boundaries. A bbox alone cannot establish named-area membership. Use the [map](computer-use.md) or a documented local boundary. Disclose missing coverage and the [limits of interpretation](methodology.md#coverage-context).
