@@ -26,7 +26,7 @@ SKILL_URL = f"/skills/{SKILL_NAME}/SKILL.md"
 ARCHIVE_URL = f"/skills/{SKILL_NAME}.tar.gz"
 INDEX_URL = "/.well-known/agent-skills/index.json"
 GUIDE_URL = "/guide"
-NOTEBOOK_URL = "https://colab.research.google.com/github/SkyTruth/cerulean-cloud/blob/main/notebooks/Cerulean%20API%20Guide.ipynb"
+EXPLORER_URL = "https://skytruth.github.io/cerulean-cloud/"
 GUIDES = {
     "api.md": "Queries and downloads",
     "origin.md": "Possible origins",
@@ -166,7 +166,7 @@ def browser_guide(request: Request, topic: str = "api"):
                 {"title": title, "url": GUIDE_PATHS[name], "active": name == filename}
                 for name, title in GUIDES.items()
             ],
-            "notebook_url": NOTEBOOK_URL,
+            "explorer_url": EXPLORER_URL,
         },
         headers={"Cache-Control": "no-cache"},
     )

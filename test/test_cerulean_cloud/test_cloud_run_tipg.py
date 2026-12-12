@@ -171,7 +171,18 @@ async def test_curated_collections(postgresql, monkeypatch):
             "read_only": "on",
             "raw_access": False,
         }
+        expected = json.loads(
+            (
+                Path(__file__).resolve().parents[2]
+                / "docs/agent-skills/cerulean-investigation-maintenance/expected_contract.json"
+            ).read_text()
+        )
         for name, key in items.items():
+            queryables = await client.get(f"api.{name}/queryables")
+            assert (
+                sorted(queryables.json()["properties"])
+                == expected["queryables"][f"api.{name}"]
+            )
             result = await client.get(f"api.{name}/items/{key}")
             assert result.json()["id"] == key
         result = await client.get("api.curated_slicks/items?bbox=0,0,1,1")

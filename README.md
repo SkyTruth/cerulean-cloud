@@ -4,7 +4,7 @@ For most users, we recommend using the [Cerulean web application](https://cerule
 
 For users who want to directly access and download potential oil slick detection data, we provide programmatic free access to an [OGC compliant API](https://api.cerulean.skytruth.org/).
 
-Start with the [API guide](https://api.cerulean.skytruth.org/guide) for queries, data definitions and interpretation, or [run the example notebook in Colab](https://colab.research.google.com/github/SkyTruth/cerulean-cloud/blob/main/notebooks/Cerulean%20API%20Guide.ipynb). Automated clients can also use the [Cerulean investigation skill](https://api.cerulean.skytruth.org/skills/cerulean-investigation/SKILL.md). All are maintained in this repository alongside the API.
+Start with the [interactive v2 explorer](https://skytruth.github.io/cerulean-cloud/). Edit requests, send them against fictional data or the live service, and inspect results on a map or as GeoJSON. Live v2 requests require a deployment listing `api.curated_slicks`. See the [v2 query guide](docs/agent-skills/cerulean-investigation/references/api.md) and [Cerulean investigation skill](docs/agent-skills/cerulean-investigation/SKILL.md) for reproducible investigations.
 
 
 # cerulean-cloud

@@ -23,7 +23,7 @@ The map opens with these URL parameters. Keep them unless a deliberate, recorded
 
 The map reads URL bbox values as integers (`bbox=11_36_20_43`). `lat`, `lon` and `zoom` move the camera and do not filter.
 
-[This example search](https://cerulean.skytruth.org/?area=0_Infinity&classes=2_3_4_5_6_7_8&date_range=2025-05-01_2025-05-08&hitl_classes=2_3_4_5_6_7_8_9&hitl_review=0_1&min_confidence=0.7&slick_confidence=0.8&source_limit=3&source_score=0_Infinity&sources=1_2_3&bbox=11_36_20_43) (11–20°E 36–43°N, 1–8 May 2025) shows "5 Slicks | 7 km²"; the API quality screen returns 6 detections for the same box and week. That summary is a record count and a rounded sum of polygon areas, not spills or contaminated area.
+[This example search](https://cerulean.skytruth.org/?area=0_Infinity&classes=2_3_4_5_6_7_8&date_range=2025-05-01_2025-05-08&hitl_classes=2_3_4_5_6_7_8_9&hitl_review=0_1&min_confidence=0.7&slick_confidence=0.8&source_limit=3&source_score=0_Infinity&sources=1_2_3&bbox=11_36_20_43) (11–20°E 36–43°N, 1–8 May 2025) illustrates a dated map query. Check the live count and filters each time. The summary gives a record count and rounded sum of polygon areas. API v2 has its own inclusion rules.
 
 ## Tasks
 
@@ -47,6 +47,6 @@ The map reads URL bbox values as integers (`bbox=11_36_20_43`). `lat`, `lon` and
 
 For many records, use the API.
 
-For [possible origins or counts by source type](origin.md), the map's source-type filter shows matching candidates; it does not establish that their type is the only positive-scoring type. Retrieve all qualifying types through the API to separate sole-type and mixed-type support. If that retrieval is unavailable, describe the map result as matching candidates and state that the split was not established.
+For [possible origins or counts by source type](origin.md), the map's source-type filter shows matching candidates; it does not establish that their type is the only positive-scoring type. Compare all visible positive-scoring types through v2. Hidden types prevent conclusions about exclusivity across all sources. If that retrieval is unavailable, describe the map result as matching candidates and state that the split was not established.
 
 Do not create accounts, sign in, request verification or submit anything unless the user asks, and do not look for staff-only controls. If the interface differs from this guide, record the difference and continue through the API where possible.

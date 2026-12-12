@@ -1,5 +1,4 @@
 {
-  "checked_at": "2026-12-07",
   "collections": [
     "api.classification_catalog",
     "api.curated_slicks",
@@ -24,205 +23,87 @@
     "public.source_plus",
     "public.source_type"
   ],
-  "slick_plus_queryables": [
-    "aoi_type_1_ids",
-    "aoi_type_2_ids",
-    "aoi_type_3_ids",
-    "area",
-    "aspect_ratio_factor",
-    "centerlines",
-    "centroid",
-    "cls",
-    "fill_factor",
-    "geometry",
-    "hitl_cls",
-    "hitl_cls_name",
-    "id",
-    "length",
-    "linearity",
-    "machine_confidence",
-    "max_source_collated_score",
-    "orchestrator_run",
-    "perimeter",
-    "polsby_popper",
-    "s1_geometry",
-    "s1_scene_id",
-    "slick_confidence",
-    "slick_timestamp",
-    "slick_url",
-    "source_type_1_ids",
-    "source_type_2_ids",
-    "source_type_3_ids"
-  ],
-  "source_plus_queryables": [
-    "create_time",
-    "geometry",
-    "git_tag",
-    "mmsi_or_structure_id",
-    "slick_confidence",
-    "slick_id",
-    "slick_url",
-    "source_collated_score",
-    "source_id",
-    "source_rank",
-    "source_type",
-    "source_url"
-  ],
-  "classes": {
-    "1": [
-      "Not Oil",
-      null
-    ],
-    "2": [
-      "Anthropogenic",
-      null
-    ],
-    "3": [
-      "Natural",
-      null
-    ],
-    "4": [
-      "Infrastructure",
-      2
-    ],
-    "5": [
-      "Vessel",
-      2
-    ],
-    "6": [
-      "Vessel, old",
-      5
-    ],
-    "7": [
-      "Vessel, recent",
-      5
-    ],
-    "8": [
-      "Vessel, coincident",
-      7
-    ],
-    "9": [
-      "Ambiguous",
-      null
-    ],
-    "10": [
-      "Land",
-      1
-    ],
-    "11": [
-      "Sea Ice",
-      1
-    ],
-    "12": [
-      "Artefact",
-      1
-    ]
-  },
-  "source_types": {
-    "1": "VESSEL",
-    "2": "INFRA",
-    "3": "DARK",
-    "4": "NATURAL"
-  },
-  "aoi_types": {
-    "1": "EEZ",
-    "2": "IHO",
-    "3": "MPA",
-    "4": "USER"
-  },
-  "items_limit": {
-    "default": 10,
-    "maximum": 50000
-  },
-  "example": {
-    "bbox": [
-      11,
-      36,
-      20,
-      43
-    ],
-    "start": "2025-05-01",
-    "end": "2025-05-08",
-    "ids": [
-      3935019,
-      4110801,
-      4111347,
-      4111397,
-      4112995,
-      4112997
-    ]
-  },
-  "polygon": {
-    "wkt": "POLYGON((14 36, 15 36, 15 37, 14 37, 14 36))",
-    "ids": [
-      4111397
-    ]
-  },
-  "aoi": {
-    "mrgid": 5682,
-    "aoi_id": 224,
-    "ids": [
-      3928990,
-      3935019,
-      4110801,
-      4111347,
-      4111397,
-      4112995,
-      4112997,
-      4135543,
-      4136202
-    ]
-  },
-  "vessel": {
-    "mmsi": "215371000",
-    "rows": 46,
-    "screened_ids": [
-      3517386,
-      4111397,
-      4255584,
-      4261997,
-      4261999,
-      6345931
-    ]
-  },
-  "detail": {
-    "id": 4111397,
-    "hitl_cls": 8,
-    "rank1_mmsi": "215371000",
-    "candidates": 8,
-    "slick_url": "https://cerulean.skytruth.org/slicks/4111397?ref=api&slick_id=4111397"
-  },
-  "csv": {
-    "columns": [
-      "collectionId",
-      "itemId",
+  "queryables": {
+    "api.classification_catalog": [
+      "description",
       "id",
-      "geometry"
+      "name",
+      "parent_id"
     ],
-    "geometry_prefix": "SRID=4326;"
-  },
-  "coverage": {
-    "matched": 92,
-    "scenes": 92,
-    "properties": [
-      "absolute_orbit_number",
-      "end_time",
+    "api.source_type_catalog": [
+      "citation",
+      "ext_id_name",
       "id",
-      "mode",
-      "polarization",
+      "name"
+    ],
+    "api.source_catalog": [
+      "geometry",
+      "id",
+      "source_ext_id",
+      "source_type"
+    ],
+    "api.curated_slicks": [
+      "area_m2",
+      "aspect_ratio_factor",
+      "classification",
+      "classification_name",
+      "created_at",
+      "fill_factor",
+      "geometry",
+      "id",
+      "infrastructure_analyzed_at",
+      "is_event_fragment",
+      "length_m",
+      "max_source_score",
+      "perimeter_m",
+      "polsby_popper",
+      "processing_git_tag",
+      "review_confidence",
+      "reviewed_at",
       "scene_id",
-      "scihub_ingestion_time",
-      "start_time",
-      "url"
+      "sea_ice_date",
+      "slick_confidence",
+      "slick_timestamp",
+      "slick_url",
+      "source_count",
+      "source_ids",
+      "verified_source_count",
+      "vessel_analyzed_at"
     ],
-    "geometry_types": [
-      "Polygon"
-    ],
-    "full_geometry": true
+    "api.source_associations": [
+      "area_m2",
+      "association_created_at",
+      "classification",
+      "classification_name",
+      "geometry",
+      "id",
+      "is_event_fragment",
+      "reviewed_at",
+      "scene_id",
+      "slick_confidence",
+      "slick_id",
+      "slick_timestamp",
+      "slick_url",
+      "source_ext_id",
+      "source_git_hash",
+      "source_git_tag",
+      "source_rank",
+      "source_review_confidence",
+      "source_reviewed_at",
+      "source_score",
+      "source_type",
+      "source_verified"
+    ]
   },
-  "manual_map_checks": [
-    "Open the example search in references/computer-use.md; the map shows '5 Slicks | 7 km²'.",
-    "Open https://cerulean.skytruth.org/; date_range defaults to the 12 months ending today (UTC).",
-    "Search MMSI 215371000 with dates 2024-01-01 to today; the map lists only detection 4111397."
+  "review_codes": [
+    "ANTHRO",
+    "NATURAL",
+    "INFRA",
+    "VESSEL",
+    "OLD_VESSEL",
+    "REC_VESSEL",
+    "COIN_VESSEL",
+    "AMBIGUOUS",
+    "NOT_OIL"
   ]
 }

@@ -63,7 +63,14 @@ async function check(browser) {
     return end
   }
   // Prove that archiving the optional legacy block leaves every v2 recipe usable.
-  await page.setContent(html.replace(/<!-- BEGIN ARCHIVABLE V1 -->[\s\S]*?<!-- END ARCHIVABLE V1 -->/, ""))
+  await page.route("https://explorer.test/**", (route) => {
+    const v2 = html.replace(/<!-- BEGIN ARCHIVABLE V1 -->[\s\S]*?<!-- END ARCHIVABLE V1 -->/, "")
+    return route.fulfill({
+      contentType: "text/html",
+      body: route.request().url().endsWith("/v2") ? v2 : html,
+    })
+  })
+  await page.goto("https://explorer.test/v2")
   await done()
   assert.equal(await page.locator("[data-point]").count(), 6)
   await page.click("#nextPoint")
@@ -78,8 +85,7 @@ async function check(browser) {
   assert.equal((await done()).output.features.length, 6)
   const count = await checkExamples(0)
   assert(count >= 19)
-  await page.goto("about:blank")
-  await page.setContent(html)
+  await page.goto("https://explorer.test/")
   await done()
   assert.equal(await page.locator("#recipes option").count(), count)
   if (await page.locator("#enable").count()) {

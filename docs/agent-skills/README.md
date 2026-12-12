@@ -25,11 +25,23 @@ OGC collection metadata and OpenAPI also link to the browser guide. Feature,
 CSV and tile response bodies are not rewritten. The maintenance checks below
 are not published.
 
-The [API notebook](../../notebooks/Cerulean%20API%20Guide.ipynb) links to the browser
-guide and hosted skill. The README opens that checked-in notebook through GitHub-backed Colab,
-so updates follow `main` rather than requiring a separate Drive copy. Existing
-CI builds and deploys staging after a merge to `main`; production still requires
-a release tag.
+The [v2 explorer](https://skytruth.github.io/cerulean-cloud/) runs directly from
+[one HTML file](../cerulean-api-explorer.html). The [Pages workflow](../../.github/workflows/api-guide.yml)
+checks the examples in Chrome and publishes only that file on pushes to `main`
+and `t3/proposed-changes-walkthrough`. Both branches update the same site.
+Remove the preview branch from the trigger and Pages environment when it retires.
+API releases remain separate. Publishing documentation does not deploy TiPG.
+
+### Retiring v1
+
+All legacy query instructions live in `cerulean-investigation/references/legacy-v1.md`.
+It is packaged with the skill and intentionally absent from the v2 task list
+and browser navigation. At retirement, archive it outside the distributable
+directory together with the historical Colab notebook, then remove the
+“Older integrations” section at the end of `SKILL.md` and the delimited
+`BEGIN ARCHIVABLE V1` through `END ARCHIVABLE V1` block in the explorer.
+The browser check already runs every v2 recipe with that block removed.
+Update the allowlist and expected collections together when the service changes.
 
 | Path | Contents | Shipped |
 |---|---|---|
@@ -48,4 +60,4 @@ cd docs/agent-skills && zip -r -X /tmp/cerulean-investigation.zip cerulean-inves
 python3 docs/agent-skills/cerulean-investigation-maintenance/check_contract.py
 ```
 
-It makes 22 anonymous requests (about 30 s), each tagged `utm_medium=agentic` and `utm_source=skytruth-contract-check`, prints PASS or DIFF for each of 15 API checks, then lists 3 map checks to do by hand. Run it before shipping a zip and after any deploy that changes the TiPG allowlist (`stack/cloud_run_tipg.py`) or the `slick_plus` and `source_plus` views. When a check fails, update the skill text and `expected_contract.json` together.
+Run this after deploying v2. The check compares the public allowlist and all five v2 queryable schemas, then verifies catalogs, the automatic screen, visible match counts and lookup by source ID. It uses anonymous requests with `utm_medium=agentic` and `utm_source=skytruth-contract-check`. A deployment missing v2 fails at discovery. If results change, verify the contract before updating the skill and `expected_contract.json` together.

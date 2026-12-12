@@ -13,34 +13,32 @@ Source matching is a second model. It compares each detection with AIS vessel tr
 | Evidence | Supports | Does not support alone |
 |---|---|---|
 | Radar image and polygon | A dark surface pattern at a place and time | Oil, volume, source, one distinct event |
-| Model class `cls` | Nothing; ignore it | — |
-| `machine_confidence` | Nothing; the quality screen does not use it | Any filter, ranking or interpretation |
-| Geometric score | Screening detections that have no source match | Oil, source, probability |
+| Geometric score | Screening when the maximum score is null | Oil, source, probability |
 | Collated source score | Ranking candidate sources for review | Responsibility, probability |
 | Latest human class | "Human-classified apparent oil", ambiguous, or not oil | Independent confirmation; the reviewer saw the same imagery |
 | Reviewer-verified source | "Association judged likely by a reviewer" | Responsibility, intent, legality |
 | Independent evidence: other imagery, field sample, incident report | The specific claim it covers | Other claims |
 
-For a possible origin label or a search/count by source type, use [origin.md](origin.md). Distinct positive-scoring source types measure agreement among available candidates; they do not establish oil, a true source or a probability. Keep human classifications, sole-type candidate support and mixed-type candidate support distinguishable.
+For a possible origin label or a search/count by source type, use [origin.md](origin.md). Distinct positive-scoring public source types measure agreement among available candidates; they do not establish oil, a true source or a probability. Keep human classifications, sole-type candidate support and mixed-type candidate support distinguishable.
 
 ## Recent data
 
-The FAQ describes imagery arriving 6–12 hours after acquisition and vessel data up to about 72 hours later. Among 2,000 sampled detections imaged 1–14 October 2026 that have a source match, the first match was computed a median 3.2 days after the image: 16% within 3 days and 97% within 7 days, while the other 3% took more than 14 days, up to 64. A detection from the last 7 days can therefore still lack a collated score, and it then passes the quality screen only on its geometric score. Recent detections without a source match are provisional. Keep them separate, record image and retrieval times, and recheck later. Never promise completion within 72 hours.
+The FAQ describes imagery arriving 6–12 hours after acquisition and vessel data up to about 72 hours later. Treat the last seven days as provisional, including matches already present. Record image and retrieval times. Recheck the window as new matching and human reviews arrive. Older windows may also change. Neither a null analysis timestamp nor the age of a detection establishes processing status.
 
 ## Coverage context
 
 Coverage is usually supporting context. For a small AOI or a period under one year, make it explicit in the main answer: how much of the requested area intersects inventoried scene footprints, on which dates, and with what gaps. Use the [API recipe](api.md#coverage-context). Even 100% intersected once is not continuous monitoring; sparse footprints or long gaps prevent extrapolating detection counts or absence of detections to the whole area and period.
 
-`sentinel1_grd` is Cerulean's scene inventory, not a complete catalogue of all satellite acquisitions or a processing-success record. Full scene footprints can include unprocessed or unsuitable areas. Describe zero matches as “no intersecting scenes in this inventory for this query,” not proof that no satellite observed the area. Keep inventory coverage distinct from confirmed processed and usable coverage.
+Distinguish inventoried footprints, confirmed processing and usable imagery. Several detections in one scene can reflect a single observation. An empty query cannot establish how often the area was observed.
 
 ## Before comparing areas, periods, vessels or companies
 
 1. **Population:** detection records, reviewed detections, candidate associations, or grouped events?
-2. **Coverage:** footprint intersections and acquisition dates in `public.sentinel1_grd`, with the inventory limitations above. From 2025-10-27 to 2026-10-26 (UTC), the inventory held 263 scenes intersecting 2.5°E 56.5°N in the central North Sea and 0 intersecting 40.3°W 22.5°S in Brazil's Campos Basin (`filter=S_INTERSECTS(geometry, POINT(lon lat))`).
+2. **Coverage:** compare observation dates, footprint intersections and gaps where independently available. Disclose missing coverage.
 3. **Conditions:** wind, sea state, season, processing gaps.
 4. **Dependence:** repeated or overlapping detections of one event are not independent.
 5. **Selection:** the same filters, dates and review effort. Source matching favors AIS-broadcasting vessels and mapped infrastructure.
-6. **Method versions:** model and matching code (`git_tag` in `source_plus`) can differ between records.
+6. **Method versions:** detection and matching releases (`processing_git_tag`, `source_git_tag` and `source_git_hash`) can differ between records.
 7. **Denominator:** comparable usable observations of the same area, where established; raw scene counts or calendar duration alone do not establish exposure.
 
 Without these, report a descriptive sample, not rates, trends or rankings of polluters.

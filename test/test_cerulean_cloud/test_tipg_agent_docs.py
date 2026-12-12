@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import subprocess
+import sys
 import tarfile
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -35,6 +36,9 @@ async def test_published_skill_and_install_bundle():
     ) as client:
         guide = await client.get("/llms.txt")
         assert guide.status_code == 200
+        assert "API v2" in guide.text
+        assert "legacy-v1" not in guide.text
+        assert "public.slick_plus" not in guide.text
         assert len(guide.content) < len((SKILL_ROOT / "SKILL.md").read_bytes())
         assert 'rel="describedby"' in guide.headers["link"]
         for path in SKILL_ROOT.rglob("*.md"):
@@ -116,6 +120,11 @@ async def test_browser_guide_renders_shared_references_and_landing(monkeypatch):
             response = await client.get(path)
             assert response.status_code == 200
             assert response.headers["content-type"].startswith("text/html")
+            assert "public.slick_plus" not in response.text
+            assert "public.source_plus" not in response.text
+            assert "legacy-v1" not in response.text
+            assert "colab.research.google.com" not in response.text
+            assert "https://skytruth.github.io/cerulean-cloud/" in response.text
             links = Links()
             links.feed(response.text)
             pages[path] = links
@@ -145,7 +154,8 @@ async def test_browser_guide_renders_shared_references_and_landing(monkeypatch):
         assert landing.status_code == 200
         assert 'aria-labelledby="get-started-title"' in landing.text
         assert "Read the API guide" in landing.text
-        assert "Open the example notebook" in landing.text
+        assert "Try the v2 explorer" in landing.text
+        assert "https://skytruth.github.io/cerulean-cloud/" in landing.text
         assert "/guide/origin" in landing.text
         collections = await client.get("/collections?f=html")
         assert collections.status_code == 200
@@ -300,3 +310,55 @@ def test_notebook_fetches_every_page_and_rejects_errors(notebook_helpers, monkey
     )
     with pytest.raises(RuntimeError, match="HTTP 500"):
         notebook_helpers["fetch_features"]("public.slick_plus", {}, "failed")
+
+
+def test_v2_origin_example_keeps_review_and_match_evidence_separate(tmp_path):
+    doc = (SKILL_ROOT / "references" / "origin.md").read_text()
+    script = doc.split("python3 - <<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+
+    def save(name, rows):
+        (tmp_path / f"origin-{name}.geojson").write_text(
+            json.dumps(
+                {
+                    "numberReturned": len(rows),
+                    "numberMatched": len(rows),
+                    "features": [{"properties": row} for row in rows],
+                }
+            )
+        )
+
+    save(
+        "slicks",
+        [
+            {"id": 1, "classification": "COIN_VESSEL", "source_count": 1},
+            {"id": 2, "classification": None, "source_count": 2},
+            {"id": 3, "classification": "AMBIGUOUS", "source_count": 1},
+            {"id": 4, "classification": None, "source_count": 0},
+        ],
+    )
+    matches = [
+        {"id": 10, "slick_id": 1, "source_type": "INFRA", "source_score": 0.5},
+        {"id": 11, "slick_id": 2, "source_type": "VESSEL", "source_score": 0.7},
+        {"id": 12, "slick_id": 2, "source_type": "INFRA", "source_score": 0.2},
+        {
+            "id": 13,
+            "slick_id": 3,
+            "source_type": "INFRA",
+            "source_score": -1,
+            "source_verified": True,
+        },
+    ]
+    save("candidates", matches)
+    command = [sys.executable, "-c", script]
+    subprocess.run(command, cwd=tmp_path, check=True)
+    results = json.loads((tmp_path / "origin-estimates.json").read_text())
+    assert [row["possible_origin"] for row in results] == [
+        "Vessel",
+        "Uncertain",
+        "Unknown",
+        "Unknown",
+    ]
+    assert results[2]["public_match_ids"] == [13]
+    save("candidates", matches[:-1])
+    failure = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+    assert failure.returncode and "source_count" in failure.stderr
