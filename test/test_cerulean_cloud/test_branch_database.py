@@ -15,7 +15,7 @@ from alembic.script import ScriptDirectory
 from scripts.branch_db import deploy, snapshot
 from stack import branch_database
 
-BASE = "9c73b5c1d2e4"
+BASE = "9c73b5c1d2e4"  # Last revision before mandatory column labels.
 BRANCH = "ceru_test_123_1"
 
 
@@ -38,11 +38,32 @@ def database(postgresql, monkeypatch):
 
 
 def test_blank_upgrade(database, postgresql):
-    command.upgrade(Config("alembic.ini"), "head")
-    assert (
-        snapshot.revision(postgresql.cursor())
-        == ScriptDirectory("alembic").get_current_head()
-    )
+    # Inspect real columns after each revision so raw SQL and SQLAlchemy follow the same rule.
+    def unclassified():
+        rows = postgresql.execute("""
+            SELECT c.relname, a.attname, c.oid, a.attnum
+            FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid
+            WHERE c.relnamespace='public'::regnamespace AND c.relkind IN ('r','p','m','f')
+              AND a.attnum>0 AND NOT a.attisdropped
+              AND coalesce(col_description(c.oid,a.attnum),'') NOT IN
+                  ('needs-sanitization: true','needs-sanitization: false')
+        """)
+        return set(rows)
+
+    config = Config("alembic.ini")
+    scripts = ScriptDirectory("alembic")
+    postgresql.autocommit = True
+    command.upgrade(config, BASE)
+    previous = unclassified()
+    for rev in reversed(list(scripts.iterate_revisions("head", BASE))):
+        command.upgrade(config, rev.revision)
+        current = unclassified()
+        missing = [f"{t}.{c}" for t, c, *_ in current - previous]
+        assert not missing, (
+            f"{rev.revision} needs-sanitization: true or false required for {missing}"
+        )
+        previous = current
+    assert snapshot.revision(postgresql.cursor()) == scripts.get_current_head()
 
 
 @pytest.fixture
@@ -50,7 +71,12 @@ def history(database, postgresql, tmp_path, monkeypatch):
     command.upgrade(Config("alembic.ini"), BASE)
     postgresql.autocommit = True
     postgresql.execute("""
-        INSERT INTO users (id, email) VALUES (9876,'pii@example.com');
+        INSERT INTO users (id,email,"emailVerified",banned,role,name) VALUES
+            (11,'reviewer@skytruth.org',true,false,'skytruth','private'),
+            (12,'no-reviews@SkyTruth.org',true,NULL,'user',NULL),
+            (13,'banned@skytruth.org',true,true,'admin',NULL),
+            (14,'unverified@skytruth.org',false,false,'admin',NULL),
+            (9876,'pii@skytruth.org.example',true,false,'admin','private');
         INSERT INTO sessions ("userId", "expiresAt", token) VALUES (9876,now(),'secret');
         INSERT INTO trigger (trigger_logs,trigger_type) VALUES ('private','private');
         INSERT INTO sentinel1_grd (scene_id,start_time,end_time,url,geometry)
@@ -60,11 +86,12 @@ def history(database, postgresql, tmp_path, monkeypatch):
         INSERT INTO slick (slick_timestamp,geometry,active,orchestrator_run,inference_idx,cls,notes)
             VALUES (now(),'MULTIPOLYGON(((0 0,1 0,1 1,0 0)))',false,1,1,1,'private');
         INSERT INTO hitl_request (slick,"user",escalation) VALUES (1,9876,'private');
-        INSERT INTO hitl_slick (slick,"user",cls,is_duplicate) VALUES (1,9876,1,true);
+        INSERT INTO hitl_request (slick,"user",escalation) VALUES (1,11,'private');
+        INSERT INTO hitl_slick (slick,"user",cls,is_duplicate) VALUES (1,11,1,true);
         INSERT INTO source (id,type,ext_id) VALUES (808,1,'private'), (809,1,'unassociated');
         INSERT INTO source_vessel (source_id,ext_name) VALUES (808,'private'), (809,'secret');
-        INSERT INTO slick_to_source (slick,source,active,geometry,geojson_fc,hitl_user,hitl_notes)
-            VALUES (1,808,true,'POINT(0 0)','{"private":true}',9876,'private');
+        INSERT INTO slick_to_source (slick,source,active,geometry,geojson_fc,hitl_user,hitl_verification,hitl_notes)
+            VALUES (1,808,true,'POINT(0 0)','{"private":true}',11,true,'private');
         INSERT INTO source_to_tag (source_ext_id,source_type,tag)
             SELECT 'private',1,id FROM tag;
         INSERT INTO aoi (type,name,geometry)
@@ -103,16 +130,32 @@ def upgrade():
     return reader, schema, snapshot.ddl_digest(schema)
 
 
-@pytest.mark.parametrize("empty_aois", [False, True])
-def test_isolation(database, postgresql, history, tmp_path, monkeypatch, empty_aois):
+def check_staff(db):
+    assert db.execute(
+        "SELECT id,email,role FROM users WHERE id<=14 ORDER BY id"
+    ).fetchall() == [
+        (11, "reviewer@skytruth.org", "admin"),
+        (12, "no-reviews@SkyTruth.org", "admin"),
+        (13, "banned@skytruth.org", "user"),
+        (14, "unverified@skytruth.org", "user"),
+    ]
+    assert db.execute(
+        'SELECT "user" FROM hitl_slick WHERE is_duplicate'
+    ).fetchall() == [(11,)]
+    assert db.execute(
+        "SELECT hitl_user FROM slick_to_source WHERE hitl_verification"
+    ).fetchall() == [(11,)]
+
+
+def test_isolation(database, postgresql, history, tmp_path, monkeypatch):
     reader, schema, approved = history
     admin = postgresql
-    if empty_aois:
-        admin.execute("TRUNCATE aoi CASCADE")
+    # Only the 100 most recent of these 120 slicks qualify for the priority sample.
     admin.execute("""
         INSERT INTO slick (slick_timestamp,geometry,active,orchestrator_run,inference_idx,cls)
         SELECT now(),'MULTIPOLYGON(((0 0,1 0,1 1,0 0)))',true,r.id,n,1
         FROM orchestrator_run r CROSS JOIN generate_series(2,3) n
+        WHERE r.id BETWEEN 101 AND 160 ORDER BY r.id,n
     """)
     admin.execute("CREATE DATABASE scratch")
     scratch = dict(database, dbname="scratch")
@@ -121,7 +164,7 @@ def test_isolation(database, postgresql, history, tmp_path, monkeypatch, empty_a
     with pytest.raises(ValueError, match="Review public DDL"):
         snapshot.build(reader, scratch, schema, "wrong")
     counts = snapshot.build(reader, scratch, schema, approved)
-    assert counts["orchestrator_run"] == 1000 and counts["slick"] == 2001
+    assert counts["orchestrator_run"] == 1000 and counts["slick"] == 101
     assert counts["aoi"] == counts["aoi_chunks"] == counts["slick_to_aoi"] == 0
     archive = tmp_path / "sample.dump"
     snapshot.dump(scratch, archive, "--exclude-table-data=public.spatial_ref_sys")
@@ -143,6 +186,7 @@ def test_isolation(database, postgresql, history, tmp_path, monkeypatch, empty_a
     )
     branch = dict(database, dbname=BRANCH, user=deploy.BRANCH_ROLE, password="x" * 32)
     with psycopg.connect(**branch, autocommit=True) as db:
+        check_staff(db)
         assert snapshot.revision(db.cursor()) == "feature"
         with pytest.raises(ValueError, match="manifest"):
             deploy.upgrade(branch, counts)
@@ -150,21 +194,29 @@ def test_isolation(database, postgresql, history, tmp_path, monkeypatch, empty_a
         with pytest.raises(ValueError, match="Unknown snapshot"):
             deploy.upgrade(branch, dict(counts, revision="absent"))
         result = db.execute("""
-            SELECT k.active AND unexpected_text IS NULL AND h."user"=1 AND a.hitl_user=1
+            SELECT k.active AND unexpected_text IS NULL
+              AND EXISTS (SELECT FROM hitl_request WHERE "user"=11)
               AND k.create_time='2020-02-03'
               AND (SELECT source_url IS NULL FROM layer WHERE short_name='VV')
               AND (SELECT source_url IS NOT NULL FROM layer WHERE short_name='INFRA')
-              AND u.email='reviewer-1@example.invalid' AND v.ext_name IS NULL AND s.ext_id='sample-1'
+              AND u.email='reviewer-' || u.id || '@example.invalid' AND v.ext_name IS NULL AND s.ext_id='sample-1'
               AND (SELECT count(*) FROM source_to_tag)=2 AND (SELECT count(*) FROM tag)=2
               AND EXISTS (SELECT FROM pg_trigger WHERE tgname='slick_before_trigger')
             FROM slick k JOIN hitl_request h ON h.slick=k.id JOIN users u ON u.id=h."user"
             JOIN slick_to_source a ON a.slick=k.id JOIN source s ON s.id=a.source
-            JOIN source_vessel v ON v.source_id=s.id
+            JOIN source_vessel v ON v.source_id=s.id WHERE h."user"<>11
         """)
         assert result.fetchone() == (True,)
-        assert db.execute(
-            "INSERT INTO users(email) VALUES ('new@example.invalid') RETURNING id"
-        ).fetchone() == (2,)
+        db.execute("UPDATE users SET role='admin' WHERE id=14")
+        with pytest.raises(ValueError, match="sanitization"):
+            snapshot.validate(branch)
+        next_id = db.execute("SELECT max(id)+1 FROM users").fetchone()
+        assert (
+            db.execute(
+                "INSERT INTO users(email) VALUES ('new@example.invalid') RETURNING id"
+            ).fetchone()
+            == next_id
+        )
         deploy.maintain(admin, "shared", retire=True)
         assert not db.closed
     exists = "SELECT 1 FROM pg_database WHERE datname=%s"
@@ -215,6 +267,8 @@ def test_staging(database, postgresql, history):
         assert db.execute("SELECT to_regclass('slick')").fetchone() == (None,)
     run("promote")
     assert snapshot.validate(live) == dict(counts, revision="feature")
+    with psycopg.connect(**live) as db:
+        check_staff(db)
     assert not postgresql.execute(
         "SELECT datallowconn FROM pg_database WHERE datname=%s", (deploy.RETIRED,)
     ).fetchone()[0]

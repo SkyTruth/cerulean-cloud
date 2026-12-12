@@ -10,14 +10,14 @@ from datetime import datetime, timedelta, timezone
 from google.cloud import storage
 from psycopg import connect, sql
 
-from .sample import RUN_LIMIT, projections
+from .sample import ROLE, RUN_LIMIT, STAFF, projections
 
 CORE = ("orchestrator_run", "sentinel1_grd", "slick", "slick_to_source", "source")
 EMPTY = (
     "sessions accounts verifications historical_run aoi aoi_user aoi_chunks aoi_i18n slick_to_aoi"
 ).split()
 MAX_ARCHIVE_BYTES, MAX_DATABASE_BYTES = 1024**3, 4 * 1024**3
-PREFIX = "cerulean/v3"
+PREFIX = "cerulean/v4"
 KEY = re.compile(rf"{PREFIX}/\d{{8}}T\d{{6}}Z-\w+\.dump")
 RESTORE = "pg_restore --schema=public --no-owner --no-acl --no-tablespaces".split()
 
@@ -61,10 +61,13 @@ def copy_rows(src, dst, full):
             raise ValueError(f"Incomplete copy of {table}")
 
     dst.execute("""
-        INSERT INTO users (id,email) SELECT 1,'reviewer-1@example.invalid' WHERE NOT EXISTS (SELECT FROM users);
         INSERT INTO filter (id,url,name) VALUES (1,'https://example.invalid/','Sample');
+        WITH sample_user AS (
+            INSERT INTO users (id,email,role)
+            SELECT id,'reviewer-' || id || '@example.invalid','user'
+            FROM (SELECT coalesce(max(id),0)+1 AS id FROM users) next_user RETURNING id)
         INSERT INTO subscription (id,"user",filter,frequency,active)
-            SELECT 1,1,1,id,false FROM frequency WHERE short_name='DAILY';
+            SELECT 1,sample_user.id,1,frequency.id,false FROM sample_user,frequency WHERE short_name='DAILY';
         DO $$ DECLARE col record; BEGIN
             FOR col IN SELECT table_name, column_name,
                 pg_get_serial_sequence(format('public.%I',table_name), column_name) AS seq
@@ -93,21 +96,24 @@ def validate(db):
             if (table in CORE and not count) or (table in EMPTY and count):
                 raise ValueError(f"Unexpected row count for {table}")
             result[table] = count
-        cur.execute("""
-            SELECT EXISTS (SELECT FROM users WHERE email <> 'reviewer-' || id || '@example.invalid'
+        cur.execute(f"""
+            SELECT EXISTS (SELECT FROM users WHERE (NOT ({STAFF}) AND email <> 'reviewer-' || id || '@example.invalid')
+                OR role IS DISTINCT FROM ({ROLE})
                 OR name IS NOT NULL OR "firstName" IS NOT NULL OR "lastName" IS NOT NULL
-                OR image IS NOT NULL OR organization IS NOT NULL OR location IS NOT NULL)
+                OR image IS NOT NULL OR organization IS NOT NULL OR location IS NOT NULL
+                OR "organizationType" IS NOT NULL OR "emailConsent" IS TRUE OR "banReason" IS NOT NULL)
             OR (SELECT count(*) FROM filter) <> 1
             OR EXISTS (SELECT FROM filter WHERE url <> 'https://example.invalid/' OR name IS DISTINCT FROM 'Sample')
             OR (SELECT count(*) FROM subscription) <> 1
-            OR EXISTS (SELECT FROM subscription WHERE active IS DISTINCT FROM false)
+            OR EXISTS (SELECT FROM subscription s JOIN users u ON u.id=s."user"
+                       WHERE s.active IS DISTINCT FROM false OR {STAFF})
             OR EXISTS (SELECT FROM trigger WHERE trigger_logs <> 'redacted')
             OR EXISTS (SELECT FROM orchestrator_run WHERE inference_run_logs <> 'redacted')
             OR EXISTS (SELECT FROM hitl_request WHERE escalation IS NOT NULL)
             OR EXISTS (SELECT FROM tag WHERE public IS NOT TRUE OR owner IS NOT NULL)
             OR EXISTS (SELECT FROM slick WHERE notes IS NOT NULL)
             OR EXISTS (SELECT FROM slick_to_source WHERE hitl_notes IS NOT NULL
-                OR geojson_fc::jsonb <> '{"type":"FeatureCollection","features":[]}'::jsonb)
+                OR geojson_fc::jsonb <> '{{"type":"FeatureCollection","features":[]}}'::jsonb)
             OR EXISTS (SELECT FROM source_vessel WHERE ext_name IS NOT NULL OR flag IS NOT NULL)
             OR EXISTS (SELECT FROM source_infra WHERE ext_name IS NOT NULL OR mmsi IS NOT NULL
                 OR operator IS NOT NULL)

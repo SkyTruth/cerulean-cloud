@@ -3,6 +3,9 @@
 from psycopg import sql
 
 RUN_LIMIT = 1000
+STAFF = "email ~* '^[^@[:space:]]+@skytruth[.]org$'"
+ROLE = f"""CASE WHEN {STAFF} AND "emailVerified" AND banned IS NOT TRUE
+           THEN 'admin' ELSE 'user' END"""
 # Reserve room for older and uncommon cases, fill the rest with recent runs.
 RUNS = f"""
 WITH priority AS (
@@ -99,14 +102,19 @@ def projections(src, full):
         geometry_count,largest_area,median_area,geometric_slick_potential,
         {precursors} AS precursor_slicks FROM slick {slick_filter}"""
 
-    # Stable replacement IDs across all tables without exporting profiles or tracks.
-    reviewers = f"""(SELECT uid,row_number() OVER (ORDER BY uid) AS reviewer FROM (
+    # Keep staff even without reviews. Allocate placeholder IDs above every staff ID.
+    reviewers = f"""(WITH staff AS (
+        SELECT id,email,"emailVerified",banned FROM users WHERE {STAFF})
+        SELECT uid,email,"emailVerified",banned,
+            coalesce(id, (SELECT coalesce(max(id),0) FROM staff) + row_number() OVER (ORDER BY uid)) AS reviewer
+        FROM (
         SELECT "user" AS uid FROM hitl_request WHERE true {linked}
         UNION SELECT "user" FROM hitl_slick WHERE true {linked}
-        UNION SELECT hitl_user FROM slick_to_source WHERE hitl_user IS NOT NULL {linked}) u) r"""
-    queries["users"] = (
-        f"SELECT reviewer AS id,'reviewer-' || reviewer || '@example.invalid' AS email FROM {reviewers}"
-    )
+        UNION SELECT hitl_user FROM slick_to_source WHERE hitl_user IS NOT NULL {linked}
+        ) u FULL JOIN staff ON staff.id=uid) r"""
+    queries["users"] = f"""SELECT reviewer AS id,
+        coalesce(email,'reviewer-' || reviewer || '@example.invalid') AS email,
+        "emailVerified",banned,{ROLE} AS role FROM {reviewers}"""
     for table, fields in (
         ("hitl_slick", "cls,confidence,update_time,is_duplicate"),
         ("hitl_request", "date_requested,date_notified"),

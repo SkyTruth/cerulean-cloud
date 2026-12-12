@@ -127,8 +127,10 @@ def isolate(conn, admin, name, password, archive):
                 "CREATE EXTENSION postgis; GRANT CREATE ON SCHEMA public TO cerulean_test_branch"
             )
         db = dict(admin, dbname=name, user=BRANCH_ROLE, password=password)
+        restoring = time.monotonic()
         snapshot.restore(db, archive)
-        print(f"Restored {archive.stat().st_size} bytes", counts)
+        elapsed = time.monotonic() - restoring
+        print(f"Restored {archive.stat().st_size} bytes in {elapsed:.2f}s", counts)
         snapshot.measure(db)
         upgrade(db, counts)
     except Exception:
