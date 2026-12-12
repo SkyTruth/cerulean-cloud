@@ -1,5 +1,6 @@
 """Prepare isolated databases, upgrade before cutover, and retire only known copies."""
 
+import json
 import os
 import re
 import subprocess
@@ -14,6 +15,12 @@ from psycopg import connect, sql
 from stack.branch_database import BRANCH_NAME, BRANCH_ROLE, check_target
 from . import snapshot
 
+LIVE = "cerulean-cloud-staging-database"
+CANDIDATE = "ceru_staging_candidate"
+RETIRED = "ceru_staging_retired"
+READY = "cerulean-staging-v1:ready:"
+OFFLINE = "cerulean-staging-v1:offline"
+BUILDING = "cerulean-staging-v1:building"
 MARKER = "cerulean-branch-v1"
 
 
@@ -26,9 +33,10 @@ def local(port, user, password, dbname="postgres"):
 def upgrade(db, expected):
     from alembic.script import ScriptDirectory
 
-    check_target("test", db["dbname"], db["password"])
-    if db["user"] != BRANCH_ROLE:
-        raise ValueError("Expected restricted TEST login")
+    if db["dbname"] != CANDIDATE:
+        check_target("test", db["dbname"], db["password"])
+        if db["user"] != BRANCH_ROLE:
+            raise ValueError("Expected restricted TEST login")
     if db["host"] != "127.0.0.1" or snapshot.validate(db) != expected:
         raise ValueError("Unexpected destination or snapshot manifest")
     scripts = ScriptDirectory("alembic")
@@ -53,7 +61,8 @@ def upgrade(db, expected):
 
 
 def mark(conn, name, label):
-    label = f"{MARKER}:{label}:{int(time.time())}"
+    if BRANCH_NAME.fullmatch(name):
+        label = f"{MARKER}:{label}:{int(time.time())}"
     conn.execute(
         sql.SQL("COMMENT ON DATABASE {} IS {}").format(sql.Identifier(name), label)
     )
@@ -131,6 +140,67 @@ def isolate(conn, admin, name, password, archive):
     print(f"TEST preparation: {time.monotonic() - started:.1f}s")
 
 
+def staging(conn, admin, action, schema=None, prod=None, approved=None):
+    # Preparation can run alongside normal deploys but never another refresh.
+    lock = "SELECT pg_try_advisory_lock(hashtext('staging-refresh'))"
+    if not conn.execute(lock).fetchone()[0]:
+        raise ValueError("STAGING refresh already running")
+    rows = conn.execute("""
+        SELECT datname, pg_has_role(datdba,'USAGE'), datallowconn, shobj_description(oid,'pg_database')
+        FROM pg_database WHERE NOT datistemplate
+    """)
+    state = {row[0]: row[1:] for row in rows}
+    if state.get(LIVE, ())[:2] != (True, True):
+        raise ValueError("Expected live STAGING owned by this login")
+    if action == "remove-retired":
+        if state.get(RETIRED) != (True, False, OFFLINE):
+            raise ValueError("Missing marked offline predecessor")
+        return conn.execute("DROP DATABASE ceru_staging_retired")
+    if RETIRED in state:
+        raise ValueError("Review offline STAGING before another refresh")
+    db = dict(admin, dbname=CANDIDATE)
+    if action == "prepare":
+        # Creation fails if the slot is occupied. Only drop a copy we just created.
+        conn.execute("CREATE DATABASE ceru_staging_candidate TEMPLATE template0")
+        try:
+            mark(conn, CANDIDATE, BUILDING)
+            conn.execute("REVOKE ALL ON DATABASE ceru_staging_candidate FROM PUBLIC")
+            with connect(**db) as owner:
+                owner.execute("CREATE EXTENSION postgis")
+            counts = snapshot.build(prod, db, schema, approved, full=True)
+            mark(conn, CANDIDATE, READY + json.dumps(counts))
+        except Exception:
+            conn.execute("DROP DATABASE ceru_staging_candidate")
+            raise
+        return
+    owner, enabled, marker = state.get(CANDIDATE, (False, False, None))
+    ready = owner and enabled and (marker or "").startswith(READY)
+    if action == "discard" and (ready or (owner and marker == BUILDING)):
+        return conn.execute("DROP DATABASE ceru_staging_candidate")
+    if action != "promote" or not ready:
+        raise ValueError("Expected a validated STAGING candidate")
+    from alembic.script import ScriptDirectory
+
+    with connect(**dict(admin, dbname=LIVE)) as current, current.cursor() as cur:
+        if snapshot.revision(cur) != ScriptDirectory("alembic").get_current_head():
+            raise ValueError("Deploy main to STAGING first")
+    upgrade(db, json.loads(marker[len(READY) :]))
+    # Keep the migrated candidate retryable if clients have not drained.
+    mark(conn, CANDIDATE, READY + json.dumps(snapshot.validate(db)))
+    with conn.transaction():
+        sessions = "SELECT 1 FROM pg_stat_activity WHERE datname IN (%s,%s) LIMIT 1"
+        if conn.execute(sessions, (LIVE, CANDIDATE)).fetchone():
+            raise ValueError("Drain STAGING connections and retry")
+        conn.execute("""
+            SET LOCAL lock_timeout='5s';
+            ALTER DATABASE "cerulean-cloud-staging-database" ALLOW_CONNECTIONS false;
+            ALTER DATABASE "cerulean-cloud-staging-database" RENAME TO ceru_staging_retired;
+            ALTER DATABASE ceru_staging_candidate RENAME TO "cerulean-cloud-staging-database";
+        """)
+        mark(conn, RETIRED, OFFLINE)
+        mark(conn, LIVE, None)
+
+
 def pulumi(*args):
     return subprocess.check_output(
         ["pulumi", *args, "--stack", "test"], text=True
@@ -140,21 +210,32 @@ def pulumi(*args):
 def run(action, work):
     env = os.environ
     archive, schema = work / "sample.dump", work / "public.schema"
-    if action == "snapshot":
+    prod = None
+    if action in ("snapshot", "prepare"):
         prod = local(
             5433,
             "cerulean_snapshot_reader",
             env.pop("SNAPSHOT_READER_PASSWORD"),
             "cerulean-cloud-prod20240903-database",
         )
+    approved = env.get("APPROVED_SCHEMA_SHA256")
+    if action == "snapshot":
         scratch = local(
             55432, "postgres", env.pop("SCRATCH_PASSWORD"), "snapshot_build"
         )
-        counts = snapshot.build(
-            prod, scratch, schema, env.get("APPROVED_SCHEMA_SHA256")
-        )
+        counts = snapshot.build(prod, scratch, schema, approved)
         snapshot.dump(scratch, archive, "--exclude-table-data=public.spatial_ref_sys")
         return snapshot.publish(snapshot.bucket(), archive, counts)
+
+    if action in ("prepare", "promote", "discard", "remove-retired"):
+        prefix = (
+            "cerulean-338116:europe-west1:cerulean-cloud-staging-database-instance-"
+        )
+        if not re.fullmatch(prefix + "[a-z0-9-]+", env["STAGING_REFRESH_INSTANCE"]):
+            raise ValueError("Unexpected STAGING instance")
+        admin = local(5434, LIVE, env.pop("STAGING_REFRESH_PASSWORD"))
+        with connect(**admin, autocommit=True) as conn:
+            return staging(conn, admin, action, schema, prod, approved)
 
     prefix = "cerulean-338116:europe-west1:cerulean-cloud-test-database-instance-"
     if not re.fullmatch(prefix + "[a-z0-9-]+", env["TEST_INSTANCE"]):

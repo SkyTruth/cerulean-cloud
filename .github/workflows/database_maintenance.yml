@@ -4,8 +4,8 @@ on:
     inputs:
       operation:
         type: choice
-        description: Refresh the TEST sample or clean up idle databases
-        options: [snapshot, expire]
+        description: TEST snapshot or cleanup, or a STAGING refresh step
+        options: [snapshot, expire, prepare, promote, discard, remove-retired]
         required: true
   workflow_run:
     workflows: ["Test and Deploy"]
@@ -13,6 +13,7 @@ on:
   schedule:
     - cron: '31 4 * * *'
     - cron: '17 3 * * 0'
+    - cron: '17 5 1 * *'
 
 permissions:
   contents: read
@@ -70,3 +71,27 @@ jobs:
       - uses: ./.github/actions/branch_db_tools
         with: {operation: expire}
       - run: python -m scripts.branch_db.deploy expire
+
+  staging:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (contains(fromJSON('["prepare","promote","discard","remove-retired"]'), inputs.operation) ||
+       (github.event.schedule == '17 5 1 * *' && vars.ENABLE_MONTHLY_STAGING_PREPARE == 'true'))
+    environment: staging-refresh
+    # The single candidate slot is also enforced by CREATE DATABASE.
+    concurrency: ${{ inputs.operation == 'promote' && 'staging' || 'staging-copy' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      OPERATION: ${{ inputs.operation || 'prepare' }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: main, persist-credentials: false}
+      - uses: ./.github/actions/branch_db_tools
+        with:
+          operation: ${{ env.OPERATION }}
+      - run: python -m scripts.branch_db.deploy "$OPERATION"
+        env:
+          SNAPSHOT_READER_PASSWORD: ${{ env.OPERATION == 'prepare' && secrets.SNAPSHOT_READER_PASSWORD || '' }}
+          APPROVED_SCHEMA_SHA256: ${{ vars.APPROVED_SCHEMA_SHA256 }}
+          STAGING_REFRESH_PASSWORD: ${{ secrets.STAGING_REFRESH_PASSWORD }}

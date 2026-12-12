@@ -19,7 +19,7 @@ runs:
           sudo apt-get install -y postgresql-client-18
         fi
         echo '/usr/lib/postgresql/18/bin' >> "$GITHUB_PATH"
-    - if: inputs.operation == 'isolate'
+    - if: inputs.operation == 'promote' || inputs.operation == 'isolate'
       shell: bash
       run: pip install -r requirements.txt
     - if: inputs.operation == 'expire'
@@ -27,7 +27,7 @@ runs:
       with:
         workload_identity_provider: projects/734798842681/locations/global/workloadIdentityPools/my-pool/providers/gh-provider
         service_account: git-cerulean-cloud@cerulean-338116.iam.gserviceaccount.com
-    - if: inputs.operation == 'snapshot'
+    - if: inputs.operation != 'expire' && inputs.operation != 'isolate'
       uses: google-github-actions/auth@v2
       with:
         workload_identity_provider: ${{ vars.SNAPSHOT_WIF_PROVIDER }}
@@ -36,6 +36,7 @@ runs:
       env:
         OPERATION: ${{ inputs.operation }}
         SOURCE: ${{ vars.SNAPSHOT_SOURCE_INSTANCE }}
+        STAGING: ${{ vars.STAGING_REFRESH_INSTANCE }}
       run: |
         set -euo pipefail
         connect_proxy() {
@@ -53,5 +54,9 @@ runs:
             connect_proxy test "$instance" 5433
             echo "TEST_INSTANCE=$instance" >> "$GITHUB_ENV" ;;
           snapshot) connect_proxy prod20240903 "$SOURCE" 5433 ;;
+          prepare|promote|discard|remove-retired)
+            if [[ "$OPERATION" == prepare ]]; then connect_proxy prod20240903 "$SOURCE" 5433; fi
+            connect_proxy staging "$STAGING" 5434
+            echo "STAGING_REFRESH_INSTANCE=$STAGING" >> "$GITHUB_ENV" ;;
           *) exit 1 ;;
         esac
