@@ -54,6 +54,34 @@ async function check(browser) {
     if (key === "coverage")
       assert(output.estimated_percent_seen_once > 0 && output.estimated_percent_seen_once < 100)
     if (key === "membership") assert.equal(output.features.length, 5)
+    if (key === "raw") {
+      assert.equal(output.features[0].id, 1038)
+      assert.equal(output.features[0].properties.exclusion_reason, "inactive")
+      assert.equal(output.features[0].properties.is_curated, false)
+    }
+    if (key === "exclusions")
+      assert.deepEqual(
+        output.features.map((f) => f.properties.exclusion_reason),
+        ["not_oil", "nonpositive_score", "low_or_missing_confidence"],
+      )
+    if (key === "precursors") {
+      assert.equal(await lab.locator(".request-url").count(), 1)
+      assert.deepEqual(
+        output.features.map((f) => f.id),
+        [1038],
+      )
+      assert.equal(output.features[0].properties.source_ids, null)
+    }
+    if (key === "observations") {
+      assert.equal(output.features.length, 7)
+      assert.equal(output.features[0].properties.detection_count, 0)
+      assert.equal(output.features[1].properties.detection_count, 1)
+    }
+    if (key === "empty") {
+      assert.equal(output.features.length, 1)
+      assert.equal(output.features[0].properties.processing_status, "succeeded")
+      assert.equal(output.features[0].properties.scene_id, "DEMO-S1-EMPTY")
+    }
     if (key === "boundary") {
       assert.equal(output.candidates, 6)
       assert.equal(output.intersections, 5)
@@ -75,6 +103,7 @@ async function check(browser) {
       })
     await ui(lab, "views").getByText("Requests").click()
     if (key === "export") assert.equal(await lab.locator(".request").count(), 3)
+    if (key === "precursors") assert.equal(await lab.locator(".request").count(), 2)
     if (!(await page.locator("#retired").count())) {
       for (const url of await lab.locator(".request code").allTextContents())
         assert.match(url, /\/collections\/api\./)
@@ -238,7 +267,17 @@ return data`)
       seen.add(key)
     }
   }
-  assert.equal(seen.size, 23)
+  assert.equal(seen.size, 28)
+  const contract = JSON.parse(
+    fs.readFileSync("docs/agent-skills/cerulean-investigation-maintenance/expected_contract.json", "utf8"),
+  )
+  for (const [collection, columns] of Object.entries(contract.queryables)) {
+    await page.selectOption("#collection", collection.slice(4))
+    assert.deepEqual(
+      (await page.locator("#dictionary tr td:first-child code").allTextContents()).sort(),
+      columns,
+    )
+  }
   assert(await page.locator('#interpretation a[href*="cerulean-investigation/SKILL.md"]').count())
   // The full first footprint crosses this narrow strip, but its center is outside.
   // A hole in a second polygon excludes a different detection inside the overall bbox.
@@ -331,7 +370,7 @@ return data`)
   await page.emulateMedia({ colorScheme: "dark" })
   await page.goto("https://explorer.test/#example-batch")
   await page.waitForSelector('#scenes .lab[data-active="batch"][data-state="complete"]')
-  assert.equal(await page.locator("article .lab").count(), 10)
+  assert.equal(await page.locator("article .lab").count(), 12)
   if (await page.locator("#enable").count()) {
     await page.click("#retired summary")
     await page.click("#enable")

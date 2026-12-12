@@ -1997,7 +1997,9 @@
         <a href="#detections">Filter detections</a>
         <a href="#boundaries">EEZs and coverage</a>
         <a href="#scenes">Slicks and scenes</a>
+        <a href="#observations">Scene inventory</a>
         <a href="#screening">Screening and review</a>
+        <a href="#raw">Recover a missing ID</a>
         <a href="#recent">Recent data</a>
         <a href="#sources">Vessels and structures</a>
         <a href="#origins">Possible origins</a>
@@ -2163,7 +2165,8 @@
                     <td><code>datetime</code></td>
                     <td>
                       Two UTC timestamps separated by <code>/</code>. The interval includes the start and
-                      excludes the end. Detections and matches both use image acquisition time.
+                      excludes the end. Detections and matches use <code>slick_timestamp</code>.
+                      Scene inventory uses acquisition <code>start_time</code>.
                     </td>
                   </tr>
                   <tr>
@@ -2291,6 +2294,14 @@
                     </td>
                   </tr>
                   <tr>
+                    <td><a href="#observations"><code>api.scene_inventory</code></a></td>
+                    <td>A recorded scene footprint and the latest processing attempt, including scenes with zero detections.</td>
+                  </tr>
+                  <tr>
+                    <td><a href="#raw"><code>api.raw_detections</code></a></td>
+                    <td>A retained detection, including inactive IDs and false positives. Use this for audits.</td>
+                  </tr>
+                  <tr>
                     <td>
                       <a href="#example-sites"><code>api.source_catalog</code></a>
                     </td>
@@ -2346,7 +2357,7 @@
             <h2>Filter by an EEZ, sea or protected area</h2>
             <p>
               An exclusive economic zone (EEZ), IHO sea area or marine protected area (MPA) rarely fills
-              its bounding box. The five v2 collections do not yet provide a named-area lookup or membership
+              its bounding box. V2 does not yet provide a named-area lookup or membership
               IDs. For a real investigation, obtain a dated boundary from the relevant provider and record
               its source, identifier and edition. The <a href="https://cerulean.skytruth.org/">Cerulean map</a>
               also supports named-area searches.
@@ -2375,9 +2386,11 @@
             </p>
             <h3>Check whether the area was observed</h3>
             <p>
-              A list of detection scenes omits images without detections. For <strong>Imagery coverage</strong>
-              load an independent GeoJSON inventory with complete scene polygons, unique <code>scene_id</code>
-              and UTC <code>start_time</code> properties. Set the same period in both editors. This local
+              Use the <a href="#observations">scene inventory</a> to download full footprints for the
+              same box and period. To measure successfully processed coverage, add
+              <code>processing_status: "succeeded"</code> before downloading. In <strong>Imagery coverage</strong>,
+              load the boundary and scene GeoJSON with unique <code>scene_id</code> and UTC
+              <code>start_time</code> properties. Set the same period in both editors. This local
               example estimates the fraction covered at least once and shows gaps to each period boundary.
               Multiple slices of the same pass may represent a single visit. Footprints alone cannot establish
               processing success or usable conditions. Report coverage as unknown without an inventory.
@@ -2401,8 +2414,30 @@
               Open <code>slick_url</code> from a live record to inspect imagery, wind and nearby tracks.
             </p>
             <p>
-              Reprocessing can replace IDs. If an older ID disappears, repeat the original space and time
-              query and keep the two retrieval dates with your notes.
+              Reprocessing can replace IDs. If an older ID disappears, <a href="#raw">look it up in raw
+              detections</a> and keep both retrieval dates with your notes.
+            </p>
+          </section>
+          <section id="observations">
+            <h2>Find scenes without detections</h2>
+            <p>
+              A week with no slicks can mean several things. Was an image recorded? Did processing
+              finish? Did the model return any detections? Start with <code>api.scene_inventory</code>.
+              The example contains seven scenes, including one successful run with zero detections.
+            </p>
+            <div class="lab" data-examples="observations empty" data-labels="Scene inventory|Zero detections"></div>
+            <h3>Read the latest attempt</h3>
+            <p>
+              Each <code>scene_id</code> appears once. Compare its <code>run_id</code> with a raw
+              detection to check whether they belong to the same attempt. Only a successful run has a
+              <code>detection_count</code>. It counts all retained detections from that run, even those
+              outside the curated collection. A failed, unknown or missing run has a null count.
+            </p>
+            <p>
+              <code>analysis_status</code> tracks the vessel and infrastructure analyses separately from
+              detection processing. Both completion times yield <code>complete</code>, one yields
+              <code>partial</code> and neither yields <code>unrecorded</code>. A footprint alone cannot
+              establish usable conditions across a scene. The inventory covers scenes recorded by Cerulean.
             </p>
           </section>
           <section id="screening">
@@ -2427,6 +2462,43 @@
               <code>classification</code> and <code>classification_name</code> describe human review only.
               Null means unreviewed. Keep ambiguous reviews separate from human-classified apparent oil. Use
               <code>is_event_fragment</code> when deciding which detections need to be inspected together.
+            </p>
+          </section>
+          <section id="raw">
+            <h2>Recover a missing detection ID</h2>
+            <p>
+              Suppose you bookmarked detection <code>1038</code> and it disappeared from your results.
+              Request the same ID from <code>api.raw_detections</code>. In the sample, it became inactive.
+              Try <code>1039</code> for a review exclusion or <code>1042</code> for a current detection.
+            </p>
+            <div class="lab" data-examples="raw exclusions precursors"
+              data-labels="Check an ID|Audit exclusions|Trace predecessors"></div>
+            <h3>Why a detection disappeared</h3>
+            <p>
+              <code>is_curated</code> tells you whether the record qualifies today.
+              <code>exclusion_reason</code> reports the first check it failed, in this order.
+            </p>
+            <dl class="helpers">
+              <dt><code>inactive</code></dt>
+              <dd>The record was deactivated. Reprocessing may still be under way or may have failed.</dd>
+              <dt><code>not_oil</code></dt>
+              <dd>The latest human class, or the automatic class without a review, falls in the Not Oil family.</dd>
+              <dt><code>nonpositive_score</code></dt>
+              <dd>The maximum eligible score is zero or negative.</dd>
+              <dt><code>low_or_missing_<wbr>confidence</code></dt>
+              <dd>There is no eligible score and geometric confidence is missing or at most 0.8.</dd>
+            </dl>
+            <p>
+              Raw records include false positives. Use curated detections for ordinary counts.
+              Excluded records have null public source summaries. An inactive ID does not imply a
+              replacement. Only follow explicit <code>precursor_ids</code> links. A missing ID in both
+              collections cannot be recovered from these views.
+            </p>
+            <p>
+              For a saved raw ID, compare <code>revision</code> and <code>updated_at</code>.
+              These track writes to the detection and its related review, matching and processing
+              records. Older untouched records have revision zero and no timestamp. A write can leave
+              visible values unchanged. Revisions apply to one ID and do not preserve previous versions.
             </p>
           </section>
           <section id="recent">
@@ -2587,7 +2659,7 @@
             </p>
             <p>
               Choose a bar to try the related request. The benchmark used full vessel matches, single-item
-              lookups for structures and detections, ten batched IDs, map bounds for a week and one global
+              lookups for structures, scenes and detections, ten batched IDs, map bounds for a week and one global
               page. The examples use smaller samples. Their timers include the editor and any extra lookups.
             </p>
           </section>
@@ -2595,7 +2667,7 @@
             <div class="eyebrow">Reference</div>
             <h2>Field reference</h2>
             <p>
-              Search the five v2 collections. Select <strong>Try it</strong> to jump to an example that uses
+              Search all seven v2 collections. Select <strong>Try it</strong> to jump to an example that uses
               the collection. Timestamps use UTC. Geometry uses longitude and latitude in WGS84.
             </p>
             <div class="row" id="fields">
@@ -2711,17 +2783,17 @@
               <dd>Check imagery dates, gaps, weather and observation opportunities. An empty search cannot
                 establish clean water. Keep the most recent seven days separate as provisional.</dd>
               <dt>Screening</dt>
-              <dd>V2 exposes a curated population. The old machine-confidence field and rows excluded by
-                the current screen are unavailable. Historical thresholds cannot be reconstructed from these results.</dd>
+              <dd>Use raw detections to audit exclusions. Report those counts separately.
+                V2 omits the old machine-confidence field, so historical thresholds cannot be reconstructed.</dd>
             </dl>
             <aside>
               <svg class="icon"><use href="#i-book" /></svg>
               <div>
                 <strong>For agents and investigators</strong>
                 <p>
-                  Start with the <a href="https://github.com/SkyTruth/cerulean-cloud/blob/142fc3bd566e684f7164881d53391e008c7a9fb5/docs/agent-skills/cerulean-investigation/SKILL.md">cerulean-investigation skill</a>
+                  Start with the <a href="https://github.com/SkyTruth/cerulean-cloud/blob/f60dddb9e3fbae3f6d2f94e4fd3689a5768db16b/docs/agent-skills/cerulean-investigation/SKILL.md">cerulean-investigation skill</a>
                   for v2. It covers query selection, completeness checks, source attribution and reporting.
-                  Agents should read the <a href="https://raw.githubusercontent.com/SkyTruth/cerulean-cloud/142fc3bd566e684f7164881d53391e008c7a9fb5/docs/agent-skills/cerulean-investigation/SKILL.md">Markdown instructions</a>
+                  Agents should read the <a href="https://raw.githubusercontent.com/SkyTruth/cerulean-cloud/f60dddb9e3fbae3f6d2f94e4fd3689a5768db16b/docs/agent-skills/cerulean-investigation/SKILL.md">Markdown instructions</a>
                   before requesting data and use <code>utm_medium=agentic</code> with the public identifier
                   described there.
                 </p>
@@ -2732,9 +2804,8 @@
             <h2>Report results and give credit</h2>
             <p>
               Include the exact time interval, study boundary, filters, retrieval time and completeness check.
-              V2 scene IDs describe images with detections. They cannot establish which images had no
-              detections. Use independent scene footprints and acquisition gaps to assess observation
-              coverage, or disclose that it is unknown.
+              Use the scene inventory to report processing outcomes, intersecting footprints and gaps
+              between acquisitions. Disclose any gaps in the inventory or uncertainty about usable coverage.
             </p>
             <h3>Citation template</h3>
             <div class="citation">
@@ -2933,6 +3004,38 @@
           is_event_fragment: "Reviewer marked this as part of a larger event, null if unspecified.",
           slick_url: "Slick details in Cerulean.",
         },
+      }
+      fields.raw_detections = {
+        ...fields.curated_slicks,
+        active: "False for a deactivated detection. A replacement may not exist.",
+        automatic_classification: "Automatic class including land and sea ice overrides, before human review.",
+        is_curated: "Whether this ID currently appears in curated_slicks.",
+        exclusion_reason: "First failed check. Null if curated.",
+        run_id: "Processing attempt that produced this detection.",
+        precursor_ids: "Explicitly recorded prior detection IDs. Null means unknown.",
+        revision: "Write counter for this ID since tracking began. Zero for untouched older rows.",
+        updated_at: "Latest tracked write in UTC, null before tracking. Vocabulary edits are separate.",
+        source_ids: "Public IDs by type. Null for excluded detections.",
+        source_count: "Public match count. Null for excluded detections.",
+        verified_source_count: "Verified public match count. Null for excluded detections.",
+      }
+      fields.scene_inventory = {
+        id: "Numeric inventory ID.",
+        scene_id: "Sentinel-1 scene identifier, shared across processing attempts.",
+        start_time: "Acquisition start in UTC. Used by datetime.",
+        end_time: "Acquisition end in UTC.",
+        geometry: "Scene footprint in WGS84.",
+        absolute_orbit_number: "Absolute orbit number, if recorded.",
+        mode: "Radar acquisition mode.",
+        polarization: "Recorded radar polarization.",
+        run_id: "Latest processing attempt by start time, then ID. Null for no run.",
+        processing_status: "succeeded, failed, unknown or no_run.",
+        processed_at: "End of the latest finished attempt in UTC, including failures.",
+        processing_git_tag: fields.curated_slicks.processing_git_tag,
+        detection_count: "All retained detections from this attempt. Null unless it succeeded.",
+        analysis_status: "Both vessel and infrastructure times recorded (complete), one (partial) or neither (unrecorded).",
+        vessel_analyzed_at: fields.curated_slicks.vessel_analyzed_at,
+        infrastructure_analyzed_at: fields.curated_slicks.infrastructure_analyzed_at,
       }
       const data = {},
         examples = [],
@@ -3234,6 +3337,26 @@
           geometry,
         )
       }))
+      const raw = (data["api.raw_detections"] = detections.map(({properties: p, geometry}, i) =>
+        feature({
+          ...p, active: true, is_curated: true, automatic_classification: "VESSEL",
+          exclusion_reason: null, run_id: i + 21, precursor_ids: i === 0 ? [1038] : null,
+          updated_at: p.created_at, revision: 1,
+        }, geometry),
+      ))
+      const reasons = ["inactive", "not_oil", "nonpositive_score", "low_or_missing_confidence"]
+      reasons.forEach((reason, i) => {
+        const [x, y] = demo[i]
+        const p = raw[i].properties
+        raw.push(feature({
+          ...p, id: 1038 + i, active: i !== 0, is_curated: false, exclusion_reason: reason,
+          run_id: i === 0 ? 20 : p.run_id, precursor_ids: null, revision: 2,
+          classification: i === 1 ? "NOT_OIL" : null, classification_name: i === 1 ? "Not Oil" : null,
+          reviewed_at: i === 1 ? p.reviewed_at : null, is_event_fragment: null,
+          max_source_score: [0.9, 0.4, 0, null][i], slick_confidence: i === 3 ? 0.8 : 0.91,
+          source_count: null, verified_source_count: null, source_ids: null,
+        }, sampleFootprint(x + 0.1, y - 0.08, i)))
+      })
       const sampleScenes = demo.map(([x, y, day], i) =>
         feature(
           {
@@ -3246,13 +3369,26 @@
           box([x - 1, y - 0.85, x + 1, y + 0.85]),
         ),
       )
-      // This independently supplied scene covers part of the study area with no sample detection.
+      // Include one successful acquisition without detections in both coverage examples.
       sampleScenes.push(
         feature(
           { id: 7, scene_id: "DEMO-S1-EMPTY", start_time: "2025-05-01T14:00:00Z" },
           box([13, 36.8, 15, 37.8]),
         ),
       )
+      data["api.scene_inventory"] = sampleScenes.map(({properties: p, geometry}, i) => {
+        const run_id = i + 21
+        const t = detections[i]?.properties
+        return feature({
+          ...p, run_id, mode: "IW", polarization: "VV VH", processing_git_tag: "demo",
+          end_time: p.end_time ?? "2025-05-01T14:01:00Z", absolute_orbit_number: 400 + i,
+          processing_status: "succeeded", processed_at: t?.created_at ?? "2025-05-01T18:00:00Z",
+          detection_count: raw.filter(f => f.properties.run_id === run_id).length,
+          analysis_status: !t ? "unrecorded" : t.vessel_analyzed_at ? "complete" : "partial",
+          vessel_analyzed_at: t?.vessel_analyzed_at ?? null,
+          infrastructure_analyzed_at: t?.infrastructure_analyzed_at ?? null,
+        }, geometry)
+      })
       const outline = poly([
         [11.6, 35.55],
         [15.8, 35.55],
@@ -3293,12 +3429,12 @@ const features = candidates.features.filter(f =>
 return {type: "FeatureCollection", features,
   candidates: candidates.numberMatched,
   intersections: features.length}`,
-        "The teal outline is your boundary. JSON reports both counts. Keep the full polygons for this test.",
+        "The colored outline is your boundary. JSON reports both counts. Keep the full polygons for this test.",
       )
       example(
         "inventory",
         "Check imagery coverage",
-        "Use independent scene footprints including images without detections. The calculation runs locally.",
+        "Use complete scene footprints including images without detections. The calculation runs locally.",
         `const period = "2025-05-01T00:00:00Z/2025-05-08T00:00:00Z"
 const [start, end] = period.split("/").map(Date.parse)
 if (!(start < end)) throw Error("Use a UTC start/end interval.")
@@ -3417,6 +3553,68 @@ return get("api.curated_slicks", {
   properties: "id,classification,classification_name,reviewed_at,is_event_fragment"
 })`,
         "These are human-classified apparent oil detections. A null class means unreviewed. Keep ambiguous reviews separate. A fragment can belong to a larger event.",
+        1,
+      )
+      example(
+        "observations",
+        "Inspect recorded Sentinel-1 scenes",
+        "Find all recorded scenes in the same week. Switch to Map for their footprints or download GeoJSON to estimate coverage.",
+        `return get("api.scene_inventory", {
+  ${area},
+  sortby: "start_time,id"
+})`,
+        "Keep the full polygons for coverage estimates. To restrict the search to successful processing, add processing_status: \"succeeded\".",
+        1,
+      )
+      example(
+        "empty",
+        "Find successful runs with zero detections",
+        "Find images that were processed successfully but produced no retained detection records.",
+        `return get("api.scene_inventory", {
+  ${area},
+  processing_status: "succeeded",
+  detection_count: 0
+})`,
+        "Zero detections cannot establish clean water. Incomplete or failed processing returns a null count.",
+      )
+      example(
+        "raw",
+        "Look up a retained detection",
+        "Edit the ID to inspect its current screening status. Keep the ID from your original export.",
+        `return get("api.raw_detections", {
+  ids: sample ? 1038 : 4111397,
+  properties: "id,active,is_curated,exclusion_reason,automatic_classification,classification,scene_id,run_id,precursor_ids,revision,updated_at"
+})`,
+        "Try sample IDs 1038 through 1042. The raw collection includes false positives and inactive records.",
+        1,
+      )
+      example(
+        "exclusions",
+        "Audit active detections outside the screen",
+        "Find exclusions in the quickstart week. Remove active to include deactivated IDs.",
+        `return get("api.raw_detections", {
+  ${area},
+  active: true,
+  is_curated: false,
+  properties: "id,exclusion_reason,classification,max_source_score,slick_confidence"
+})`,
+        "Each excluded detection has one reason even when several checks fail. Do not count these as curated detections.",
+        1,
+      )
+      example(
+        "precursors",
+        "Follow recorded predecessor IDs",
+        "Start from a later ID. Fetch the earlier IDs only when Cerulean recorded a link.",
+        `const result = await get("api.raw_detections", {
+  ids: sample ? 1042 : 4111397,
+  properties: "id,precursor_ids"
+})
+const ids = rows(result)[0]?.precursor_ids
+if (!ids?.length) return {message: "No recorded predecessors for this ID."}
+return get("api.raw_detections", {
+  ids: ids.join(",")
+})`,
+        "This follows one step. Reprocessing may produce several detections or none, and links can be missing.",
         1,
       )
       example(
@@ -3623,15 +3821,15 @@ return first`,
       </p>
       <h3>What changes when you migrate?</h3>
       <ul>
-        <li>V2 accepts spatial filters. Named boundary lookups, stored membership IDs and the full
-          Sentinel-1 inventory require separate data. Your own polygon may differ from an earlier boundary edition.</li>
+        <li>Use <code>api.scene_inventory</code> for recorded scenes. Named boundaries and stored
+          area membership IDs still require separate data. Boundary editions can differ.</li>
         <li>The curated screen replaces the notebook’s machine-confidence and zero-inclusive score thresholds.
           Public matches omit rejected pairs and DARK identifiers. Exact historical populations and DARK-only
           versus mixed counts cannot be reconstructed.</li>
         <li>Use <code>source_type</code> with <code>source_ext_id</code> for source queries and
           <code>slick_url</code> for imagery. There is no direct <code>source_url</code> field in v2.</li>
-        <li>The five v2 collections omit the history, model and layer collections, the older lookup functions,
-          and derived fields such as centerlines, centroids, linearity and scene geometry.</li>
+        <li>Follow recorded <code>precursor_ids</code> in raw detections. V2 omits the older recursive
+          history function, model and layer collections, centerlines, centroids and linearity.</li>
       </ul>
       <button id="enable">Open v1 examples</button>
     </details>
@@ -3951,7 +4149,7 @@ return {type:"FeatureCollection", features}`,
         if (p.datetime) {
           const [a, b] = p.datetime.split("/").map(Date.parse)
           if (!(a < b)) throw Error("Use a UTC start/end interval.")
-          const k = check(p["datetime-column"] || "slick_timestamp")
+          const k = check(p["datetime-column"] || (name === "api.scene_inventory" ? "start_time" : "slick_timestamp"))
           list = list.filter((f) => {
             const t = Date.parse(f.properties[k])
             return t >= a && t < b
@@ -4591,12 +4789,12 @@ ${run.code}
             const area = p.area_m2 ?? p.area
             const info = [
               area != null ? (area / 1e6).toFixed(2) + " km²" : null,
-              p.classification_name ?? p.hitl_cls_name ?? (p.source_type || "Unreviewed"),
+              p.exclusion_reason ?? p.processing_status ?? p.classification_name ?? p.hitl_cls_name ?? (p.source_type || "Unreviewed"),
             ].filter(Boolean)
             $("locate").textContent =
               "⌕ " + (p.slick_timestamp ? "#" : "") + (p.slick_id ?? f.id ?? selected + 1)
             chart.querySelector(".reading").innerHTML =
-              `<small>${p.slick_timestamp ? escapeHtml(String(p.slick_timestamp).slice(0, 10)) : "Location"} · ${xy[selected].map((v) => v.toFixed(3) + "°").join(", ")}</small>
+              `<small>${p.slick_timestamp || p.start_time ? escapeHtml(String(p.slick_timestamp || p.start_time).slice(0, 10)) : "Location"} · ${xy[selected].map((v) => v.toFixed(3) + "°").join(", ")}</small>
                       <p>${escapeHtml(info.join(" · "))} ${evidence(p)}</p>`
             if (follow) mapView.center(xy[selected])
           }
@@ -4846,6 +5044,8 @@ ${run.code}
 
       const targets = {
         curated_slicks: "area",
+        raw_detections: "raw",
+        scene_inventory: "observations",
         source_associations: "matches",
         source_catalog: "sites",
         classification_catalog: "classes",
@@ -4875,12 +5075,14 @@ ${run.code}
       }
       $("search").oninput = $("collection").onchange = dictionary
       const timings = [
-        ["structure", "Structure", 0.79, 1.8],
-        ["one", "One detection", 0.82, 1.28],
-        ["vessel", "Vessel", 1.33, 2.06],
-        ["area", "Week + box", 1.43, 1.98],
-        ["batch", "Ten IDs", 1.56, 2.12],
-        ["first", "Global page", 145.09, 149.19],
+        ["observations", "One scene", 0.94, 1.17],
+        ["structure", "Structure", 1.01, 2.56],
+        ["one", "One detection", 1.01, 1.79],
+        ["raw", "Raw detection", 1.05, 2.1],
+        ["vessel", "Vessel", 1.5, 2.48],
+        ["area", "Week + box", 1.68, 2.6],
+        ["batch", "Ten IDs", 2.32, 3.52],
+        ["first", "Global page", 163.48, 168.7],
       ]
       $("bars").innerHTML =
         '<div class="row spread"><b>Server time · milliseconds</b><div class="switch" id="metric"><button>Median</button><button>p95</button></div></div><div id="plot"></div>'
