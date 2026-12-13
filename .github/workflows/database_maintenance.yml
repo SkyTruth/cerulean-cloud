@@ -1,0 +1,27 @@
+name: Expire idle TEST databases
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '31 4 * * *'
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  expire:
+    if: github.ref == 'refs/heads/main' && vars.TEST_SNAPSHOT_BUCKET != ''
+    environment: test
+    concurrency: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PULUMI_CONFIG_PASSPHRASE: test
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: pulumi/actions@v5
+        with: {pulumi-version: 3.121.0}
+      - uses: ./.github/actions/branch_db_tools
+        with: {operation: expire}
+      - run: python -m scripts.branch_db.deploy expire

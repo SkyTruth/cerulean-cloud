@@ -224,13 +224,99 @@ psql ${database_url_alembic}
 
 ### Migrations
 
+**TEST.** Sync with main before dispatching **Test and Deploy**. Older workflows can still
+migrate shared TEST. A new revision, other changes under `alembic/` or `alembic.ini`, or the
+`isolated_database` checkbox select a fresh database. Editing or removing a deployed revision
+fails. Other deployments skip the restore and use shared TEST.
+
+**New columns.** In the migration, use `sa.Column("notes", sa.Text(), comment="needs-sanitization: true")`
+or `COMMENT ON COLUMN public.example.count IS 'needs-sanitization: false'`. CI checks each
+revision after `9c73b5c1d2e4` for unclassified public table columns before any deployment.
+Neither label exports data. Review [the explicit projections](scripts/branch_db/sample.py)
+for every new export. The schema digest separately protects executable SQL and defaults.
+
+Isolation restores up to 1,000 recent, old and unusual orchestrator runs at PROD's recorded
+revision, upgrades to branch head and validates before switching services. Queues and services
+remain shared. Check in-flight work. ASA and alert schedules pause and ASA, alerts and relevancy
+use dry-run settings. Verify `pulumi stack output active_database --stack test` and the affected
+rows. Dispatch updated main without the checkbox to return to `shared`. Successful deployments
+retire previous copies. Daily cleanup retries idle drops and collects unfinished preparations
+after six hours. After a partial rollout, redeploy a known good branch to release protected copies.
+
+**Keep snapshots private.** TEST includes the sampled slicks' EEZ, IHO and MPA areas,
+chunks, published translations and links. User-created and user-owned areas stay out.
+Source IDs, external IDs, attributes, geometry and GeoJSON are real. Public TiPG exposes
+reference AOIs and source IDs. Check API and UI access before connecting a refreshed copy.
+
+**Staff access.** Only `@skytruth.org` users remain, with real IDs, emails, verification and
+ban flags. Verified, unbanned staff get the app's `admin` role. Fixed test profile values
+let staff skip onboarding. Staff reviews and requests stay linked. Other users' source
+verifications lose the user ID. Accounts, sessions, tokens, private notes, escalations,
+filters and subscriptions stay out. Sign in again. Point a separate test UI at the selected
+database with its restricted login and keep outbound email and CRM integrations in test mode.
+
+<details>
+<summary>TEST setup and private manual refresh</summary>
+
+**Once.** Run shared TEST to export its routing. Create `cerulean_test_branch` on TEST with
+`LOGIN NOINHERIT NOCREATEDB NOCREATEROLE`, no memberships and no shared grants. TEST's owner
+needs access to `postgres`, CREATEDB and PostGIS. Set a random URL-safe `TEST_BRANCH_PASSWORD`
+(32–128 characters) as a GitHub `test` environment secret.
+
+Use a dedicated private bucket with uniform access and enforced public access prevention.
+Check inherited grants, versioning and soft delete. Give TEST object get/list only and the
+maintainer bucket metadata read and object get/list/create/delete. Use a separate project if
+TEST inherits write access. Set the repository variable `TEST_SNAPSHOT_BUCKET` to the bucket
+name. The two newest live dumps stay under `cerulean/v4/`. Only trusted branches should run
+TEST. Its existing cloud privileges can still affect PROD.
+
+**Each refresh.** A trusted maintainer runs this from reviewed main on a private machine
+with Python 3.11, `psycopg[binary]`, `google-cloud-storage`, PostgreSQL 18 with PostGIS
+on PATH and local Google credentials. Keep PROD credentials out of GitHub. Use a temporary
+`cerulean_snapshot_reader` login on PROD with the same role restrictions as above and
+[these reader grants](scripts/branch_db/reader.sql). Schema locks require read access even
+to accounts and sessions. Disable the login after use, including on failure.
+
+1. Start the Cloud SQL Auth Proxy for the verified PROD instance on `127.0.0.1:5433`.
+   On first use and after schema changes, privately review the schema for embedded secrets,
+   executable SQL and defaults, and review [which fields leave PROD](scripts/branch_db/sample.py).
+
+   ```sh
+   umask 077
+   review="$(mktemp -d)"
+   pg_dump -h 127.0.0.1 -p 5433 -U cerulean_snapshot_reader -d cerulean-cloud-prod20240903-database \
+     -Fc -n public --schema-only --no-comments --no-acl --no-security-labels --no-publications --no-subscriptions -f "$review/public.dump"
+   pg_restore -n public --no-owner --no-acl --no-tablespaces --schema-only -f "$review/public.sql" "$review/public.dump"
+   less "$review/public.sql"
+   python -c 'import sys; from scripts.branch_db.snapshot import ddl_digest; print(ddl_digest(sys.argv[1]))' "$review/public.dump"
+   ```
+
+2. Set `APPROVED_SCHEMA_SHA256` locally to the reviewed digest. Run the publisher and enter
+   the reader password at the prompt. The temporary PostGIS cluster uses a private Unix socket.
+   A schema mismatch stops the export before any rows are copied.
+
+   ```sh
+   TEST_SNAPSHOT_BUCKET=your-private-bucket APPROVED_SCHEMA_SHA256=reviewed-digest python -m scripts.branch_db.deploy snapshot
+   ```
+
+3. Stop the proxy, disable the reader login and remove the private review files. Check the
+   counts and size (1 GiB dump, 4 GiB restored). Copy the printed `TEST_SNAPSHOT_SHA256`
+   directly into the GitHub repository variable of that name. TEST checks the
+   downloaded bytes against it before restore. A newer upload alone cannot switch samples.
+4. Run **Test and Deploy** with `isolated_database` checked. Verify the active database
+   and public TiPG output. Real scene and slick geometry and times remain. Refresh manually
+   after PROD schema changes and at least every 14 days while using isolation. Stale or
+   missing approved samples stop the deploy. Rehearse production-scale locking separately.
+
+</details>
+
 We are using [alembic](https://alembic.sqlalchemy.org/en/latest/tutorial.html) to run migration in our database. You can create a new revision using:
 ```sh
 alembic revision -m "Add new table"
 ```
 And apply this revision with:
 ```sh
-# Ensure you have access to your database and have setup DB_URL environment variable with the connection string above
+# For branch migrations, set DB_URL to a disposable local PostGIS database.
 alembic upgrade head
 ```
 
