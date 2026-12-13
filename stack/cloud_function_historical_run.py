@@ -14,7 +14,6 @@ from pulumi_gcp import (
     cloudtasks,
     storage,
 )
-from ci_access import function_build, runtime_access
 from utils import construct_name, pulumi_create_zip
 from vpc_connector import vpc_connector
 
@@ -45,12 +44,6 @@ queue = cloudtasks.Queue(
     stackdriver_logging_config=cloudtasks.QueueStackdriverLoggingConfigArgs(
         sampling_ratio=0.9,
     ),
-)
-
-queue_grants = runtime_access(
-    cloud_function_scene_relevancy.cloud_function_service_account,
-    {},
-    queues=[("sr-historical", queue)],
 )
 
 function_name = construct_name("cf-historical-run")
@@ -96,7 +89,6 @@ fxn = cloudfunctionsv2.Function(
     location=pulumi.Config("gcp").require("region"),
     description="Cloud Function for Historical Run",
     build_config={
-        **function_build(),
         "runtime": "python311",
         "entry_point": "main",
         "source": {
@@ -117,8 +109,7 @@ fxn = cloudfunctionsv2.Function(
     opts=pulumi.ResourceOptions(
         depends_on=[
             queue,
-            *cloud_function_scene_relevancy.runtime_grants,
-            *queue_grants,
+            cloud_function_scene_relevancy.cloud_function_service_account_iam,
         ],
     ),
 )

@@ -7,7 +7,7 @@ import json
 import cloud_run_images
 import pulumi
 import pulumi_gcp as gcp
-from ci_access import run_policy, runtime_access
+from cloud_run_infer import noauth_iam_policy_data
 from database import instance, sql_instance_url
 from tipg_staff_access import STAFF_TABLES, staff_invoker_members
 from utils import construct_name
@@ -22,17 +22,18 @@ cloud_function_service_account = gcp.serviceaccount.Account(
     display_name="Service Account for cloud run.",
 )
 
-runtime_grants = runtime_access(
-    cloud_function_service_account,
-    {"cr-tipg-cloudSqlClient": "roles/cloudsql.client"},
-    sql_binding="cr-tipg-cloudSqlClient",
+cloud_function_service_account_iam = gcp.projects.IAMMember(
+    construct_name("cr-tipg-cloudSqlClient"),
+    project=pulumi.Config("gcp").require("project"),
+    role="roles/cloudsql.client",
+    member=cloud_function_service_account.email.apply(
+        lambda email: f"serviceAccount:{email}"
+    ),
 )
-
 
 service_name = construct_name("cr-tipg")
 default = gcp.cloudrun.Service(
     service_name,
-    opts=pulumi.ResourceOptions(depends_on=runtime_grants),
     name=service_name,
     location=pulumi.Config("gcp").require("region"),
     autogenerate_revision_name=True,
@@ -187,7 +188,7 @@ noauth_iam_policy = gcp.cloudrun.IamPolicy(
     location=default.location,
     project=default.project,
     service=default.name,
-    policy_data=run_policy(["allUsers"]),
+    policy_data=noauth_iam_policy_data.policy_data,
 )
 
 staff_config = pulumi.Config("tipg-staff")
@@ -214,7 +215,6 @@ if staff_config.get_bool("enabled"):
     }
     staff_service = gcp.cloudrun.Service(
         staff_name,
-        opts=pulumi.ResourceOptions(depends_on=runtime_grants),
         name=staff_name,
         location=pulumi.Config("gcp").require("region"),
         autogenerate_revision_name=True,
@@ -261,7 +261,16 @@ if staff_config.get_bool("enabled"):
         project=staff_service.project,
         service=staff_service.name,
         # Readers send a Google identity token; the deploy account runs the smoke check.
-        policy_data=run_policy(
-            staff_invoker_members(staff_config.get_object("readers") or [], stack)
+        policy_data=json.dumps(
+            {
+                "bindings": [
+                    {
+                        "role": "roles/run.invoker",
+                        "members": staff_invoker_members(
+                            staff_config.get_object("readers") or []
+                        ),
+                    }
+                ]
+            }
         ),
     )

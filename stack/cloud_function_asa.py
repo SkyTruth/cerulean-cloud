@@ -17,7 +17,6 @@ from pulumi_gcp import (
     serviceaccount,
     storage,
 )
-from ci_access import function_build, runtime_access
 from utils import construct_name, pulumi_create_zip
 from vpc_connector import vpc_connector
 
@@ -141,6 +140,15 @@ cloud_function_service_account = serviceaccount.Account(
     display_name="Service Account for cloud function.",
 )
 
+cloud_function_service_account_iam = projects.IAMMember(
+    construct_name("cf-asa-iam"),
+    project=project_id,
+    role="projects/cerulean-338116/roles/cloudfunctionasarole",
+    member=cloud_function_service_account.email.apply(
+        lambda email: f"serviceAccount:{email}"
+    ),
+)
+
 # GFW's account (the `ais:credentials` key, shared by every stack) runs the batch's
 # AIS query in GFW's project but can't open BigQuery read sessions there, so it
 # opens them here to stream the result. Reads bill to this project.
@@ -181,16 +189,6 @@ api_key = {
 }
 
 
-runtime_grants = runtime_access(
-    cloud_function_service_account,
-    {"cf-asa-iam": "projects/cerulean-338116/roles/cloudfunctionasarole"},
-    secrets=[
-        ("asa-" + s["key"], s["secret"])
-        for s in (gfw_credentials, infra_api_key, api_key)
-    ],
-    queues=[("asa-enqueue", queue)],
-)
-
 # Create the Cloud Function (Gen2)
 fxn = cloudfunctionsv2.Function(
     function_name,
@@ -198,7 +196,6 @@ fxn = cloudfunctionsv2.Function(
     location=region,
     description="Cloud Function for ASA",
     build_config={
-        **function_build(),
         "runtime": "python311",
         "entry_point": "main",
         "source": {
@@ -217,7 +214,7 @@ fxn = cloudfunctionsv2.Function(
         "vpc_connector": vpc_connector.id,
     },
     opts=pulumi.ResourceOptions(
-        depends_on=[*runtime_grants, asa_bucket_access],
+        depends_on=[cloud_function_service_account_iam, asa_bucket_access],
     ),
 )
 

@@ -15,13 +15,12 @@ STAFF_TABLES = (
 )
 
 
-def staff_invoker_members(readers, stack):
+def staff_invoker_members(readers):
     """Readers plus the deploy account, which runs the smoke check."""
     public = {"allUsers", "allAuthenticatedUsers"} & set(readers)
     if public:
         raise ValueError(f"tipg-staff:readers must not include {sorted(public)}")
-    deployer = "cerulean-test-deploy" if stack == "test" else "git-cerulean-cloud"
     return [
         *readers,
-        f"serviceAccount:{deployer}@cerulean-338116.iam.gserviceaccount.com",
+        "serviceAccount:git-cerulean-cloud@cerulean-338116.iam.gserviceaccount.com",
     ]

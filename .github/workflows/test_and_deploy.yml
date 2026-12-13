@@ -8,9 +8,6 @@ on:
     branches: [main]
   workflow_dispatch:
 
-env:
-  GCP_WIF_PROVIDER: projects/734798842681/locations/global/workloadIdentityPools/cerulean-actions/providers/github
-
 permissions:
   id-token: write
   contents: read
@@ -34,7 +31,7 @@ jobs:
         id: pip-cache
         run: |
           python -m pip install pip --upgrade
-          echo "PIP_CACHE_DIR=$(python -m pip cache dir)" >> "$GITHUB_ENV"
+          echo "PIP_CACHE_DIR=$(python -m pip cache dir)" >> $GITHUB_ENV
 
       - name: Cache pip
         uses: actions/cache@v4
@@ -85,7 +82,7 @@ jobs:
       - name: Configure GCP Credentials
         uses: google-github-actions/auth@v2
         with:
-          workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
+          workload_identity_provider: "projects/734798842681/locations/global/workloadIdentityPools/cerulean-actions/providers/github"
           service_account: "cerulean-preview@cerulean-338116.iam.gserviceaccount.com"
 
       - name: Configure AWS credentials
@@ -128,7 +125,7 @@ jobs:
     environment: test
     concurrency: test
     needs: [tests]
-    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch'
+    if: github.event_name == 'workflow_dispatch'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

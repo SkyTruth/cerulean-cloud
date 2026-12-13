@@ -6,7 +6,6 @@ import cloud_run_images
 import git
 import pulumi
 import pulumi_gcp as gcp
-from ci_access import run_policy, runtime_access
 from utils import construct_name
 
 stack = pulumi.get_stack()
@@ -21,14 +20,23 @@ cloud_function_service_account = gcp.serviceaccount.Account(
     display_name="Service Account for cloud run.",
 )
 
-runtime_grants = runtime_access(
-    cloud_function_service_account,
-    {
-        "cr-infer-cloudSqlClient": "roles/cloudsql.client",
-        "cr-infer-secretmanagerSecretAccessor": "roles/secretmanager.secretAccessor",
-    },
+cloud_function_service_account_iam = gcp.projects.IAMMember(
+    construct_name("cr-infer-cloudSqlClient"),
+    project=pulumi.Config("gcp").require("project"),
+    role="roles/cloudsql.client",
+    member=cloud_function_service_account.email.apply(
+        lambda email: f"serviceAccount:{email}"
+    ),
 )
 
+cloud_function_service_account_iam = gcp.projects.IAMMember(
+    construct_name("cr-infer-secretmanagerSecretAccessor"),
+    project=pulumi.Config("gcp").require("project"),
+    role="roles/secretmanager.secretAccessor",
+    member=cloud_function_service_account.email.apply(
+        lambda email: f"serviceAccount:{email}"
+    ),
+)
 
 # IAM Binding for Secret Manager access
 secret_accessor_binding = gcp.secretmanager.SecretIamMember(
@@ -44,7 +52,7 @@ secret_accessor_binding = gcp.secretmanager.SecretIamMember(
 service_name = construct_name("cr-infer")
 default = gcp.cloudrun.Service(
     service_name,
-    opts=pulumi.ResourceOptions(depends_on=[secret_accessor_binding, *runtime_grants]),
+    opts=pulumi.ResourceOptions(depends_on=[secret_accessor_binding]),
     name=service_name,
     location=pulumi.Config("gcp").require("region"),
     autogenerate_revision_name=True,
@@ -107,10 +115,18 @@ default = gcp.cloudrun.Service(
         )
     ],
 )
+noauth_iam_policy_data = gcp.organizations.get_iam_policy(
+    bindings=[
+        gcp.organizations.GetIAMPolicyBindingArgs(
+            role="roles/run.invoker",
+            members=["allUsers"],
+        )
+    ]
+)
 noauth_iam_policy = gcp.cloudrun.IamPolicy(
     construct_name("cr-noauth-iam-policy-offset"),
     location=default.location,
     project=default.project,
     service=default.name,
-    policy_data=run_policy(["allUsers"]),
+    policy_data=noauth_iam_policy_data.policy_data,
 )
