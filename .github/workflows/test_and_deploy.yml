@@ -17,6 +17,8 @@ permissions:
 jobs:
   tests:
     name: Tests
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -70,7 +72,7 @@ jobs:
     name: Preview [TEST]
     needs: [tests]
     runs-on: ubuntu-latest
-    if: github.ref != 'refs/heads/main' && github.event_name != 'workflow_dispatch' && startsWith(github.event.ref, 'refs/tags') != true
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -80,8 +82,8 @@ jobs:
       - name: Configure GCP Credentials
         uses: google-github-actions/auth@v2
         with:
-          workload_identity_provider: "projects/734798842681/locations/global/workloadIdentityPools/my-pool/providers/gh-provider"
-          service_account: "git-cerulean-cloud@cerulean-338116.iam.gserviceaccount.com"
+          workload_identity_provider: "projects/734798842681/locations/global/workloadIdentityPools/cerulean-actions/providers/github"
+          service_account: "cerulean-preview@cerulean-338116.iam.gserviceaccount.com"
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
@@ -147,7 +149,7 @@ jobs:
     environment: staging
     concurrency: staging
     needs: [tests]
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -170,7 +172,7 @@ jobs:
     environment: prod20240903
     concurrency: prod20240903
     needs: [tests]
-    if: startsWith(github.event.ref, 'refs/tags')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

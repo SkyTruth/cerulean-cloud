@@ -18,7 +18,7 @@ def get_file_from_gcs(bucket: str, name: str, out_path: str) -> pulumi.FileAsset
         pulumi.FileAsset: The output file asset from local file downloaded from GCS
     """
     storage_client = storage.Client()
-    gcp_bucket = storage_client.get_bucket(bucket)
+    gcp_bucket = storage_client.bucket(bucket)
     # Create a blob object from the filepath
     blob = gcp_bucket.blob(name)
     # Download the file to a destination
