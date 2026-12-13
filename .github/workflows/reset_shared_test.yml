@@ -1,0 +1,35 @@
+name: Reset Shared TEST Database
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: Type RESET SHARED TEST, ROLLBACK SHARED TEST, or DELETE TEST BACKUP
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  shared:
+    if: github.ref == 'refs/heads/main'
+    environment: test
+    concurrency: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PULUMI_CONFIG_PASSPHRASE: test
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: main, persist-credentials: false}
+      - run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: pulumi/actions@v5
+        with: {pulumi-version: 3.121.0}
+      - uses: ./.github/actions/branch_db_tools
+        with: {operation: shared}
+      - run: python -m scripts.branch_db.deploy shared
+        env:
+          CONFIRM_SHARED_TEST: ${{ inputs.confirmation }}
+          TEST_SNAPSHOT_BUCKET: ${{ vars.TEST_SNAPSHOT_BUCKET }}
+          TEST_SNAPSHOT_SHA256: ${{ vars.TEST_SNAPSHOT_SHA256 }}

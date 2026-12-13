@@ -16,6 +16,10 @@ from stack.branch_database import BRANCH_NAME, BRANCH_ROLE, check_target
 from . import snapshot
 
 MARKER = "cerulean-branch-v1"
+SHARED = "cerulean-cloud-test-database"
+CANDIDATE = "ceru_test_replacement"
+BACKUP = "ceru_test_previous"
+OFFLINE = "cerulean-shared-test-backup-v1"
 
 
 def local(port, user, password, dbname="postgres"):
@@ -27,9 +31,10 @@ def local(port, user, password, dbname="postgres"):
 def upgrade(db, expected):
     from alembic.script import ScriptDirectory
 
-    check_target("test", db["dbname"], db["password"])
-    if db["user"] != BRANCH_ROLE:
-        raise ValueError("Expected restricted TEST login")
+    if (db["dbname"], db["user"]) != (CANDIDATE, SHARED):
+        check_target("test", db["dbname"], db["password"])
+        if db["user"] != BRANCH_ROLE:
+            raise ValueError("Expected restricted TEST login")
     if db["host"] != "127.0.0.1" or snapshot.validate(db) != expected:
         raise ValueError("Unexpected destination or snapshot manifest")
     scripts = ScriptDirectory("alembic")
@@ -142,6 +147,80 @@ def pulumi(*args):
     ).strip()
 
 
+def swap_shared(conn, rollback):
+    # Connection flags and both names change together. Busy clients block the rename.
+    with conn.transaction():
+        conn.execute("SET LOCAL lock_timeout='5s'")
+        if rollback:
+            conn.execute(
+                "ALTER DATABASE ceru_test_previous RENAME TO ceru_test_replacement"
+            )
+        conn.execute("""
+            ALTER DATABASE "cerulean-cloud-test-database" ALLOW_CONNECTIONS false;
+            SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity
+            WHERE datname='cerulean-cloud-test-database' AND usename=current_user AND state='idle';
+            ALTER DATABASE "cerulean-cloud-test-database" RENAME TO ceru_test_previous;
+            ALTER DATABASE ceru_test_replacement RENAME TO "cerulean-cloud-test-database";
+            ALTER DATABASE "cerulean-cloud-test-database" ALLOW_CONNECTIONS true;
+            COMMENT ON DATABASE "cerulean-cloud-test-database" IS NULL
+        """)
+        conn.execute(
+            sql.SQL("COMMENT ON DATABASE ceru_test_previous IS {}").format(OFFLINE)
+        )
+
+
+def shared(conn, admin, serving, confirmation, archive):
+    if serving != "shared" or admin["user"] != SHARED or admin["dbname"] != "postgres":
+        raise ValueError("Expected shared TEST and its maintenance login")
+    lock = "SELECT pg_try_advisory_lock(hashtext('reset-shared-test'))"
+    if not conn.execute(lock).fetchone()[0]:
+        raise ValueError("Another TEST reset is running")
+    state = {
+        name: (owner, enabled, comment)
+        for name, owner, enabled, comment in conn.execute("""
+            SELECT datname, pg_has_role(datdba,'USAGE'), datallowconn,
+                   shobj_description(oid,'pg_database') FROM pg_database
+            WHERE NOT datistemplate
+        """)
+    }
+    if state.get(SHARED) != (True, True, None) or CANDIDATE in state:
+        raise ValueError("Check shared TEST ownership and unfinished replacements")
+    if confirmation in ("ROLLBACK SHARED TEST", "DELETE TEST BACKUP"):
+        if state.get(BACKUP) != (True, False, OFFLINE):
+            raise ValueError("Expected a marked offline TEST backup")
+        if confirmation == "DELETE TEST BACKUP":
+            return conn.execute("DROP DATABASE ceru_test_previous")
+        return swap_shared(conn, rollback=True)
+    if confirmation != "RESET SHARED TEST":
+        raise ValueError("Unknown shared TEST confirmation")
+    if BACKUP in state:
+        raise ValueError("Review the previous TEST backup before another reset")
+
+    counts = snapshot.download(
+        snapshot.bucket(), archive, os.environ["TEST_SNAPSHOT_SHA256"]
+    )
+    db = dict(admin, dbname=CANDIDATE)
+    conn.execute(
+        "CREATE DATABASE ceru_test_replacement TEMPLATE template0 ALLOW_CONNECTIONS false"
+    )
+    try:
+        conn.execute("""
+            REVOKE ALL ON DATABASE ceru_test_replacement FROM PUBLIC;
+            ALTER DATABASE ceru_test_replacement ALLOW_CONNECTIONS true
+        """)
+        with connect(**db) as owner:
+            owner.execute(
+                "CREATE EXTENSION postgis; REVOKE CREATE ON SCHEMA public FROM PUBLIC"
+            )
+        snapshot.restore(db, archive)
+        snapshot.measure(db)
+        upgrade(db, counts)
+        swap_shared(conn, rollback=False)
+    except Exception:
+        conn.execute("DROP DATABASE ceru_test_replacement")
+        raise
+
+
 def run(action, work):
     env = os.environ
     archive, schema = work / "sample.dump", work / "public.schema"
@@ -166,16 +245,21 @@ def run(action, work):
     prefix = "cerulean-338116:europe-west1:cerulean-cloud-test-database-instance-"
     if not re.fullmatch(prefix + "[a-z0-9-]+", env["TEST_INSTANCE"]):
         raise ValueError("Unexpected TEST instance")
+    if action == "shared" and (
+        env.get("GITHUB_REF") != "refs/heads/main"
+        or env.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+    ):
+        raise ValueError("Dispatch the shared TEST workflow on main")
     name = env.get("TEST_BRANCH_DATABASE")
     port = 5432 if action == "retire" and not name else 5433
-    admin = local(
-        port, "cerulean-cloud-test-database", pulumi("config", "get", "db:db-password")
-    )
+    admin = local(port, SHARED, pulumi("config", "get", "db:db-password"))
     with connect(**admin, autocommit=True) as conn:
         if action == "isolate":
             password = env.pop("TEST_BRANCH_PASSWORD")
             return isolate(conn, admin, name, password, archive)
         serving = pulumi("stack", "output", "active_database")
+        if action == "shared":
+            return shared(conn, admin, serving, env["CONFIRM_SHARED_TEST"], archive)
         if action == "retire" and serving != (env["TEST_BRANCH_DATABASE"] or "shared"):
             raise ValueError("Unexpected TEST routing")
         if action in ("retire", "expire"):
