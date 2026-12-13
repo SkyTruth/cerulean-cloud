@@ -4,59 +4,21 @@ on:
     inputs:
       operation:
         type: choice
-        description: TEST snapshot or cleanup, or a STAGING refresh step
-        options: [snapshot, expire, prepare, promote, discard, remove-retired]
+        description: Expire idle TEST databases or manage a prepared STAGING copy
+        options: [expire, promote, discard, remove-retired]
         required: true
-  workflow_run:
-    workflows: ["Test and Deploy"]
-    types: [completed]
   schedule:
     - cron: '31 4 * * *'
-    - cron: '17 3 * * 0'
-    - cron: '17 5 1 * *'
 
 permissions:
   contents: read
   id-token: write
 
 jobs:
-  snapshot:
-    # Only tag pushes deploy PROD. Always run the protected main implementation.
-    if: >-
-      github.ref == 'refs/heads/main' && (inputs.operation == 'snapshot' ||
-      (vars.TEST_SNAPSHOT_BUCKET != '' &&
-       (github.event.schedule == '17 3 * * 0' ||
-        (github.event.workflow_run.conclusion == 'success' &&
-         github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch != 'main'))))
-    environment: production-snapshot
-    concurrency: generate-test-database-snapshot
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-        with: {ref: main, persist-credentials: false}
-      - name: Start disposable PostGIS builder
-        run: |
-          docker build -t snapshot-builder - < Dockerfile
-          password="$(openssl rand -hex 32)"
-          echo "::add-mask::$password"
-          echo "SCRATCH_PASSWORD=$password" >> "$GITHUB_ENV"
-          docker run -d --rm --name scratch -p 127.0.0.1:55432:5432 \
-            -e POSTGRES_DB=snapshot_build -e POSTGRES_PASSWORD="$password" snapshot-builder postgres
-          timeout 90 bash -c 'until docker exec scratch pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; done'
-          docker exec scratch psql -U postgres -d snapshot_build -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION postgis'
-      - uses: ./.github/actions/branch_db_tools
-        with: {operation: snapshot}
-      - run: python -m scripts.branch_db.deploy snapshot
-        env:
-          SNAPSHOT_READER_PASSWORD: ${{ secrets.SNAPSHOT_READER_PASSWORD }}
-          APPROVED_SCHEMA_SHA256: ${{ vars.APPROVED_SCHEMA_SHA256 }}
-          TEST_SNAPSHOT_BUCKET: ${{ vars.TEST_SNAPSHOT_BUCKET }}
-
   expire:
     if: >-
       github.ref == 'refs/heads/main' && vars.TEST_SNAPSHOT_BUCKET != '' &&
-      (inputs.operation == 'expire' || github.event.schedule == '31 4 * * *')
+      (github.event_name == 'schedule' || inputs.operation == 'expire')
     environment: test
     concurrency: test
     runs-on: ubuntu-latest
@@ -74,24 +36,25 @@ jobs:
 
   staging:
     if: >-
-      github.ref == 'refs/heads/main' &&
-      (contains(fromJSON('["prepare","promote","discard","remove-retired"]'), inputs.operation) ||
-       (github.event.schedule == '17 5 1 * *' && vars.ENABLE_MONTHLY_STAGING_PREPARE == 'true'))
+      github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' &&
+      contains(fromJSON('["promote","discard","remove-retired"]'), inputs.operation)
     environment: staging-refresh
-    # The single candidate slot is also enforced by CREATE DATABASE.
-    concurrency: ${{ inputs.operation == 'promote' && 'staging' || 'staging-copy' }}
+    concurrency: staging
     runs-on: ubuntu-latest
     timeout-minutes: 350
     env:
-      OPERATION: ${{ inputs.operation || 'prepare' }}
+      STAGING_REFRESH_INSTANCE: ${{ vars.STAGING_REFRESH_INSTANCE }}
     steps:
       - uses: actions/checkout@v4
         with: {ref: main, persist-credentials: false}
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.STAGING_REFRESH_WIF_PROVIDER }}
+          service_account: ${{ vars.STAGING_REFRESH_SERVICE_ACCOUNT }}
       - uses: ./.github/actions/branch_db_tools
         with:
-          operation: ${{ env.OPERATION }}
+          operation: ${{ inputs.operation }}
       - run: python -m scripts.branch_db.deploy "$OPERATION"
         env:
-          SNAPSHOT_READER_PASSWORD: ${{ env.OPERATION == 'prepare' && secrets.SNAPSHOT_READER_PASSWORD || '' }}
-          APPROVED_SCHEMA_SHA256: ${{ vars.APPROVED_SCHEMA_SHA256 }}
+          OPERATION: ${{ inputs.operation }}
           STAGING_REFRESH_PASSWORD: ${{ secrets.STAGING_REFRESH_PASSWORD }}

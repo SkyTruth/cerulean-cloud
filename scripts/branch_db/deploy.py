@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from getpass import getpass
 from pathlib import Path
 
 import psycopg
@@ -111,7 +112,9 @@ def isolate(conn, admin, name, password, archive):
     if not role.fetchone():
         raise ValueError("Provision a restricted TEST login without role memberships")
     started = time.monotonic()
-    counts = snapshot.download(snapshot.bucket(), archive)
+    counts = snapshot.download(
+        snapshot.bucket(), archive, os.environ["TEST_SNAPSHOT_SHA256"]
+    )
     db_id = sql.Identifier(name)
     conn.execute(sql.SQL("CREATE DATABASE {} TEMPLATE template0").format(db_id))
     try:
@@ -212,21 +215,23 @@ def pulumi(*args):
 def run(action, work):
     env = os.environ
     archive, schema = work / "sample.dump", work / "public.schema"
-    prod = None
+    prod = approved = None
     if action in ("snapshot", "prepare"):
+        if env.get("GITHUB_ACTIONS") or not sys.stdin.isatty():
+            raise SystemExit("Build snapshots privately from a maintainer terminal")
+        approved = env["APPROVED_SCHEMA_SHA256"]
         prod = local(
             5433,
             "cerulean_snapshot_reader",
-            env.pop("SNAPSHOT_READER_PASSWORD"),
+            getpass("PROD snapshot reader password: "),
             "cerulean-cloud-prod20240903-database",
         )
-    approved = env.get("APPROVED_SCHEMA_SHA256")
     if action == "snapshot":
-        scratch = local(
-            55432, "postgres", env.pop("SCRATCH_PASSWORD"), "snapshot_build"
-        )
-        counts = snapshot.build(prod, scratch, schema, approved)
-        snapshot.dump(scratch, archive, "--exclude-table-data=public.spatial_ref_sys")
+        with snapshot.scratch_database() as scratch:
+            counts = snapshot.build(prod, scratch, schema, approved)
+            snapshot.dump(
+                scratch, archive, "--exclude-table-data=public.spatial_ref_sys"
+            )
         return snapshot.publish(snapshot.bucket(), archive, counts)
 
     if action in ("prepare", "promote", "discard", "remove-retired"):
@@ -235,7 +240,12 @@ def run(action, work):
         )
         if not re.fullmatch(prefix + "[a-z0-9-]+", env["STAGING_REFRESH_INSTANCE"]):
             raise ValueError("Unexpected STAGING instance")
-        admin = local(5434, LIVE, env.pop("STAGING_REFRESH_PASSWORD"))
+        password = (
+            getpass("STAGING database owner password: ")
+            if action == "prepare"
+            else env.pop("STAGING_REFRESH_PASSWORD")
+        )
+        admin = local(5434, LIVE, password)
         with connect(**admin, autocommit=True) as conn:
             return staging(conn, admin, action, schema, prod, approved)
 

@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       isolated_database:
-        description: Force a fresh TEST snapshot (automatic for migration branches)
+        description: Restore the approved TEST sample (automatic for migration branches)
         type: boolean
         default: false
 
@@ -134,6 +134,7 @@ jobs:
     environment: test
     env:
       TEST_SNAPSHOT_BUCKET: ${{ vars.TEST_SNAPSHOT_BUCKET }}
+      TEST_SNAPSHOT_SHA256: ${{ vars.TEST_SNAPSHOT_SHA256 }}
     concurrency: test
     needs: [tests]
     if: github.event_name == 'workflow_dispatch'
@@ -144,7 +145,7 @@ jobs:
       - name: Select TEST database before deployment
         env:
           FORCE_ISOLATION: ${{ inputs.isolated_database }}
-          CONFIGURED: ${{ vars.TEST_SNAPSHOT_BUCKET != '' && secrets.TEST_BRANCH_PASSWORD != '' }}
+          CONFIGURED: ${{ vars.TEST_SNAPSHOT_BUCKET != '' && vars.TEST_SNAPSHOT_SHA256 != '' && secrets.TEST_BRANCH_PASSWORD != '' }}
         run: |
           git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
           python3 -m stack.branch_database
