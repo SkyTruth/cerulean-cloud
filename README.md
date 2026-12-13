@@ -229,6 +229,14 @@ migrate shared TEST. A new revision, other changes under `alembic/` or `alembic.
 `isolated_database` checkbox select a fresh database. Editing or removing a deployed revision
 fails. Other deployments skip the restore and use shared TEST.
 
+**Shared TEST reset.** The deployment checkbox creates an isolated copy. For shared
+TEST, check queued work and confirm `pulumi stack output active_database --stack test`
+says `shared`. Run **Reset Shared TEST Database** on `main` and type `RESET SHARED TEST`.
+The workflow validates the migrated copy before swapping names. Idle service connections
+close. TEST-only data and grants stay offline in `ceru_test_previous`. Roles and queues
+survive. Run **Test and Deploy** with the checkbox clear. Use `ROLLBACK SHARED TEST`
+to swap back or `DELETE TEST BACKUP` to permanently remove the offline copy once verified.
+
 **New columns.** In the migration, use `sa.Column("notes", sa.Text(), comment="needs-sanitization: true")`
 or `COMMENT ON COLUMN public.example.count IS 'needs-sanitization: false'`. CI checks each
 revision after `9c73b5c1d2e4` for unclassified public table columns before any deployment.

@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       isolated_database:
-        description: Restore the approved TEST sample (automatic for migration branches)
+        description: Force reset TEST database for this deployment
         type: boolean
         default: false
 

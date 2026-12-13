@@ -67,7 +67,7 @@ def test_blank_upgrade(database, postgresql):
 
 
 @pytest.fixture
-def history(database, postgresql, tmp_path, monkeypatch):
+def history(database, postgresql, tmp_path, monkeypatch, request):
     command.upgrade(Config("alembic.ini"), BASE)
     postgresql.autocommit = True
     postgresql.execute("""
@@ -121,6 +121,12 @@ def history(database, postgresql, tmp_path, monkeypatch):
         postgresql.execute(
             "CREATE ROLE cerulean_snapshot_reader LOGIN; CREATE ROLE cerulean_test_branch LOGIN"
         )
+    if getattr(request, "param", None) == "prod":
+        postgresql.execute("""
+            DROP TABLE source_natural;
+            ALTER TABLE users ALTER COLUMN "emailConsent" SET DEFAULT false;
+            CREATE TABLE asa_backfill_receipt_20261120_pre2023 (id bigint);
+        """)
     postgresql.execute(Path("scripts/branch_db/reader.sql").read_text())
     reader = dict(database, user="cerulean_snapshot_reader")
     schema = tmp_path / "prod.schema"
@@ -175,7 +181,8 @@ def check_copy(db, original):
         assert db.execute(f"SELECT count(*) FROM {table}").fetchone() == (1,)
 
 
-def test_isolation(database, postgresql, history, tmp_path, monkeypatch):
+@pytest.fixture
+def published_sample(postgresql, history, tmp_path, monkeypatch):
     reader, schema, approved = history
     admin = postgresql
     # Only the 100 most recent of these 120 slicks qualify for the priority sample.
@@ -214,6 +221,12 @@ def test_isolation(database, postgresql, history, tmp_path, monkeypatch):
     )
     bucket.list_blobs.return_value = [blob]
     monkeypatch.setattr(snapshot, "bucket", lambda: bucket)
+    return archive, counts, blob
+
+
+def test_isolation(database, postgresql, published_sample):
+    admin = postgresql
+    archive, counts, _ = published_sample
     deploy.isolate(admin, database, BRANCH, "x" * 32, archive)
     assert admin.execute("SELECT active,notes FROM slick WHERE id=1").fetchone() == (
         False,
@@ -261,6 +274,50 @@ def test_isolation(database, postgresql, history, tmp_path, monkeypatch):
     assert not admin.execute(exists, (BRANCH,)).fetchone()
 
 
+@pytest.mark.parametrize("history", ["prod"], indirect=True)
+def test_shared_reset(database, postgresql, published_sample):
+    archive, _, blob = published_sample
+    # Local PostGIS installation requires superuser.
+    postgresql.execute('CREATE ROLE "cerulean-cloud-test-database" LOGIN SUPERUSER')
+    postgresql.execute('CREATE DATABASE "cerulean-cloud-test-database"')
+    admin = dict(database, user=deploy.SHARED, dbname="postgres")
+    live = dict(admin, dbname=deploy.SHARED)
+    with psycopg.connect(**admin, autocommit=True) as conn:
+
+        def run(confirmation, serving="shared"):
+            deploy.shared(conn, admin, serving, confirmation, archive)
+
+        with psycopg.connect(**live, autocommit=True) as old:
+            old.execute("CREATE TABLE old_data (id integer)")
+            with pytest.raises(ValueError, match="shared TEST"):
+                run("RESET SHARED TEST", BRANCH)
+            with pytest.raises(ValueError):
+                run("reset")
+            manifest = blob.metadata["counts"]
+            blob.metadata["counts"] = '{"orchestrator_run": 1}'
+            with pytest.raises(ValueError, match="manifest"):
+                run("RESET SHARED TEST")
+            blob.metadata["counts"] = manifest
+            old.execute("SELECT * FROM old_data")
+            run("RESET SHARED TEST")
+        with psycopg.connect(**live) as new:
+            runs = new.execute("SELECT count(*) FROM orchestrator_run").fetchone()
+            assert runs == (1000,)
+            with pytest.raises(ValueError, match="previous"):
+                run("RESET SHARED TEST")
+            with pytest.raises(psycopg.errors.ObjectInUse):
+                run("ROLLBACK SHARED TEST")
+            assert snapshot.revision(new.cursor()) == "feature"
+        run("ROLLBACK SHARED TEST")
+        with psycopg.connect(**live) as old:
+            old.execute("SELECT * FROM old_data")
+        run("DELETE TEST BACKUP")
+        with pytest.raises(ValueError, match="offline"):
+            run("DELETE TEST BACKUP")
+    postgresql.execute('DROP DATABASE "cerulean-cloud-test-database"')
+    postgresql.execute('DROP ROLE "cerulean-cloud-test-database"')
+
+
 def test_selection_and_target_guards(monkeypatch):
     diff = Mock(side_effect=[b"", b"", b"", b"", b"added", b"modified"])
     monkeypatch.setattr(branch_database, "check_output", diff)
@@ -284,6 +341,16 @@ def test_selection_and_target_guards(monkeypatch):
     )
     with pytest.raises(ValueError, match="Unexpected TEST"):
         deploy.run("expire", Path("."))
+    for ref, event, attempt in [
+        ("feature", "workflow_dispatch", "1"),
+        ("main", "schedule", "1"),
+        ("main", "workflow_dispatch", "2"),
+    ]:
+        monkeypatch.setenv("GITHUB_REF", f"refs/heads/{ref}")
+        monkeypatch.setenv("GITHUB_EVENT_NAME", event)
+        monkeypatch.setenv("GITHUB_RUN_ATTEMPT", attempt)
+        with pytest.raises(ValueError, match="on main"):
+            deploy.run("shared", Path("."))
 
 
 def test_cleanup_only_expires_abandoned_attempts():

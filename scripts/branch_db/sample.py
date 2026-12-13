@@ -111,6 +111,7 @@ def projections(src):
     # cerulean-ui checks all five profile fields before letting staff past onboarding.
     staff = f"SELECT id FROM users WHERE {STAFF}"
     queries["users"] = f"""SELECT id,email,"emailVerified",banned,{ROLE} AS role,
+        NULL::boolean AS "emailConsent",
         'Test' AS "firstName",'Staff' AS "lastName",'SkyTruth' AS organization,
         '["environmentalOrganization"]'::jsonb AS "organizationType",'USA' AS location
         FROM users WHERE {STAFF}"""
@@ -131,6 +132,9 @@ def projections(src):
         queries[f"source_{kind}"] = (
             f"SELECT source_id,{fields} FROM source_{kind} WHERE source_id IN ({sources})"
         )
+    # This placeholder exists on fresh installs but is absent on PROD.
+    if not src.execute("SELECT to_regclass('public.source_natural')").fetchone()[0]:
+        del queries["source_natural"]
     queries["source_to_tag"] = f"""
         SELECT source_type,tag,create_time,source_ext_id
         FROM source_to_tag t JOIN source s ON s.type=t.source_type AND s.ext_id=t.source_ext_id
