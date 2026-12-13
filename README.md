@@ -243,12 +243,17 @@ rows. Dispatch updated main without the checkbox to return to `shared`. Successf
 retire previous copies. Daily cleanup retries idle drops and collects unfinished preparations
 after six hours. After a partial rollout, redeploy a known good branch to release protected copies.
 
-**Staff in refreshed copies.** Treat snapshots as internal data. They retain SkyTruth email
-addresses, IDs, verification and ban flags. Only verified, unbanned `@skytruth.org` accounts
-get the app's `admin` role. HITL decisions stay linked to staff for included slicks. Other
-reviewers get placeholders. Profiles, notes, escalations, accounts, sessions and tokens stay
-out. Sign in again. Shared TEST is unchanged. Point a separate test UI at the selected database
-with its restricted login and keep outbound email and CRM integrations in test mode.
+**Keep snapshots private.** TEST includes the sampled slicks' EEZ, IHO and MPA areas,
+chunks, published translations and links. User-created and user-owned areas stay out.
+Source IDs, external IDs, attributes, geometry and GeoJSON are real. Public TiPG exposes
+reference AOIs and source IDs. Check API and UI access before connecting a refreshed copy.
+
+**Staff access.** Only `@skytruth.org` users remain, with real IDs, emails, verification and
+ban flags. Verified, unbanned staff get the app's `admin` role. Fixed test profile values
+let staff skip onboarding. Staff reviews and requests stay linked. Other users' source
+verifications lose the user ID. Accounts, sessions, tokens, private notes, escalations,
+filters and subscriptions stay out. Sign in again. Point a separate test UI at the selected
+database with its restricted login and keep outbound email and CRM integrations in test mode.
 
 <details>
 <summary>TEST setup and private manual refresh</summary>
@@ -322,7 +327,8 @@ STAGING owner's `STAGING_REFRESH_PASSWORD` there. Verify CREATEDB, PostGIS and r
    STAGING_REFRESH_INSTANCE=staging-connection-name APPROVED_SCHEMA_SHA256=reviewed-digest python -m scripts.branch_db.deploy prepare
    ```
 
-   This streams full sanitized history into a single private STAGING candidate. Prefer an
+   This streams all runs, sources and public reference AOIs, including unlinked rows, into
+   one private STAGING candidate. The staff and privacy rules above still apply. Prefer an
    approved replica off peak. Budget for the long read, both databases, WAL and indexes.
    Stop both proxies and disable the PROD login even on failure. Review counts and grants.
    **discard** deletes a marked, unpromoted candidate.

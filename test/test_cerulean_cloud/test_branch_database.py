@@ -87,15 +87,28 @@ def history(database, postgresql, tmp_path, monkeypatch):
             VALUES (now(),'MULTIPOLYGON(((0 0,1 0,1 1,0 0)))',false,1,1,1,'private');
         INSERT INTO hitl_request (slick,"user",escalation) VALUES (1,9876,'private');
         INSERT INTO hitl_request (slick,"user",escalation) VALUES (1,11,'private');
-        INSERT INTO hitl_slick (slick,"user",cls,is_duplicate) VALUES (1,11,1,true);
-        INSERT INTO source (id,type,ext_id) VALUES (808,1,'private'), (809,1,'unassociated');
-        INSERT INTO source_vessel (source_id,ext_name) VALUES (808,'private'), (809,'secret');
-        INSERT INTO slick_to_source (slick,source,active,geometry,geojson_fc,hitl_user,hitl_verification,hitl_notes)
-            VALUES (1,808,true,'POINT(0 0)','{"private":true}',11,true,'private');
+        INSERT INTO hitl_slick (slick,"user",cls,is_duplicate) VALUES (1,11,1,true),(1,9876,1,false);
+        INSERT INTO source (id,type,ext_id) VALUES (808,1,'123456789'),(809,1,'unassociated'),
+            (810,2,'platform'),(811,3,'dark'),(812,4,'seep');
+        INSERT INTO source_vessel (source_id,ext_name,ext_shiptype,flag) VALUES (808,'Vessel','Tanker','TST');
+        INSERT INTO source_infra VALUES (810,'POINT(2 3)','Rig','Company','TST','2001-01-01','active',now(),now(),'123');
+        INSERT INTO source_dark VALUES (811,'POINT(4 5)','scene',22,0.7);
+        INSERT INTO source_natural VALUES (812,'POINT(6 7)');
+        INSERT INTO slick_to_source (slick,source,active,geometry,geojson_fc,git_hash,git_tag,hitl_user,hitl_verification,hitl_notes)
+            SELECT 1,id,true,'POINT(8 9)','{"features":[{"id":1}]}','abc','v1',
+                   CASE WHEN id=808 THEN 11 ELSE 9876 END,id=808,'private' FROM source WHERE id<>809;
         INSERT INTO source_to_tag (source_ext_id,source_type,tag)
-            SELECT 'private',1,id FROM tag;
+            SELECT '123456789',1,id FROM tag;
+        UPDATE orchestrator_run SET asa_batch_queued_at='2020-02-03' WHERE id=1;
         INSERT INTO aoi (type,name,geometry)
             SELECT id,'private','MULTIPOLYGON(((0 0,1 0,1 1,0 0)))' FROM aoi_type WHERE short_name='USER';
+        INSERT INTO aoi (type,name,geometry)
+            SELECT id,n,'MULTIPOLYGON(((5 5,6 5,6 6,5 5)))'
+            FROM aoi_type CROSS JOIN unnest(ARRAY['unlinked','owned']) n WHERE short_name='EEZ';
+        INSERT INTO aoi_user (aoi_id,"user") SELECT id,9876 FROM aoi WHERE name='owned';
+        INSERT INTO slick_to_aoi SELECT 1,id FROM aoi WHERE name IN ('private','owned');
+        INSERT INTO aoi_i18n (aoi_id,locale,name,source_checksum,updated_by)
+            SELECT id,'es',name,'checksum',9876 FROM aoi;
         UPDATE slick SET create_time='2020-02-03' WHERE id=1;
         UPDATE layer SET source_url='https://example.com/?token=private' WHERE short_name='VV';
         ALTER TABLE slick ADD COLUMN unexpected_text text;
@@ -130,21 +143,36 @@ def upgrade():
     return reader, schema, snapshot.ddl_digest(schema)
 
 
-def check_staff(db):
-    assert db.execute(
-        "SELECT id,email,role FROM users WHERE id<=14 ORDER BY id"
-    ).fetchall() == [
+def check_copy(db, original):
+    assert db.execute("SELECT id,email,role FROM users ORDER BY id").fetchall() == [
         (11, "reviewer@skytruth.org", "admin"),
         (12, "no-reviews@SkyTruth.org", "admin"),
         (13, "banned@skytruth.org", "user"),
         (14, "unverified@skytruth.org", "user"),
     ]
+    for table in ("hitl_request", "hitl_slick"):
+        assert db.execute(f'SELECT "user" FROM {table}').fetchall() == [(11,)]
     assert db.execute(
-        'SELECT "user" FROM hitl_slick WHERE is_duplicate'
-    ).fetchall() == [(11,)]
+        "SELECT hitl_user FROM slick_to_source ORDER BY source"
+    ).fetchall() == [(11,), (None,), (None,), (None,)]
+    for table in (
+        "source_vessel",
+        "source_infra",
+        "source_dark",
+        "source_natural",
+        "aoi_type",
+        "source_type",
+    ):
+        query = f"SELECT * FROM {table} ORDER BY 1"
+        assert db.execute(query).fetchall() == original.execute(query).fetchall()
     assert db.execute(
-        "SELECT hitl_user FROM slick_to_source WHERE hitl_verification"
-    ).fetchall() == [(11,)]
+        "SELECT DISTINCT source_ext_id FROM source_to_tag"
+    ).fetchall() == [("123456789",)]
+    assert db.execute(
+        "SELECT count(*) FROM aoi_i18n WHERE name='Test' AND updated_by IS NULL"
+    ).fetchone() == (3,)
+    for table in ("aoi_eez", "aoi_mpa", "aoi_iho"):
+        assert db.execute(f"SELECT count(*) FROM {table}").fetchone() == (1,)
 
 
 def test_isolation(database, postgresql, history, tmp_path, monkeypatch):
@@ -165,7 +193,9 @@ def test_isolation(database, postgresql, history, tmp_path, monkeypatch):
             snapshot.build(reader, scratch, schema, "wrong")
         counts = snapshot.build(reader, scratch, schema, approved)
         assert counts["orchestrator_run"] == 1000 and counts["slick"] == 101
-        assert counts["aoi"] == counts["aoi_chunks"] == counts["slick_to_aoi"] == 0
+        assert counts["aoi"] == counts["aoi_chunks"] == 3
+        assert counts["slick_to_aoi"] == 3 * counts["slick"]
+        assert counts["source"] == 4
         snapshot.dump(scratch, archive, "--exclude-table-data=public.spatial_ref_sys")
     assert not Path(scratch["host"]).exists()
     bucket = Mock()
@@ -191,7 +221,7 @@ def test_isolation(database, postgresql, history, tmp_path, monkeypatch):
     )
     branch = dict(database, dbname=BRANCH, user=deploy.BRANCH_ROLE, password="x" * 32)
     with psycopg.connect(**branch, autocommit=True) as db:
-        check_staff(db)
+        check_copy(db, admin)
         assert snapshot.revision(db.cursor()) == "feature"
         with pytest.raises(ValueError, match="manifest"):
             deploy.upgrade(branch, counts)
@@ -200,16 +230,16 @@ def test_isolation(database, postgresql, history, tmp_path, monkeypatch):
             deploy.upgrade(branch, dict(counts, revision="absent"))
         result = db.execute("""
             SELECT k.active AND unexpected_text IS NULL
-              AND EXISTS (SELECT FROM hitl_request WHERE "user"=11)
               AND k.create_time='2020-02-03'
+              AND (SELECT asa_batch_queued_at='2020-02-03' FROM orchestrator_run WHERE id=1)
               AND (SELECT source_url IS NULL FROM layer WHERE short_name='VV')
               AND (SELECT source_url IS NOT NULL FROM layer WHERE short_name='INFRA')
-              AND u.email='reviewer-' || u.id || '@example.invalid' AND v.ext_name IS NULL AND s.ext_id='sample-1'
+              AND s.ext_id::int=123456789 AND a.git_hash='abc' AND a.git_tag='v1'
+              AND ST_AsText(a.geometry)='POINT(8 9)' AND a.geojson_fc->'features'->0->>'id'='1'
               AND (SELECT count(*) FROM source_to_tag)=2 AND (SELECT count(*) FROM tag)=2
               AND EXISTS (SELECT FROM pg_trigger WHERE tgname='slick_before_trigger')
-            FROM slick k JOIN hitl_request h ON h.slick=k.id JOIN users u ON u.id=h."user"
-            JOIN slick_to_source a ON a.slick=k.id JOIN source s ON s.id=a.source
-            JOIN source_vessel v ON v.source_id=s.id WHERE h."user"<>11
+            FROM slick k JOIN slick_to_source a ON a.slick=k.id JOIN source s ON s.id=a.source
+            WHERE s.id=808
         """)
         assert result.fetchone() == (True,)
         db.execute("UPDATE users SET role='admin' WHERE id=14")
@@ -249,8 +279,8 @@ def test_staging(database, postgresql, history):
     run("discard")
     run("prepare")
     counts = snapshot.validate(candidate)
-    assert counts["orchestrator_run"] == 1101 and counts["source"] == 2
-    assert counts["aoi"] == counts["aoi_chunks"] == 0
+    assert counts["orchestrator_run"] == 1101 and counts["source"] == 5
+    assert counts["aoi"] == 4 and counts["aoi_chunks"] == counts["slick_to_aoi"] == 3
     with pytest.raises(psycopg.errors.DuplicateDatabase):
         run("prepare")
     with pytest.raises(ValueError, match="offline predecessor"):
@@ -273,7 +303,10 @@ def test_staging(database, postgresql, history):
     run("promote")
     assert snapshot.validate(live) == dict(counts, revision="feature")
     with psycopg.connect(**live) as db:
-        check_staff(db)
+        check_copy(db, postgresql)
+        assert db.execute(
+            "SELECT count(*) FROM aoi_i18n WHERE name='unlinked'"
+        ).fetchone() == (1,)
     assert not postgresql.execute(
         "SELECT datallowconn FROM pg_database WHERE datname=%s", (deploy.RETIRED,)
     ).fetchone()[0]
