@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from getpass import getpass
 from pathlib import Path
 
 import psycopg
@@ -102,7 +103,9 @@ def isolate(conn, admin, name, password, archive):
     if not role.fetchone():
         raise ValueError("Provision a restricted TEST login without role memberships")
     started = time.monotonic()
-    counts = snapshot.download(snapshot.bucket(), archive)
+    counts = snapshot.download(
+        snapshot.bucket(), archive, os.environ["TEST_SNAPSHOT_SHA256"]
+    )
     db_id = sql.Identifier(name)
     conn.execute(sql.SQL("CREATE DATABASE {} TEMPLATE template0").format(db_id))
     try:
@@ -143,19 +146,21 @@ def run(action, work):
     env = os.environ
     archive, schema = work / "sample.dump", work / "public.schema"
     if action == "snapshot":
+        if env.get("GITHUB_ACTIONS") or not sys.stdin.isatty():
+            raise SystemExit("Build snapshots privately from a maintainer terminal")
         prod = local(
             5433,
             "cerulean_snapshot_reader",
-            env.pop("SNAPSHOT_READER_PASSWORD"),
+            getpass("PROD snapshot reader password: "),
             "cerulean-cloud-prod20240903-database",
         )
-        scratch = local(
-            55432, "postgres", env.pop("SCRATCH_PASSWORD"), "snapshot_build"
-        )
-        counts = snapshot.build(
-            prod, scratch, schema, env.get("APPROVED_SCHEMA_SHA256")
-        )
-        snapshot.dump(scratch, archive, "--exclude-table-data=public.spatial_ref_sys")
+        with snapshot.scratch_database() as scratch:
+            counts = snapshot.build(
+                prod, scratch, schema, env["APPROVED_SCHEMA_SHA256"]
+            )
+            snapshot.dump(
+                scratch, archive, "--exclude-table-data=public.spatial_ref_sys"
+            )
         return snapshot.publish(snapshot.bucket(), archive, counts)
 
     prefix = "cerulean-338116:europe-west1:cerulean-cloud-test-database-instance-"

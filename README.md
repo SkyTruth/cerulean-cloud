@@ -251,43 +251,57 @@ out. Sign in again. Shared TEST is unchanged. Point a separate test UI at the se
 with its restricted login and keep outbound email and CRM integrations in test mode.
 
 <details>
-<summary>One-time TEST setup and snapshot approval</summary>
+<summary>TEST setup and private manual refresh</summary>
 
-1. **Before enabling exports**, remove project Owner and any equivalent PROD access from
-   branch and preview identities. Restrict who can change Google IAM or write the bucket.
-   Run shared TEST once to export its routing. Create `cerulean_test_branch` on TEST and
-   `cerulean_snapshot_reader` on PROD with `LOGIN NOINHERIT NOCREATEDB NOCREATEROLE` and no
-   memberships. Give the branch role no shared grants. TEST's owner needs access to `postgres`,
-   CREATEDB and PostGIS. Set a random URL-safe `TEST_BRANCH_PASSWORD` (32–128 characters) in
-   the test environment. Apply [reader grants](scripts/branch_db/reader.sql) on PROD.
-2. Protect the `production-snapshot` GitHub environment. Bind a separate Google identity to this
-   repo, main, environment and [maintenance workflow](.github/workflows/database_maintenance.yml).
-   Set `SNAPSHOT_WIF_PROVIDER`, `SNAPSHOT_SERVICE_ACCOUNT`, `SNAPSHOT_SOURCE_INSTANCE` (PROD
-   connection name) and secret `SNAPSHOT_READER_PASSWORD` there. Grant Cloud SQL Client on the
-   source. Schema locks require read access to sensitive tables. Keep this identity off branches.
-3. Set repository variable `TEST_SNAPSHOT_BUCKET` to a private bucket with uniform access and
-   enforced public access prevention. Grant TEST object get/list only. Grant the publisher
-   bucket metadata read and object get/list/create/delete. Check inherited access and soft
-   delete. Only two live dumps are retained under `cerulean/v4/`.
-4. Run **Database maintenance → snapshot** on main. An unapproved schema stops before any row
-   transfer. Privately inspect the public DDL for embedded secrets and [exported fields](scripts/branch_db/sample.py)
-   for sharing rights. Check the digest against an independent PostgreSQL 18 schema dump before
-   setting `APPROVED_SCHEMA_SHA256` in the environment. Repeat after schema changes.
+**Once.** Run shared TEST to export its routing. Create `cerulean_test_branch` on TEST with
+`LOGIN NOINHERIT NOCREATEDB NOCREATEROLE`, no memberships and no shared grants. TEST's owner
+needs access to `postgres`, CREATEDB and PostGIS. Set a random URL-safe `TEST_BRANCH_PASSWORD`
+(32–128 characters) as a GitHub `test` environment secret.
+
+Use a dedicated private bucket with uniform access and enforced public access prevention.
+Check inherited grants, versioning and soft delete. Give TEST object get/list only and the
+maintainer bucket metadata read and object get/list/create/delete. Use a separate project if
+TEST inherits write access. Set the repository variable `TEST_SNAPSHOT_BUCKET` to the bucket
+name. The two newest live dumps stay under `cerulean/v4/`. Only trusted branches should run
+TEST. Its existing cloud privileges can still affect PROD.
+
+**Each refresh.** A trusted maintainer runs this from reviewed main on a private machine
+with Python 3.11, `psycopg[binary]`, `google-cloud-storage`, PostgreSQL 18 with PostGIS
+on PATH and local Google credentials. Keep PROD credentials out of GitHub. Use a temporary
+`cerulean_snapshot_reader` login on PROD with the same role restrictions as above and
+[these reader grants](scripts/branch_db/reader.sql). Schema locks require read access even
+to accounts and sessions. Disable the login after use, including on failure.
+
+1. Start the Cloud SQL Auth Proxy for the verified PROD instance on `127.0.0.1:5433`.
+   On first use and after schema changes, privately review the schema for embedded secrets,
+   executable SQL and defaults, and review [which fields leave PROD](scripts/branch_db/sample.py).
 
    ```sh
-   # Use a trusted workstation with libpq configured for the reader. Keep the files private.
    umask 077
-   pg_dump -Fc -n public --schema-only --no-comments --no-acl --no-security-labels --no-publications --no-subscriptions -f public.dump
-   pg_restore -n public --no-owner --no-acl --no-tablespaces --schema-only -f public.sql public.dump
-   python -c 'from scripts.branch_db.snapshot import ddl_digest; print(ddl_digest("public.dump"))'
+   review="$(mktemp -d)"
+   pg_dump -h 127.0.0.1 -p 5433 -U cerulean_snapshot_reader -d cerulean-cloud-prod20240903-database \
+     -Fc -n public --schema-only --no-comments --no-acl --no-security-labels --no-publications --no-subscriptions -f "$review/public.dump"
+   pg_restore -n public --no-owner --no-acl --no-tablespaces --schema-only -f "$review/public.sql" "$review/public.dump"
+   less "$review/public.sql"
+   python -c 'import sys; from scripts.branch_db.snapshot import ddl_digest; print(ddl_digest(sys.argv[1]))' "$review/public.dump"
    ```
 
-5. Rerun **snapshot**, then force isolation. Check counts, elapsed time and limits (1 GiB dump,
-   4 GiB restored). Real scene and slick geometry and times remain. AOIs, credentials and
-   tracks are omitted. Sources are synthetic. A disabled subscription on a placeholder user
-   exercises migrations. Verify public TiPG output. Refresh runs weekly and after successful PROD
-   releases. Samples older than 14 days fail closed. Keep projections compatible with deployed
-   PROD until release. Rehearse migration-specific updates and production-scale locking separately.
+2. Set `APPROVED_SCHEMA_SHA256` locally to the reviewed digest. Run the publisher and enter
+   the reader password at the prompt. The temporary PostGIS cluster uses a private Unix socket.
+   A schema mismatch stops the export before any rows are copied.
+
+   ```sh
+   TEST_SNAPSHOT_BUCKET=your-private-bucket APPROVED_SCHEMA_SHA256=reviewed-digest python -m scripts.branch_db.deploy snapshot
+   ```
+
+3. Stop the proxy, disable the reader login and remove the private review files. Check the
+   counts and size (1 GiB dump, 4 GiB restored). Copy the printed `TEST_SNAPSHOT_SHA256`
+   directly into the GitHub repository variable of that name. TEST checks the
+   downloaded bytes against it before restore. A newer upload alone cannot switch samples.
+4. Run **Test and Deploy** with `isolated_database` checked. Verify the active database
+   and public TiPG output. Real scene and slick geometry and times remain. Refresh manually
+   after PROD schema changes and at least every 14 days while using isolation. Stale or
+   missing approved samples stop the deploy. Rehearse production-scale locking separately.
 
 </details>
 

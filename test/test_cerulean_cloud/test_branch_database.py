@@ -157,18 +157,17 @@ def test_isolation(database, postgresql, history, tmp_path, monkeypatch):
         FROM orchestrator_run r CROSS JOIN generate_series(2,3) n
         WHERE r.id BETWEEN 101 AND 160 ORDER BY r.id,n
     """)
-    admin.execute("CREATE DATABASE scratch")
-    scratch = dict(database, dbname="scratch")
-    with psycopg.connect(**scratch) as db:
-        db.execute("CREATE EXTENSION postgis")
-    with pytest.raises(ValueError, match="Review public DDL"):
-        snapshot.build(reader, scratch, schema, "wrong")
-    counts = snapshot.build(reader, scratch, schema, approved)
-    assert counts["orchestrator_run"] == 1000 and counts["slick"] == 101
-    assert counts["aoi"] == counts["aoi_chunks"] == counts["slick_to_aoi"] == 0
     archive = tmp_path / "sample.dump"
-    snapshot.dump(scratch, archive, "--exclude-table-data=public.spatial_ref_sys")
-    admin.execute("DROP DATABASE scratch")
+    with snapshot.scratch_database() as scratch:
+        with psycopg.connect(**scratch) as db:
+            assert db.execute("SHOW listen_addresses").fetchone() == ("",)
+        with pytest.raises(ValueError, match="Review public DDL"):
+            snapshot.build(reader, scratch, schema, "wrong")
+        counts = snapshot.build(reader, scratch, schema, approved)
+        assert counts["orchestrator_run"] == 1000 and counts["slick"] == 101
+        assert counts["aoi"] == counts["aoi_chunks"] == counts["slick_to_aoi"] == 0
+        snapshot.dump(scratch, archive, "--exclude-table-data=public.spatial_ref_sys")
+    assert not Path(scratch["host"]).exists()
     bucket = Mock()
     bucket.iam_configuration.public_access_prevention = "enforced"
     bucket.list_blobs.return_value = []
@@ -177,6 +176,12 @@ def test_isolation(database, postgresql, history, tmp_path, monkeypatch):
     blob.name = bucket.blob.call_args.args[0]
     blob.time_created = datetime.now(timezone.utc)
     blob.size = archive.stat().st_size
+    monkeypatch.setenv("TEST_SNAPSHOT_SHA256", snapshot.checksum(archive))
+    published = archive.read_bytes()
+    archive.unlink()
+    blob.download_to_filename.side_effect = lambda path, **kw: Path(path).write_bytes(
+        published
+    )
     bucket.list_blobs.return_value = [blob]
     monkeypatch.setattr(snapshot, "bucket", lambda: bucket)
     deploy.isolate(admin, database, BRANCH, "x" * 32, archive)
@@ -263,9 +268,13 @@ def test_cleanup_only_expires_abandoned_attempts():
     assert admin.execute.call_count == 2 and BRANCH in repr(admin.execute.call_args)
 
 
-def test_publication_guards(tmp_path):
+def test_publication_guards(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    with pytest.raises(SystemExit, match="privately"):
+        deploy.run("snapshot", tmp_path)
     path = tmp_path / "test.dump"
     path.write_bytes(b"data")
+    approved = snapshot.checksum(path)
     bucket = Mock()
     blob = bucket.blob.return_value
     counts = dict(revision=BASE, orchestrator_run=1)
@@ -285,17 +294,27 @@ def test_publication_guards(tmp_path):
     bucket.list_blobs.assert_not_called()
     blob.upload_from_filename.side_effect = None
     snapshot.publish(bucket, path, counts)
+    assert f"TEST_SNAPSHOT_SHA256={approved}" in capsys.readouterr().out
     old.delete.assert_called_once_with(if_generation_match=old.generation)
     previous.delete.assert_not_called()
     unrelated.delete.assert_not_called()
     with pytest.raises(ValueError, match="Refresh"):
-        snapshot.download(bucket, path)
+        snapshot.download(bucket, path, approved)
     blob.time_created = datetime.now(timezone.utc)
     blob.size = snapshot.MAX_ARCHIVE_BYTES + 1
     with pytest.raises(ValueError, match="size"):
-        snapshot.download(bucket, path)
+        snapshot.download(bucket, path, approved)
     blob.size = 4
+    newer = Mock(name="unapproved")
+    newer.name = f"{snapshot.PREFIX}/20261201T000000Z-new.dump"
+    newer.time_created = datetime.now(timezone.utc)
+    newer.metadata = {"sha256": "f" * 64}
+    bucket.list_blobs.return_value = [newer, blob]
+    assert snapshot.download(bucket, path, approved) == counts
+    newer.download_to_filename.assert_not_called()
     path.write_bytes(b"corrupt")
     with pytest.raises(ValueError, match="checksum"):
-        snapshot.download(bucket, path)
-    blob.download_to_filename.assert_called_once()
+        snapshot.download(bucket, path, approved)
+    blob.metadata["sha256"] = snapshot.checksum(path)
+    with pytest.raises(ValueError, match="approve"):
+        snapshot.download(bucket, path, approved)

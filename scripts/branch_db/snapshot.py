@@ -4,7 +4,10 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
+import tempfile
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
 from google.cloud import storage
@@ -133,6 +136,32 @@ def measure(db):
             raise ValueError("TEST database exceeds size budget")
 
 
+@contextmanager
+def scratch_database():
+    # Only the maintainer can reach this socket. No TCP listener or shared cluster.
+    with tempfile.TemporaryDirectory() as root:
+        data = os.path.join(root, "pg")
+        init = "initdb -U postgres --auth-local=trust --auth-host=reject --encoding=UTF8 --locale=C --no-sync"
+        subprocess.run(
+            [*init.split(), "-D", data], stdout=subprocess.DEVNULL, check=True
+        )
+        ctl = ["pg_ctl", "-D", data, "-w"]
+        options = f"-h '' -k {shlex.quote(root)} -p 5432"
+        subprocess.run(
+            [*ctl, "-o", options, "-l", os.path.join(root, "pg.log"), "start"],
+            check=True,
+        )
+        try:
+            db = dict(
+                host=root, port=5432, user="postgres", password="", dbname="postgres"
+            )
+            with connect(**db) as conn:
+                conn.execute("CREATE EXTENSION postgis")
+            yield db
+        finally:
+            subprocess.run([*ctl, "-m", "fast", "stop"], check=True)
+
+
 def build(prod, db, schema, approved):
     with connect(**prod) as source, source.cursor() as src:
         src.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -184,21 +213,24 @@ def publish(bucket, path, counts):
     now = datetime.now(timezone.utc)
     blob = bucket.blob(f"{PREFIX}/{now:%Y%m%dT%H%M%SZ}-{counts['revision']}.dump")
     # A single immutable upload publishes both manifest and data atomically.
-    blob.metadata = {"counts": json.dumps(counts), "sha256": checksum(path)}
+    digest = checksum(path)
+    blob.metadata = {"counts": json.dumps(counts), "sha256": digest}
     blob.upload_from_filename(str(path), if_generation_match=0, timeout=600)
     for old in archives(bucket)[2:]:
         old.delete(if_generation_match=old.generation)
     print(f"Published {blob.name} ({path.stat().st_size} bytes)")
+    print(f"TEST_SNAPSHOT_SHA256={digest}")
 
 
-def download(bucket, path):
-    files = archives(bucket)
+def download(bucket, path, approved):
+    # Metadata locates the file. Only the maintainer's independent digest authorizes it.
+    blob = next(
+        (b for b in archives(bucket) if (b.metadata or {}).get("sha256") == approved),
+        None,
+    )
     now = datetime.now(timezone.utc)
-    if not files or not timedelta(0) <= now - files[0].time_created <= timedelta(
-        days=14
-    ):
-        raise ValueError("Refresh the TEST snapshot before deploying")
-    blob = files[0]
+    if not blob or not timedelta(0) <= now - blob.time_created <= timedelta(days=14):
+        raise ValueError("Refresh and approve the TEST snapshot before deploying")
     counts = json.loads(blob.metadata["counts"])
     if (
         not 0 < blob.size <= MAX_ARCHIVE_BYTES
@@ -208,7 +240,7 @@ def download(bucket, path):
     blob.download_to_filename(
         str(path), timeout=600, if_generation_match=blob.generation
     )
-    if checksum(path) != blob.metadata["sha256"]:
+    if checksum(path) != approved:
         raise ValueError("Snapshot checksum mismatch")
     return counts
 
