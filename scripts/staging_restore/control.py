@@ -82,7 +82,6 @@ class Store:
             if_generation_match=generation,
             timeout=15,
         )
-        return blob.generation
 
 
 def unlocked(store):
@@ -149,7 +148,9 @@ def evidence(message, target, approval, now):
     when = timestamp(log["timestamp"])
     if type(first) is not bool or type(last) is not bool or not (first or last):
         raise Rejected("event_flags")
-    if not approval["start"] <= when <= now < approval["expires"]:
+    if when < approval["start"]:
+        return None
+    if when > now or when >= approval["expires"]:
         raise Rejected("event_window")
     status = payload.get("status", {})
     if status != {} and (status != {"code": 0} or type(status["code"]) is not int):
@@ -222,43 +223,36 @@ def observe(store, target, api, message=None, clock=time.time):
             ):
                 raise Rejected("approval_mismatch")
             key = "progress/" + refresh
-            state, version = store.read(key)
-            before = state.copy() if version else None
-            if not version:
-                state = {"phase": "OBSERVING"}
+            before, version = store.read(key)
+            state = before.copy() if version else {"phase": "OBSERVING"}
             if state["phase"] == "BLOCKED":
                 return state
             now = clock()
             try:
-                if now >= approval["expires"]:
-                    raise Rejected("window_expired")
                 if message is not None:
-                    operation, first, last = evidence(message, target, approval, now)
+                    event = evidence(message, target, approval, now)
+                    if event is None:
+                        return {"phase": "UNARMED", "category": "prior_window"}
+                    operation, first, last = event
                     if state.setdefault("operation", operation) != operation:
                         raise Rejected("second_restore")
                     for flag, when in (("first", first), ("last", last)):
                         if when is not None and state.setdefault(flag, when) != when:
                             raise Rejected("conflicting_event")
-                if "first" in state and "last" in state:
+                if state["phase"] == "OBSERVED":
+                    return state
+                if now >= approval["expires"]:
+                    raise Rejected("window_expired")
+                if message is not None and "first" in state and "last" in state:
                     if state["last"] < state["first"]:
                         raise Rejected("event_order")
-                    operation = state["operation"]
-                    if not OPERATION.fullmatch(operation):
-                        raise Rejected("invalid_operation")
-                    fresh(api, target, approval, operation, clock())
+                    fresh(api, target, approval, operation, now)
                     if clock() >= approval["expires"]:
                         raise Rejected("window_expired")
-                    claim = "claims/" + operation
-                    owner, held = store.read(claim)
-                    if not held:
-                        store.write(claim, active)
-                    elif owner != active:
-                        raise Rejected("stale_claim")
                     state["phase"] = "OBSERVED"
-            except PreconditionFailed:
-                raise
-            except Exception as error:
-                # Never persist arbitrary exceptions, API bodies or log entries.
+            except (ValueError, KeyError, TypeError, AttributeError) as error:
+                # Malformed evidence blocks. Transport errors must leave the
+                # message unacknowledged for redelivery.
                 category = (
                     str(error) if isinstance(error, Rejected) else "invalid_evidence"
                 )

@@ -5,7 +5,6 @@ default. An observation lock prevents the two repository workflows from making
 changes. It does **not** isolate Cloud SQL. No result from this release authorizes
 a restore, data changes, credentials, or reopening. Keep using the separate
 [candidate procedure](../README.md#staging-refresh) for ordinary refreshes.
-See the [original brief](staging-restore-sanitization.md) for the proposed end state.
 
 ## First checkpoint
 
@@ -85,8 +84,8 @@ tile endpoint and records the operation, SQL SHA-256, database OID, database and
 login in the same transaction. A second application fails if the private schema
 exists. Reconnect to check the receipt, roles, policy and imagery. The real tile
 decoder runs against synthetic PNG data. A new provider binding and session are
-tested at the database level. HTTP sign-in, delivery suppression and service state
-are simulated. The observer image contains neither the SQL nor this worker.
+tested at the database level. HTTP sign-in, delivery suppression and service
+reopening remain untested. The observer image contains neither the SQL nor this worker.
 
 The approved revision is `9c73b5c1d2e4`. The SQL compares public table columns
 with the reviewed inventory. Only `source_natural` and the empty, one-column
@@ -100,31 +99,11 @@ seed or TiPG allowlist change is needed for the private receipt. Original trigge
 logs, including legacy and unlinked records, remain visible to staff. Check that
 the public catalog excludes them and never exposes the receipt.
 
-### Local verification record, 14 December 2026
-
-The command above ran with PostgreSQL 18.6 and PostGIS 3.6.4. Sanitized results
-for this revision follow.
-
-```text
-77 passed, 10 warnings in 36.13s
-Fresh and PROD-like fixtures    1,101 runs retained in each
-Physical restore               copied owner and reader denied before bootstrap
-Forced late SQL failure        earlier deletes rolled back, EXC enabled, no receipt
-Interruption after commit      receipt validated without a second application
-Sanitizer SHA-256              765d625e50c5c58795661444de620a25502d5d0a08c65b49c9703bf8368f0471
-```
-
-Pulumi CLI previews of this module alone used a temporary file backend, synthetic
-configuration and no refresh. With observation requested, the TEST and
-`prod20240903` previews each listed only the empty Pulumi stack. STAGING
-listed the stack and 33 GCP resources. The separate resource-graph test also
-checks that disabled STAGING adds nothing. These checks do not measure drift
-in deployed stacks. The Linux/amd64 observer built locally and exited with a
-redacted failure category when run read-only without configuration or network.
-
 ## Provisioning checklist for an authorized observation trial
 
-1. Use a disposable project with independent synthetic source and target instances.
+1. Use an isolated Pulumi project with its own `staging` stack. Call
+   `stack.staging_restore.install` with the synthetic target's connection output
+   in a disposable GCP project. Keep the existing Cerulean stacks untouched.
    Review costs and enable the required APIs. Build with `scripts/staging_restore`
    as Docker context, review the image and pin its Artifact Registry digest.
    Only the `staging` stack reads Pulumi namespace `staging-restore`. Leave
@@ -132,9 +111,9 @@ redacted failure category when run read-only without configuration or network.
    of the form `REGION-docker.pkg.dev/PROJECT/REPOSITORY/staging-restore@sha256:DIGEST`,
    an existing `notification-channel` resource, and three distinct service account
    emails under `preflight-account`, `maintenance-account` and `deploy-account`.
-   The latter two must match the existing GitHub identities. Review the Pulumi
-   preview before any authorized deployment. No runtime principal needs a DB
-   secret, connector, project Admin, restoration or service-control privilege.
+   Use trial identities in that project and a private copy of the workflows
+   with matching WIF bindings and deploy account. Never point this repository's
+   deployment at a trial bucket. Review the preview before deployment.
 2. Check effective permissions including inherited bindings. Enforce a single
    publisher on the dedicated topic, the Logging sink writer. A topic binding
    cannot revoke broader project grants. Keep the [workflow dispatch tag](https://docs.cloud.google.com/workflows/docs/create-manage-tags)
@@ -142,23 +121,26 @@ redacted failure category when run read-only without configuration or network.
    and the coordinator can invoke and poll only this job without overrides.
    Prove [operation get and instance-filtered list](https://docs.cloud.google.com/sql/docs/postgres/iam-permissions)
    under the exact instance condition, with unrelated target access denied.
-   If either API requires broader permissions, stop. Test alerts, lost events,
-   API denial, timeouts and failed scheduler dispatch. Restrict Pub/Sub and
-   Workflows execution history because the event argument contains audit data.
-3. Require reviewers and main-only deployment protection on `staging-refresh`.
-   Bind the separate preflight identity via WIF to this repository, workflow,
-   environment and reviewed main. Set `STAGING_RESTORE_PREFLIGHT_ACCOUNT` in
-   that environment. Verify `STAGING_REFRESH_INSTANCE` against the full Pulumi
-   connection output. Set repository variable `STAGING_RESTORE_BUCKET` once to
-   the exported `staging_restore_bucket` name, without a URI prefix. Check for
-   conflicting environment overrides, test both workflow guards and freeze
+   Stop if either API needs broader permissions. Verify the watchdog exits 0 on
+   an empty subscription. Test alerts, lost events, denial, timeouts and failed
+   dispatch. Restrict access to audit data in Pub/Sub and Workflows history.
+   Test each reader on an absent `active` or `progress/ID` as applicable.
+   Require a [missing object response](https://docs.cloud.google.com/storage/docs/json_api/v1/status-codes)
+   with the scoped read grants. Stop on permission errors.
+3. In the private copy, require reviewers and main-only deployment protection
+   on `staging-refresh`. Bind the preflight identity via WIF to that copy's
+   workflow, environment and reviewed main. Set `STAGING_RESTORE_PREFLIGHT_ACCOUNT`
+   there and verify `STAGING_REFRESH_INSTANCE` against the full Pulumi connection
+   output. In the private copy only, set repository variable `STAGING_RESTORE_BUCKET`
+   to the exported `staging_restore_bucket` name without a URI prefix. Check
+   for conflicting environment overrides, test both workflow guards and freeze
    variable edits. An unset variable skips the guard for unconfigured stacks.
    Drain old runs and prohibit reruns of old code. The only lock creator must be
    preflight, in the same `staging` concurrency group as both guard readers.
    That group covers the interval from lock check through the last mutation.
    The durable lock survives the run. It cannot prevent manual or UI-repo changes.
-4. In **Database maintenance** on reviewed main select **preflight** only for a
-   planned observation. Independently verify backup provenance and recovery.
+4. On the private copy's reviewed main, select **preflight** in **Database
+   maintenance**. Independently verify backup provenance and recovery.
    Supply distinct exact source and recovery resources in the documented
    [backup format](https://docs.cloud.google.com/sql/docs/postgres/admin-api/rest/v1/instances/restoreBackup),
    `projects/PROJECT/backups/UID`, the authorized Console email, confirmation
@@ -176,9 +158,8 @@ redacted failure category when run read-only without configuration or network.
 ```
 
 **Stop here.** Preflight starts a two-hour observation window and a persistent
-lock. It does not verify
-isolation, pause services, grant access or start a restore. Never use a recovery
-restore, PITR, clone or import as an observation authorization.
+lock. It does not verify isolation, pause services, grant access or start a
+restore. Never use a recovery restore, PITR, clone or import as authorization.
 
 ## Observation, failure and recovery
 
@@ -187,15 +168,18 @@ Eventarc wakes Workflows, which waits for one fixed job. A separate pull
 subscription on that topic lets the job consume [the original messages](https://docs.cloud.google.com/logging/docs/export/pubsub)
 without command overrides. A five-minute Scheduler invocation also checks the
 deadline and drains messages if [dispatch fails](https://docs.cloud.google.com/workflows/docs/trigger-workflow-eventarc).
-The job acknowledges only after processing. Inspect the private control objects
-and aggregate Cloud Run logs. Never export raw rows, secrets or audit messages.
+Transport errors leave the delivery unacknowledged for retry within the window.
+Inspect the private control objects and aggregate Cloud Run logs. Never export
+raw rows, secrets or audit messages.
 
 * `active` identifies the refresh. `approvals/ID` is immutable to the observer.
-  `progress/ID` joins evidence in either order. `claims/OPERATION` is create-only
-  for deduplication. Writes use [generation preconditions](https://docs.cloud.google.com/storage/docs/request-preconditions).
+  `progress/ID` joins and deduplicates evidence in either order using
+  [generation preconditions](https://docs.cloud.google.com/storage/docs/request-preconditions).
+  Earlier events are reported as `prior_window` without changing this refresh.
 * `OBSERVING` means evidence is incomplete. `OBSERVED` means the two audit flags,
-  exact backup, principal, window and Cloud SQL operation history matched. Even
-  this outcome cannot start SQL or release traffic. The job never removes the lock.
+  exact backup, principal, window and Cloud SQL operation history matched at
+  observation time. Only incomplete observations expire. The job cannot start
+  SQL, release traffic or remove the lock.
 * `BLOCKED`, `FAILED` or `UNARMED` requires investigation. Check the operation ID,
   timing, job status, scheduler, delivery backlog and error category privately.
   An unexpected restore is an incident. Immediately contain every access path,
@@ -206,13 +190,19 @@ and aggregate Cloud Run logs. Never export raw rows, secrets or audit messages.
   an authorized operator must confirm the current instance, active ID, final
   service state, absence of running operations and delayed deliveries, and record
   the outcome. Delete only that exact generation of `active` under separate
-  approval. Retain historical claims and approvals. A new reviewed dispatch uses
+  approval. Retain historical progress and approvals. A new reviewed dispatch uses
   a new refresh ID and window. Never edit progress to bypass a failure.
 * In the local rehearsal an interruption after commit permits validation only
   with the matching receipt. Missing or inconsistent receipt, ambiguous identity,
   changed digest or competing operation means stop. Confirm rollback, recheck
-  bootstrap and obtain a new authorization before retry. Reapply isolation on
-  partial release. Never automatically retry DML.
+  bootstrap and obtain a new authorization before retry. Never retry DML automatically.
+
+For trial teardown, confirm the lock is cleared, drain deliveries and retire the
+trial workflows. Archive restricted records under the approved retention policy.
+The [protected bucket](https://www.pulumi.com/docs/iac/concepts/resources/options/protect/)
+prevents accidental deletion. After archiving, have the operator remove the
+trial approvals and progress objects and unprotect only that bucket. Review
+the destroy preview before removing the trial resources.
 
 ## Evidence required before revisiting automatic execution
 

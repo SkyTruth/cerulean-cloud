@@ -38,6 +38,4 @@ pulumi.export("sns_topic_subscription", sns_subscription.sentinel1_sqs_target.ar
 if pulumi.get_stack() == "staging":
     import staging_restore
 
-    staging_restore.install(
-        database.instance.connection_name, titiler_sentinel.lambda_api.api_endpoint
-    )
+    staging_restore.install(database.instance.connection_name)

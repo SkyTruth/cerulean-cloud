@@ -78,11 +78,17 @@ def _assert_tipg_revision_uses_image_digest(patch, digest):
 
         def check_template(template):
             assert template["spec"]["containers"][0]["image"] == pinned_image
+            envs = template["spec"]["containers"][0]["envs"]
+            return {env["name"]: env["value"] for env in envs}
+
+        def check_public(template):
+            tables = set(json.loads(check_template(template)["TIPG_DB_TABLES"]))
+            assert "public.slick_plus" in tables
+            assert tables.isdisjoint(f"public.{name}" for name in STAFF_TABLES)
+            assert tables.isdisjoint({"public.users", "staging_restore.receipt"})
 
         def check_staff(template):
-            check_template(template)
-            envs = template["spec"]["containers"][0]["envs"]
-            settings = {env["name"]: env["value"] for env in envs}
+            settings = check_template(template)
             tables = [f"public.{table}" for table in STAFF_TABLES]
             assert settings["TIPG_DB_TABLES"] == json.dumps(tables)
             assert settings["TIPG_DB_FUNCTIONS"] == "[]"
@@ -90,9 +96,9 @@ def _assert_tipg_revision_uses_image_digest(patch, digest):
 
         if not with_staff:
             assert module.staff_service is None
-            return module.default.template.apply(check_template)
+            return module.default.template.apply(check_public)
         return pulumi.Output.all(
-            module.default.template.apply(check_template),
+            module.default.template.apply(check_public),
             module.staff_service.template.apply(check_staff),
         )
 

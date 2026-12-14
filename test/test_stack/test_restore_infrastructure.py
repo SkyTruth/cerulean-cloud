@@ -1,6 +1,5 @@
 """Inspect the opt-in resource graph without contacting a cloud provider."""
 
-import json
 import subprocess
 import sys
 from pathlib import Path
@@ -63,10 +62,7 @@ def graph(stack, observe):
 
     @pulumi.runtime.test
     def create():
-        install(
-            pulumi.Output.from_input(connection),
-            "https://fixture.execute-api.eu-central-1.amazonaws.com",
-        )
+        install(pulumi.Output.from_input(connection))
 
     create()
     if stack != "staging" or not observe:
@@ -115,7 +111,7 @@ def graph(stack, observe):
     )
     assert 'methodName="cloudsql.instances.restoreBackup"' in log_filter
     assert one("Trigger")["location"] == "europe-west1"
-    workflow = json.loads(one("Workflow")["sourceContents"])["main"]
+    workflow = yaml.safe_load(one("Workflow")["sourceContents"])["main"]
     assert workflow["steps"][0]["observe"]["args"] == {
         "location": "europe-west1",
         "name": "namespaces/my-project/jobs/staging-restore",

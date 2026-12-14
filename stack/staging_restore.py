@@ -1,6 +1,5 @@
 """Opt-in observation only. No connection, SQL user, secrets, or restore privileges."""
 
-import json
 import re
 
 import pulumi
@@ -19,7 +18,7 @@ protoPayload.resourceName="projects/{project}/instances/{instance}"
 (operation.first=true OR operation.last=true)'''
 
 
-def install(connection, endpoint):
+def install(connection):
     if pulumi.get_stack() != "staging":
         return
     config = pulumi.Config(NAME)
@@ -87,9 +86,7 @@ def install(connection, endpoint):
         NAME + "-target",
         bucket=bucket.name,
         name="target",
-        content=pulumi.Output.json_dumps(
-            dict(mode="observe", connection=connection, tile_endpoint=endpoint)
-        ),
+        content=pulumi.Output.json_dumps(dict(mode="observe", connection=connection)),
     )
 
     read = role("Read", ["storage.objects.get"])
@@ -120,8 +117,7 @@ def install(connection, endpoint):
     ]:
         grant(label, identity, read, "active", "target")
     grant("review", reviewer, "roles/storage.objectCreator", "active", "approvals/")
-    grant("observe", worker.email, read, "active", "approvals/", "claims/", "progress/")
-    grant("claim", worker.email, "roles/storage.objectCreator", "claims/")
+    grant("observe", worker.email, read, "active", "approvals/", "progress/")
     grant("progress", worker.email, replace, "progress/")
 
     # operations.get and instance-filtered list must work under this condition
@@ -213,26 +209,18 @@ def install(connection, endpoint):
         region=region,
         name=NAME,
         service_account=coordinator.id,
-        source_contents=json.dumps(
-            {
-                "main": {
-                    "params": ["event"],
-                    "steps": [
-                        {
-                            "observe": {
-                                "call": "googleapis.run.v1.namespaces.jobs.run",
-                                "args": {
-                                    "name": f"namespaces/{project}/jobs/{NAME}",
-                                    "location": region,
-                                    "body": {},
-                                },
-                                "connector_params": {"timeout": 360},
-                            }
-                        }
-                    ],
-                }
-            }
-        ),
+        source_contents=f"""
+main:
+  params: [event]
+  steps:
+    - observe:
+        call: googleapis.run.v1.namespaces.jobs.run
+        args:
+          name: namespaces/{project}/jobs/{NAME}
+          location: {region}
+          body: {{}}
+        connector_params: {{timeout: 360}}
+""",
         opts=pulumi.ResourceOptions(depends_on=[invoke]),
     )
     # Workflows supports tag-based IAM. Grant execution creation only on the

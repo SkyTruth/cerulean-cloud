@@ -9,11 +9,10 @@ from pathlib import Path
 
 import psycopg
 
-from scripts.staging_restore.control import OPERATION, fresh
+from scripts.staging_restore.control import OPERATION
 
 from . import deploy, snapshot
 from .sample import STAFF, scene_url_sql
-from stack.tipg_staff_access import STAFF_TABLES
 
 SOURCE = "cerulean-cloud-prod20240903-database"
 STAGING = deploy.STAGING_LIVE
@@ -205,92 +204,3 @@ class Disposable:
         snapshot.check_scene_urls(self.app, self.endpoint)
         deploy.check_staging_tile(self.app, self.endpoint, tile_key)
         return counts
-
-
-def check_access(probes):
-    """Validate restricted probe results before restoring any simulated service."""
-    if (
-        probes["anonymous_staff_status"] not in (401, 403)
-        or probes["staff_tables"] != {f"public.{name}" for name in STAFF_TABLES}
-        or "public.slick_plus" not in probes["public_tables"]
-        or probes["public_tables"]
-        & {
-            "public.trigger",
-            "public.users",
-            "public.hitl_slick",
-            "staging_restore.receipt",
-        }
-        or probes["staff_sign_in"] is not True
-        or probes["known_review"] is not True
-        or any(probes[channel] is not False for channel in ("email", "crm", "alerts"))
-    ):
-        raise ValueError("Restricted probes failed")
-
-
-def rehearse(store, target, api, clock, cluster, services, tile_key, *, resume=False):
-    """Exercise the proposed release sequence with a disposable cluster and simulated services."""
-    active, generation = store.read("active")
-    refresh = active["refresh"]
-    approval, _ = store.read("approvals/" + refresh)
-    observed, version = store.read("progress/" + refresh)
-    if (
-        not observed
-        or observed["phase"] != "OBSERVED"
-        or approval["target"] != target.resource
-    ):
-        raise ValueError("No verified observation")
-    operation = observed["operation"]
-    key = "rehearsal/" + refresh
-    previous, revision = store.read(key)
-    if previous and previous["phase"] == "COMPLETE":
-        return
-    if resume:
-        if not previous or previous["phase"] not in ("SANITIZING", "VALIDATING"):
-            raise ValueError("No interrupted transaction to validate")
-    elif previous:
-        raise ValueError("Rehearsal already claimed")
-
-    def check():
-        if (
-            store.read("active") != (active, generation)
-            or store.read("progress/" + refresh) != (observed, version)
-            or store.read("claims/" + operation)[0] != active
-            or store.read(key)[1] != revision
-        ):
-            raise ValueError("Stale restore claim")
-        fresh(api, target, approval, operation, clock())
-        if clock() >= approval["expires"]:
-            raise ValueError("Expired observation")
-
-    def advance(phase):
-        nonlocal revision
-        revision = store.write(key, dict(phase=phase, operation=operation), revision)
-
-    advance("VALIDATING" if resume else "RESTORE_VERIFIED")
-    try:
-        services.require_isolated()
-        if not resume:
-            advance("BOOTSTRAPPING")
-            check()
-            cluster.bootstrap()
-            advance("SANITIZING")
-            check()
-            cluster.apply(operation)
-            advance("VALIDATING")
-        check()
-        counts = cluster.validate(operation, tile_key)
-        check_access(services.smoke())
-        advance("REOPENING")
-        check()
-        services.restore(
-            {k: v for k, v in approval["enabled"].items() if k != "intake"}
-        )
-        services.verify()
-        check()
-        services.intake(approval["enabled"]["intake"])
-        advance("COMPLETE")
-        return counts
-    except Exception:
-        services.isolate()
-        advance("BLOCKED")
-        raise RuntimeError("Rehearsal blocked") from None

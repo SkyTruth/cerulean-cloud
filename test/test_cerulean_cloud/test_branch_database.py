@@ -622,8 +622,10 @@ def restored_cluster(history, postgresql, database):
     """)
     with snapshot.scratch_database() as source, tempfile.TemporaryDirectory() as root:
         with psycopg.connect(**source, autocommit=True) as admin:
-            admin.execute('CREATE ROLE "cerulean-cloud-prod20240903-database" LOGIN')
-            admin.execute("CREATE ROLE cerulean_snapshot_reader LOGIN")
+            admin.execute(
+                """CREATE ROLE "cerulean-cloud-prod20240903-database" LOGIN PASSWORD 'stale'"""
+            )
+            admin.execute("CREATE ROLE cerulean_snapshot_reader LOGIN PASSWORD 'stale'")
             admin.execute(
                 'CREATE DATABASE "cerulean-cloud-prod20240903-database" OWNER "cerulean-cloud-prod20240903-database"'
             )
@@ -657,8 +659,12 @@ def restored_cluster(history, postgresql, database):
         try:
             cluster = Disposable(root, secrets.token_urlsafe(32), STAGING_TILER)
             for login in (SOURCE, "cerulean_snapshot_reader"):
-                with pytest.raises(psycopg.OperationalError):
-                    psycopg.connect(**dict(original, host=root, user=login))
+                with pytest.raises(
+                    psycopg.OperationalError, match="pg_hba.conf rejects connection"
+                ):
+                    psycopg.connect(
+                        **dict(original, host=root, user=login, password="stale")
+                    )
             yield cluster
             with psycopg.connect(**original) as conn:
                 assert conn.execute("SELECT count(*) FROM sessions").fetchone() == (1,)
@@ -683,7 +689,9 @@ def test_restore_guards_and_rollback(restored_cluster):
         admin.execute("DROP ROLE unreviewed")
     cluster.bootstrap()
     cluster.bootstrap()
-    with pytest.raises(psycopg.OperationalError):
+    with pytest.raises(
+        psycopg.OperationalError, match="password authentication failed"
+    ):
         psycopg.connect(**dict(cluster.app, password="stale"))
     with psycopg.connect(
         **dict(cluster.admin, dbname=deploy.STAGING_LIVE), autocommit=True
@@ -736,47 +744,23 @@ def test_restore_guards_and_rollback(restored_cluster):
 
 
 @pytest.mark.parametrize("history", ["fresh", "prod"], indirect=True)
-def test_whole_cluster_rehearsal(history, postgresql, restored_cluster, monkeypatch):
-    from scripts.branch_db.restore_rehearsal import DIGEST, rehearse
-    from test.test_cerulean_cloud.test_staging_restore import (
-        NOW,
-        OP,
-        STATE,
-        TARGET,
-        Services,
-        verified,
-    )
+def test_whole_cluster_rehearsal(postgresql, restored_cluster):
+    from scripts.branch_db.restore_rehearsal import DIGEST
 
     cluster = restored_cluster
-    store, api, refresh = verified()
-    services = Services()
+    operation = "restore-01"
     tile = BytesIO()
     Image.linear_gradient("L").save(tile, format="PNG")
     httpx.get.return_value = httpx.Response(
         200, content=tile.getvalue(), request=httpx.Request("GET", STAGING_TILER)
     )
-    args = (store, TARGET, api, lambda: NOW, cluster, services, "fixture")
-    if postgresql.execute("SELECT to_regclass('source_natural')").fetchone()[0] is None:
-        original = cluster.apply
-
-        def interrupted(operation):
-            original(operation)
-            raise SystemExit()
-
-        monkeypatch.setattr(cluster, "apply", interrupted)
-        with pytest.raises(SystemExit):
-            rehearse(*args)
-        services.require_isolated()
-        monkeypatch.setattr(
-            cluster, "apply", Mock(side_effect=AssertionError("second apply"))
-        )
-        counts = rehearse(*args, resume=True)
-    else:
-        counts = rehearse(*args)
-    assert counts["orchestrator_run"] == 1101
-    assert services.enabled == STATE
-    assert store.read("rehearsal/" + refresh)[0]["phase"] == "COMPLETE"
-    assert rehearse(*args) is None
+    cluster.bootstrap()
+    cluster.apply(operation)
+    # After an uncertain commit, a second apply fails and a new connection
+    # can validate the matching receipt without repeating the sanitizer.
+    with pytest.raises(psycopg.errors.DuplicateSchema):
+        cluster.apply(operation)
+    assert cluster.validate(operation, "fixture")["orchestrator_run"] == 1101
     with psycopg.connect(**cluster.app) as conn:
         check_copy(conn, postgresql)
         for query in (
@@ -789,35 +773,16 @@ def test_whole_cluster_rehearsal(history, postgresql, restored_cluster, monkeypa
             )
         assert conn.execute(
             "SELECT operation,digest FROM staging_restore.receipt"
-        ).fetchall() == [(OP, DIGEST)]
-        assert (
-            conn.execute("SELECT FROM aoi WHERE name IN ('owned','private')").fetchall()
-            == []
-        )
-        assert (
-            conn.execute(
-                "SELECT FROM source_to_tag JOIN tag ON tag.id=source_to_tag.tag WHERE NOT public"
-            ).fetchall()
-            == []
-        )
-        assert (
-            conn.execute("SELECT FROM cls_i18n WHERE updated_by IS NOT NULL").fetchall()
-            == []
-        )
-        assert (
-            conn.execute("SELECT FROM aoi_i18n WHERE status<>'published'").fetchall()
-            == []
-        )
-        assert (
-            conn.execute("SELECT FROM layer WHERE source_url LIKE '%token%'").fetchall()
-            == []
-        )
-        assert (
-            conn.execute(
-                "SELECT FROM pg_roles WHERE rolname='cerulean_snapshot_reader' AND rolcanlogin"
-            ).fetchall()
-            == []
-        )
+        ).fetchall() == [(operation, DIGEST)]
+        for query in (
+            "SELECT FROM aoi WHERE name IN ('owned','private')",
+            "SELECT FROM source_to_tag JOIN tag ON tag.id=source_to_tag.tag WHERE NOT public",
+            "SELECT FROM cls_i18n WHERE updated_by IS NOT NULL",
+            "SELECT FROM aoi_i18n WHERE status<>'published'",
+            "SELECT FROM layer WHERE source_url LIKE '%token%'",
+            "SELECT FROM pg_roles WHERE rolname='cerulean_snapshot_reader' AND rolcanlogin",
+        ):
+            assert conn.execute(query).fetchone() is None, query
         assert conn.execute("SELECT count(*) FROM public.slick_plus").fetchone() == (1,)
         assert conn.execute("""
             SELECT has_schema_privilege('cerulean_snapshot_reader','staging_restore','USAGE'),
