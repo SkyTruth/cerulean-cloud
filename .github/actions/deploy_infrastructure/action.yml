@@ -201,6 +201,34 @@ runs:
         diff = ids ^ {f"public.{t}" for t in STAFF_TABLES}
         sys.exit(f"Unexpected staff catalog: {diff}" if diff else 0)'
 
+    - name: Route and verify the TEST UI
+      if: inputs.environment == 'test' && env.TEST_UI_SHARED_DB_SECRET != ''
+      shell: bash
+      env:
+        CLOUDSDK_CORE_PROJECT: cerulean-338116
+        DATABASE: ${{ steps.pulumi.outputs.active_database }}
+        BRANCH_PASSWORD: ${{ inputs.test-branch-password }}
+      run: |
+        set -euo pipefail
+        [[ "$DATABASE" == "${TEST_BRANCH_DATABASE:-shared}" ]] || { echo "Unexpected TEST database"; exit 1; }
+        if [[ "$DATABASE" == shared ]]; then
+          DATABASE=cerulean-cloud-test-database
+          credentials=$(gcloud secrets versions access latest --secret="$TEST_UI_SHARED_DB_SECRET")
+        else
+          credentials="cerulean_test_branch:${BRANCH_PASSWORD:?}"
+        fi
+        config=$(printf '%s' "$credentials" | jq -Rse --arg db "$DATABASE" \
+          'capture("^(?<username>[^:]+):(?<password>.+)$") + {database: $db}')
+        version=$(printf '%s' "$config" | gcloud secrets versions add cerulean-ui-test-database \
+          --data-file=- --format='value(name)')
+        revision=$(gcloud run services update cerulean-ui-test --region=us-east4 --quiet \
+          --update-env-vars="TEST_DB_SECRET_VERSION=${version:?}" --format='json(status)' |
+          jq -er '.status | .latestCreatedRevisionName as $r | select(.latestReadyRevisionName == $r)
+            | .traffic[] | select(.revisionName == $r and .percent == 100) | $r')
+        curl -fsS --max-time 30 https://test.cerulean.skytruth.org/api/health |
+          jq -se --arg rev "${revision:?}" --arg db "$DATABASE" \
+            '.[0] | (.status == "ok" and .revision == $rev and .database == $db) or error("TEST UI routing mismatch")'
+
     - name: Retire previously served TEST databases after successful rollout
       if: inputs.environment == 'test' && env.TEST_SNAPSHOT_BUCKET != ''
       shell: bash

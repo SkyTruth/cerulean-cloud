@@ -135,6 +135,7 @@ jobs:
     env:
       TEST_SNAPSHOT_BUCKET: ${{ vars.TEST_SNAPSHOT_BUCKET }}
       TEST_SNAPSHOT_SHA256: ${{ vars.TEST_SNAPSHOT_SHA256 }}
+      TEST_UI_SHARED_DB_SECRET: ${{ vars.TEST_UI_SHARED_DB_SECRET }} # Set to the UI's shared DB_SECRET_NAME once it supports versioned routing.
     concurrency: test
     needs: [tests]
     if: github.event_name == 'workflow_dispatch'
