@@ -255,6 +255,8 @@ after six hours. After a partial rollout, redeploy a known good branch to releas
 chunks, published translations and links. User-created and user-owned areas stay out.
 Source IDs, external IDs, attributes, geometry and GeoJSON are real. Public TiPG exposes
 reference AOIs and source IDs. Check API and UI access before connecting a refreshed copy.
+The archive omits original scene URLs. Both isolated restores and shared resets rebuild
+the imagery URLs from scene IDs and the TEST TiTiler endpoint, without embedding credentials.
 
 **Staff access.** Only `@skytruth.org` users remain, with real IDs, emails, verification and
 ban flags. Verified, unbanned staff get the app's `admin` role. Fixed test profile values

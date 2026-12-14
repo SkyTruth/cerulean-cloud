@@ -17,6 +17,11 @@ from stack import branch_database
 
 BASE = "9c73b5c1d2e4"  # Last revision before mandatory column labels.
 BRANCH = "ceru_test_123_1"
+TILER = "https://test123.execute-api.eu-central-1.amazonaws.com"
+TILE_URL = (
+    TILER
+    + "/tiles/WebMercatorQuad/{z}/{x}/{y}?scene_id=scene&bands=vv&scale=1&rescale=0,255"
+)
 
 
 @pytest.fixture
@@ -199,6 +204,10 @@ def published_sample(postgresql, history, tmp_path, monkeypatch):
         with pytest.raises(ValueError, match="Review public DDL"):
             snapshot.build(reader, scratch, schema, "wrong")
         counts = snapshot.build(reader, scratch, schema, approved)
+        with psycopg.connect(**scratch) as db:
+            assert db.execute("SELECT url FROM sentinel1_grd").fetchone() == (
+                "https://example.invalid/scene/1",
+            )
         assert counts["orchestrator_run"] == 1000 and counts["slick"] == 101
         assert counts["aoi"] == counts["aoi_chunks"] == 3
         assert counts["slick_to_aoi"] == 3 * counts["slick"]
@@ -221,6 +230,7 @@ def published_sample(postgresql, history, tmp_path, monkeypatch):
     )
     bucket.list_blobs.return_value = [blob]
     monkeypatch.setattr(snapshot, "bucket", lambda: bucket)
+    monkeypatch.setattr(deploy, "pulumi", Mock(return_value=TILER + "/"))
     return archive, counts, blob
 
 
@@ -235,6 +245,10 @@ def test_isolation(database, postgresql, published_sample):
     branch = dict(database, dbname=BRANCH, user=deploy.BRANCH_ROLE, password="x" * 32)
     with psycopg.connect(**branch, autocommit=True) as db:
         check_copy(db, admin)
+        assert db.execute("SELECT url FROM sentinel1_grd").fetchone() == (TILE_URL,)
+        assert deploy.restore_scene_urls(db, TILER) == 0
+        with pytest.raises(ValueError, match="TiTiler"):
+            deploy.restore_scene_urls(db, TILER + "?token=private")
         assert snapshot.revision(db.cursor()) == "feature"
         with pytest.raises(ValueError, match="manifest"):
             deploy.upgrade(branch, counts)
@@ -301,6 +315,9 @@ def test_shared_reset(database, postgresql, published_sample):
             old.execute("SELECT * FROM old_data")
             run("RESET SHARED TEST")
         with psycopg.connect(**live) as new:
+            assert new.execute("SELECT url FROM sentinel1_grd").fetchone() == (
+                TILE_URL,
+            )
             runs = new.execute("SELECT count(*) FROM orchestrator_run").fetchone()
             assert runs == (1000,)
             with pytest.raises(ValueError, match="previous"):
