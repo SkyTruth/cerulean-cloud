@@ -262,16 +262,27 @@ the imagery URLs from scene IDs and the TEST TiTiler endpoint, without embedding
 ban flags. Verified, unbanned staff get the app's `admin` role. Fixed test profile values
 let staff skip onboarding. Staff reviews and requests stay linked. Other users' source
 verifications lose the user ID. Accounts, sessions, tokens, private notes, escalations,
-filters and subscriptions stay out. Sign in again. Point a separate test UI at the selected
-database with its restricted login and keep outbound email and CRM integrations in test mode.
+filters and subscriptions stay out. Sign in again. Keep outbound email and CRM integrations
+in test mode.
 
 <details>
 <summary>TEST setup and private manual refresh</summary>
 
 **Once.** Run shared TEST to export its routing. Create `cerulean_test_branch` on TEST with
 `LOGIN NOINHERIT NOCREATEDB NOCREATEROLE`, no memberships and no shared grants. TEST's owner
-needs access to `postgres`, CREATEDB and PostGIS. Set a random URL-safe `TEST_BRANCH_PASSWORD`
-(32–128 characters) as a GitHub `test` environment secret.
+needs access to `postgres`, CREATEDB and PostGIS. In Secret Manager in `cerulean-338116`, store
+`cerulean_test_branch:<password>` in `cerulean-ui-test-branch` without a trailing newline.
+Use the login's random 32–128 character password (letters, digits, `_`, `-`). Grant the
+deployment identity read access to this secret. Isolated deploys read it once for restore
+and Pulumi. No GitHub password secret is required.
+
+**Hosted TEST UI.** Leave `TEST_UI_SHARED_DB_SECRET` unset until the UI scopes Redis and
+sessions by `TEST_DB_ROUTE` and `/api/health` returns `status: ok`, `revision` (Cloud Run
+`K_REVISION`) and `database` (PostgreSQL `current_database()`). Then grant the TEST UI
+identity read access to the same branch secret and set the GitHub `test` environment
+variable `TEST_UI_SHARED_DB_SECRET` to the UI's existing shared `DB_SECRET_NAME`.
+The deploy updates only `DB_NAME`, `DB_SECRET_NAME` and `TEST_DB_ROUTE` on `cerulean-ui-test`.
+If routing or verification fails, the previous database stays protected for recovery.
 
 Use a dedicated private bucket with uniform access and enforced public access prevention.
 Check inherited grants, versioning and soft delete. Give TEST object get/list only and the

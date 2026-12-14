@@ -135,6 +135,8 @@ jobs:
     env:
       TEST_SNAPSHOT_BUCKET: ${{ vars.TEST_SNAPSHOT_BUCKET }}
       TEST_SNAPSHOT_SHA256: ${{ vars.TEST_SNAPSHOT_SHA256 }}
+      TEST_BRANCH_DB_SECRET: cerulean-ui-test-branch
+      TEST_UI_SHARED_DB_SECRET: ${{ vars.TEST_UI_SHARED_DB_SECRET }}
     concurrency: test
     needs: [tests]
     if: github.event_name == 'workflow_dispatch'
@@ -145,7 +147,7 @@ jobs:
       - name: Select TEST database before deployment
         env:
           FORCE_ISOLATION: ${{ inputs.isolated_database }}
-          CONFIGURED: ${{ vars.TEST_SNAPSHOT_BUCKET != '' && vars.TEST_SNAPSHOT_SHA256 != '' && secrets.TEST_BRANCH_PASSWORD != '' }}
+          CONFIGURED: ${{ vars.TEST_SNAPSHOT_BUCKET != '' && vars.TEST_SNAPSHOT_SHA256 != '' }}
         run: |
           git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
           python3 -m stack.branch_database
@@ -159,7 +161,6 @@ jobs:
         uses: ./.github/actions/deploy_infrastructure
         with:
           environment: test
-          test-branch-password: ${{ env.TEST_BRANCH_DATABASE && secrets.TEST_BRANCH_PASSWORD || '' }}
           pulumi-version: 3.121.0
           pulumi-stack-passphrase: test
           infer-gpus: '1'
