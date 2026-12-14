@@ -19,9 +19,6 @@ inputs:
     description: |-
       The passphrahse to encrypt secrets in the Pulumi stack
     required: true
-  test-branch-password:
-    description: Login for isolated TEST databases only
-    default: ''
   infer-gpus:
     description: Max L4 inference instances. Use 0 for CPU inference.
     default: '0'
@@ -54,6 +51,18 @@ runs:
       with:
         workload_identity_provider: "projects/734798842681/locations/global/workloadIdentityPools/my-pool/providers/gh-provider"
         service_account: "git-cerulean-cloud@cerulean-338116.iam.gserviceaccount.com"
+
+    - name: Read isolated TEST login from Secret Manager
+      if: inputs.environment == 'test' && env.TEST_BRANCH_DATABASE != ''
+      id: branch-login
+      shell: bash
+      run: |
+        set -euo pipefail
+        password=$(gcloud secrets versions access latest --project=cerulean-338116 --secret="$TEST_BRANCH_DB_SECRET" |
+          jq -Rser 'capture("\\Acerulean_test_branch:(?<password>[A-Za-z0-9_-]{32,128})\\z").password') ||
+          { echo "::error::Missing or invalid isolated TEST login"; exit 1; }
+        echo "::add-mask::$password"
+        echo "password=$password" >> "$GITHUB_OUTPUT"
 
     - name: Configure AWS credentials
       uses: aws-actions/configure-aws-credentials@v4
@@ -94,7 +103,7 @@ runs:
       shell: bash
       env:
         PULUMI_CONFIG_PASSPHRASE: ${{ inputs.pulumi-stack-passphrase }}
-        TEST_BRANCH_PASSWORD: ${{ inputs.test-branch-password }}
+        TEST_BRANCH_PASSWORD: ${{ steps.branch-login.outputs.password }}
       run: python -m scripts.branch_db.deploy isolate
 
     # Copy shared database_client.py files
@@ -114,7 +123,7 @@ runs:
       env:
         PULUMI_CONFIG_PASSPHRASE: ${{ inputs.pulumi-stack-passphrase }}
         MODEL: ${{ steps.pulumi-images.outputs.model }}
-        TEST_BRANCH_PASSWORD: ${{ inputs.test-branch-password }}
+        TEST_BRANCH_PASSWORD: ${{ steps.branch-login.outputs.password }}
       with:
         pulumi-version: ${{ inputs.pulumi-version }}
         command: up
@@ -207,22 +216,19 @@ runs:
       env:
         CLOUDSDK_CORE_PROJECT: cerulean-338116
         DATABASE: ${{ steps.pulumi.outputs.active_database }}
-        BRANCH_PASSWORD: ${{ inputs.test-branch-password }}
       run: |
         set -euo pipefail
         [[ "$DATABASE" == "${TEST_BRANCH_DATABASE:-shared}" ]] || { echo "Unexpected TEST database"; exit 1; }
         if [[ "$DATABASE" == shared ]]; then
           DATABASE=cerulean-cloud-test-database
-          credentials=$(gcloud secrets versions access latest --secret="$TEST_UI_SHARED_DB_SECRET")
+          SECRET=$TEST_UI_SHARED_DB_SECRET
         else
-          credentials="cerulean_test_branch:${BRANCH_PASSWORD:?}"
+          SECRET=$TEST_BRANCH_DB_SECRET
         fi
-        config=$(printf '%s' "$credentials" | jq -Rse --arg db "$DATABASE" \
-          'capture("^(?<username>[^:]+):(?<password>.+)$") + {database: $db}')
-        version=$(printf '%s' "$config" | gcloud secrets versions add cerulean-ui-test-database \
-          --data-file=- --format='value(name)')
+        [[ "$SECRET" =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "Invalid TEST secret name"; exit 1; }
         revision=$(gcloud run services update cerulean-ui-test --region=us-east4 --quiet \
-          --update-env-vars="TEST_DB_SECRET_VERSION=${version:?}" --format='json(status)' |
+          --update-env-vars="DB_NAME=$DATABASE,DB_SECRET_NAME=$SECRET,TEST_DB_ROUTE=${GITHUB_RUN_ID}_${GITHUB_RUN_ATTEMPT}" \
+          --format='json(status)' |
           jq -er '.status | .latestCreatedRevisionName as $r | select(.latestReadyRevisionName == $r)
             | .traffic[] | select(.revisionName == $r and .percent == 100) | $r')
         curl -fsS --max-time 30 https://test.cerulean.skytruth.org/api/health |
