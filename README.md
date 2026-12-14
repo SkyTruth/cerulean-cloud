@@ -331,6 +331,13 @@ to accounts and sessions. Disable the login after use, including on failure.
 
 </details>
 
+<a id="staging-refresh"></a>
+
+**Whole-instance restores are blocked.** See the [STAGING restore rehearsal and
+operator checklist](docs/staging-restore-runbook.md). The optional preflight holds
+a deployment lock for observation only. It never authorizes a restore. Do not run
+local candidate preparation or any manual deployment while that lock is held.
+
 **STAGING refresh.** First restrict access to the old raw copy and backups, review access logs
 and rotate any exposed credentials. Main pushes still migrate live STAGING. Use **Database
 maintenance** on protected main with a separate, reviewer-gated `staging-refresh` environment.

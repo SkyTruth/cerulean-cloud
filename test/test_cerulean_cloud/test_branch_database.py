@@ -593,3 +593,242 @@ def test_publication_guards(tmp_path, monkeypatch, capsys):
     blob.metadata["sha256"] = snapshot.checksum(path)
     with pytest.raises(ValueError, match="approve"):
         snapshot.download(bucket, path, approved)
+
+
+@pytest.fixture
+def restored_cluster(history, postgresql, database):
+    """Take a physical backup including roles and grants, then boot a separate
+    socket-only server. Only synthetic rows from the pytest fixture are used."""
+    import secrets
+    import subprocess
+    import tempfile
+
+    from scripts.branch_db.restore_rehearsal import SOURCE, Disposable
+
+    postgresql.execute("""
+        ALTER TABLE slick DROP COLUMN unexpected_text;
+        UPDATE slick SET active=true,cls=(SELECT id FROM cls WHERE short_name='VESSEL');
+        UPDATE hitl_slick SET cls=(SELECT id FROM cls WHERE short_name='VESSEL');
+        UPDATE aoi_i18n SET status='draft' WHERE name='unlinked';
+        UPDATE cls_i18n SET updated_by=9876;
+        INSERT INTO accounts ("userId","providerId","accountId","accessToken",password)
+            VALUES (11,'provider','staff','secret','secret');
+        INSERT INTO verifications (identifier,value) VALUES ('private','secret');
+        INSERT INTO filter (id,url) VALUES (78,'private');
+        INSERT INTO subscription ("user",filter,frequency)
+            SELECT 11,78,id FROM frequency LIMIT 1;
+        INSERT INTO historical_run (trigger,cli_command,date_start,date_end,dry_run,submission_start_time)
+            VALUES (1,'private',current_date,current_date,true,now());
+    """)
+    with snapshot.scratch_database() as source, tempfile.TemporaryDirectory() as root:
+        with psycopg.connect(**source, autocommit=True) as admin:
+            admin.execute('CREATE ROLE "cerulean-cloud-prod20240903-database" LOGIN')
+            admin.execute("CREATE ROLE cerulean_snapshot_reader LOGIN")
+            admin.execute(
+                'CREATE DATABASE "cerulean-cloud-prod20240903-database" OWNER "cerulean-cloud-prod20240903-database"'
+            )
+        original = dict(source, dbname=SOURCE)
+        with psycopg.connect(**original) as conn:
+            conn.execute("CREATE EXTENSION postgis")
+        archive = Path(root) / "fixture.dump"
+        snapshot.dump(database, archive, "--exclude-table-data=public.spatial_ref_sys")
+        snapshot.restore(original, archive, "--role", SOURCE)
+        with psycopg.connect(**original) as conn:
+            conn.execute(
+                "UPDATE aoi_type SET source_url='https://example.invalid/?token=secret' WHERE short_name='USER';"
+            )
+            conn.execute("GRANT SELECT ON users TO cerulean_snapshot_reader")
+        data = Path(root).resolve() / "pg"
+        snapshot.pg(
+            source, "pg_basebackup", "-D", str(data), "--no-sync", "--checkpoint=fast"
+        )
+        # Install a deny-by-default local barrier BEFORE starting the restored
+        # cluster. Require a real new SCRAM password for the repaired identity.
+        (data / "pg_hba.conf").write_text(
+            "local all postgres trust\n"
+            'local "cerulean-cloud-staging-database" "cerulean-cloud-staging-database" scram-sha-256\n'
+            "local all all reject\n"
+        )
+        ctl = ["pg_ctl", "-D", str(data), "-w"]
+        subprocess.run(
+            [*ctl, "-o", f"-h '' -k {root} -p 5432", "-l", root + "/log", "start"],
+            check=True,
+        )
+        try:
+            cluster = Disposable(root, secrets.token_urlsafe(32), STAGING_TILER)
+            for login in (SOURCE, "cerulean_snapshot_reader"):
+                with pytest.raises(psycopg.OperationalError):
+                    psycopg.connect(**dict(original, host=root, user=login))
+            yield cluster
+            with psycopg.connect(**original) as conn:
+                assert conn.execute("SELECT count(*) FROM sessions").fetchone() == (1,)
+        finally:
+            subprocess.run([*ctl, "-m", "fast", "stop"], check=True)
+
+
+def test_restore_guards_and_rollback(restored_cluster):
+    from scripts.branch_db.restore_rehearsal import SQL
+
+    cluster = restored_cluster
+    with psycopg.connect(**cluster.admin, autocommit=True) as admin:
+        with pytest.raises(psycopg.errors.RaiseException, match="STAGING"):
+            admin.execute(SQL)
+        admin.execute("CREATE DATABASE collision")
+        with pytest.raises(ValueError, match="Ambiguous"):
+            cluster.bootstrap()
+        admin.execute("DROP DATABASE collision")
+        admin.execute("CREATE ROLE unreviewed LOGIN")
+        with pytest.raises(ValueError, match="Unexpected roles"):
+            cluster.bootstrap()
+        admin.execute("DROP ROLE unreviewed")
+    cluster.bootstrap()
+    cluster.bootstrap()
+    with pytest.raises(psycopg.OperationalError):
+        psycopg.connect(**dict(cluster.app, password="stale"))
+    with psycopg.connect(
+        **dict(cluster.admin, dbname=deploy.STAGING_LIVE), autocommit=True
+    ) as other:
+        other.execute('SET ROLE "cerulean-cloud-staging-database"')
+        with pytest.raises(psycopg.errors.RaiseException, match="STAGING"):
+            other.execute(SQL)
+    with psycopg.connect(**cluster.app, autocommit=True) as conn:
+        conn.execute("BEGIN READ ONLY")
+        conn.execute(SQL)
+        conn.execute("COMMIT")
+        assert conn.execute("SELECT token FROM sessions").fetchall() == [("secret",)]
+        for mutation, undo, match in [
+            (
+                "UPDATE alembic_version SET version_num='unknown'",
+                f"UPDATE alembic_version SET version_num='{BASE}'",
+                "revision",
+            ),
+            (
+                "ALTER TABLE users ADD COLUMN private_text text",
+                "ALTER TABLE users DROP COLUMN private_text",
+                "schema",
+            ),
+            (
+                "CREATE SCHEMA unreviewed",
+                "DROP SCHEMA unreviewed",
+                "schema",
+            ),
+            (
+                "ALTER TABLE source_to_tag DISABLE TRIGGER source_to_tag_sync_exc_state_delete",
+                "ALTER TABLE source_to_tag ENABLE TRIGGER source_to_tag_sync_exc_state_delete",
+                "EXC",
+            ),
+            (
+                "ALTER TABLE sentinel1_grd ADD CONSTRAINT late_failure CHECK (url='private')",
+                "ALTER TABLE sentinel1_grd DROP CONSTRAINT late_failure",
+                "late_failure",
+            ),
+        ]:
+            conn.execute(mutation)
+            with pytest.raises(psycopg.Error, match=match):
+                cluster.apply("failed")
+            conn.execute(undo)
+            assert conn.execute("""
+                SELECT (SELECT count(*) FROM sessions), (SELECT count(*) FROM tag WHERE short_name='exc'),
+                   to_regnamespace('staging_restore'), (SELECT tgenabled FROM pg_trigger WHERE tgname='source_to_tag_sync_exc_state_delete')
+            """).fetchone() == (1, 1, None, "O")
+    with pytest.raises(psycopg.errors.UndefinedTable):
+        cluster.validate("failed", "fixture")
+
+
+@pytest.mark.parametrize("history", ["fresh", "prod"], indirect=True)
+def test_whole_cluster_rehearsal(history, postgresql, restored_cluster, monkeypatch):
+    from scripts.branch_db.restore_rehearsal import DIGEST, rehearse
+    from test.test_cerulean_cloud.test_staging_restore import (
+        NOW,
+        OP,
+        STATE,
+        TARGET,
+        Services,
+        verified,
+    )
+
+    cluster = restored_cluster
+    store, api, refresh = verified()
+    services = Services()
+    tile = BytesIO()
+    Image.linear_gradient("L").save(tile, format="PNG")
+    httpx.get.return_value = httpx.Response(
+        200, content=tile.getvalue(), request=httpx.Request("GET", STAGING_TILER)
+    )
+    args = (store, TARGET, api, lambda: NOW, cluster, services, "fixture")
+    if postgresql.execute("SELECT to_regclass('source_natural')").fetchone()[0] is None:
+        original = cluster.apply
+
+        def interrupted(operation):
+            original(operation)
+            raise SystemExit()
+
+        monkeypatch.setattr(cluster, "apply", interrupted)
+        with pytest.raises(SystemExit):
+            rehearse(*args)
+        services.require_isolated()
+        monkeypatch.setattr(
+            cluster, "apply", Mock(side_effect=AssertionError("second apply"))
+        )
+        counts = rehearse(*args, resume=True)
+    else:
+        counts = rehearse(*args)
+    assert counts["orchestrator_run"] == 1101
+    assert services.enabled == STATE
+    assert store.read("rehearsal/" + refresh)[0]["phase"] == "COMPLETE"
+    assert rehearse(*args) is None
+    with psycopg.connect(**cluster.app) as conn:
+        check_copy(conn, postgresql)
+        for query in (
+            "SELECT * FROM trigger ORDER BY id",
+            "SELECT id,source,active,hitl_verification,geometry FROM slick_to_source ORDER BY id",
+            "SELECT id,geometry,cls,hitl_cls,active FROM slick ORDER BY id",
+        ):
+            assert (
+                conn.execute(query).fetchall() == postgresql.execute(query).fetchall()
+            )
+        assert conn.execute(
+            "SELECT operation,digest FROM staging_restore.receipt"
+        ).fetchall() == [(OP, DIGEST)]
+        assert (
+            conn.execute("SELECT FROM aoi WHERE name IN ('owned','private')").fetchall()
+            == []
+        )
+        assert (
+            conn.execute(
+                "SELECT FROM source_to_tag JOIN tag ON tag.id=source_to_tag.tag WHERE NOT public"
+            ).fetchall()
+            == []
+        )
+        assert (
+            conn.execute("SELECT FROM cls_i18n WHERE updated_by IS NOT NULL").fetchall()
+            == []
+        )
+        assert (
+            conn.execute("SELECT FROM aoi_i18n WHERE status<>'published'").fetchall()
+            == []
+        )
+        assert (
+            conn.execute("SELECT FROM layer WHERE source_url LIKE '%token%'").fetchall()
+            == []
+        )
+        assert (
+            conn.execute(
+                "SELECT FROM pg_roles WHERE rolname='cerulean_snapshot_reader' AND rolcanlogin"
+            ).fetchall()
+            == []
+        )
+        assert conn.execute("SELECT count(*) FROM public.slick_plus").fetchone() == (1,)
+        assert conn.execute("""
+            SELECT has_schema_privilege('cerulean_snapshot_reader','staging_restore','USAGE'),
+                   has_table_privilege('cerulean_snapshot_reader','public.users','SELECT'),
+                   has_table_privilege('cerulean_snapshot_reader','staging_restore.receipt','SELECT')
+        """).fetchone() == (False, False, False)
+        # A new provider binding and session are possible without preserving old tokens.
+        conn.execute("""
+            INSERT INTO accounts ("userId","providerId","accountId") VALUES (11,'provider','staff');
+            INSERT INTO sessions ("userId","expiresAt",token) VALUES (11,now(),'new')
+        """)
+        conn.rollback()
+    with pytest.raises(ValueError, match="receipt"):
+        cluster.validate("another", "fixture")
