@@ -1,5 +1,7 @@
 """Only these SELECTs can export rows. Column aliases are the destination columns."""
 
+import re
+
 from psycopg import sql
 
 RUN_LIMIT = 1000
@@ -25,21 +27,59 @@ SELECT id FROM (
 """
 
 
-def projections(src):
+def scene_url_sql(endpoint):
+    """Use the destination stack's public tile template, never a source URL or key."""
+    endpoint = endpoint.rstrip("/")
+    if not re.fullmatch(
+        r"https://[a-z0-9]+\.execute-api\.eu-central-1\.amazonaws\.com", endpoint
+    ):
+        raise ValueError("Unexpected TiTiler endpoint")
+    prefix = endpoint + "/tiles/WebMercatorQuad/{z}/{x}/{y}?scene_id="
+    return sql.SQL("{} || scene_id || '&bands=vv&scale=1&rescale=0,255'").format(
+        sql.Literal(prefix)
+    )
+
+
+def projections(src, staging_endpoint):
     def ids(query):
         values = [row[0] for row in src.execute(query)]
         return sql.Literal(values).as_string(src) + "::bigint[]"
 
-    runs = ids(RUNS)
-    selected = f"FROM orchestrator_run WHERE id = ANY({runs})"
-    slicks = f"SELECT id FROM slick WHERE orchestrator_run = ANY({runs})"
-    linked = f" AND slick IN ({slicks})"
     public_areas = f"""SELECT id FROM aoi WHERE type IN ({PUBLIC_AOI_TYPES})
         AND NOT EXISTS (SELECT FROM aoi_user WHERE aoi_id=aoi.id)"""
-    areas = ids(
-        f"{public_areas} AND id IN (SELECT aoi FROM slick_to_aoi WHERE true {linked})"
-    )
-    sources = f"SELECT source FROM slick_to_source WHERE true {linked}"
+    # Only STAGING streams the entire observation history, including unlinked rows.
+    full = staging_endpoint is not None
+    if full:
+        # Construct the full history in one pass, before indexing the candidate.
+        scene_url = scene_url_sql(staging_endpoint).as_string(src)
+        trigger_fields = "trigger_logs,trigger_type"
+        selected = "FROM orchestrator_run"
+        slick_filter = triggers = scenes = linked = ""
+        precursors = "precursor_slicks"
+        areas = public_areas
+    else:
+        scene_url = "'https://example.invalid/scene/' || id"
+        trigger_fields = "'redacted' AS trigger_logs,'snapshot' AS trigger_type"
+        runs = ids(RUNS)
+        selected = f"FROM orchestrator_run WHERE id = ANY({runs})"
+        triggers = f"WHERE id IN (SELECT trigger {selected})"
+        scenes = f"WHERE id IN (SELECT sentinel1_grd {selected})"
+        slick_filter = f"WHERE orchestrator_run = ANY({runs})"
+        slicks = f"SELECT id FROM slick {slick_filter}"
+        linked = f" AND slick IN ({slicks})"
+        precursors = f"""CASE WHEN precursor_slicks IS NOT NULL THEN
+            ARRAY(SELECT p FROM unnest(precursor_slicks) p WHERE p IN ({slicks})) END"""
+        areas = ids(
+            f"{public_areas} AND id IN (SELECT aoi FROM slick_to_aoi WHERE true {linked})"
+        )
+
+    def source_filter(key):
+        return (
+            "true"
+            if full
+            else f"{key} IN (SELECT source FROM slick_to_source WHERE true {linked})"
+        )
+
     tags = "SELECT id FROM tag WHERE public IS TRUE"
 
     reference = {
@@ -90,11 +130,11 @@ def projections(src):
             SELECT {base}_id,locale,{fields},status,quality,source_checksum
             FROM {base}_i18n WHERE status='published'{filters.get(base, "")}"""
     queries["trigger"] = f"""SELECT id,trigger_time,scene_count,filtered_scene_count,
-        'redacted' AS trigger_logs,'snapshot' AS trigger_type FROM trigger WHERE id IN (SELECT trigger {selected})"""
+        {trigger_fields} FROM trigger {triggers}"""
     queries["sentinel1_grd"] = f"""
         SELECT id,scene_id,absolute_orbit_number,mode,polarization,
-        scihub_ingestion_time,start_time,end_time,geometry,'https://example.invalid/scene/' || id AS url
-        FROM sentinel1_grd WHERE id IN (SELECT sentinel1_grd {selected})"""
+        scihub_ingestion_time,start_time,end_time,geometry,{scene_url} AS url
+        FROM sentinel1_grd {scenes}"""
     queries["orchestrator_run"] = f"""
         SELECT id,inference_start_time,inference_end_time,base_tiles,offset_tiles,
         git_hash,git_tag,zoom,scale,success,geometry,trigger,model,sentinel1_grd,asa_vessel_time,asa_infra_time,
@@ -104,9 +144,7 @@ def projections(src):
         SELECT id,slick_timestamp,create_time,geometry,centerlines,active,orchestrator_run,inference_idx,cls,hitl_cls,
         machine_confidence,aspect_ratio_factor,length,area,perimeter,centroid,polsby_popper,fill_factor,
         geometry_count,largest_area,median_area,geometric_slick_potential,
-        CASE WHEN precursor_slicks IS NOT NULL THEN
-            ARRAY(SELECT p FROM unnest(precursor_slicks) p WHERE p IN ({slicks})) END AS precursor_slicks
-        FROM slick WHERE orchestrator_run = ANY({runs})"""
+        {precursors} AS precursor_slicks FROM slick {slick_filter}"""
 
     # cerulean-ui checks all five profile fields before letting staff past onboarding.
     staff = f"SELECT id FROM users WHERE {STAFF}"
@@ -122,7 +160,7 @@ def projections(src):
         queries[table] = f"""SELECT id,slick,{fields},"user" FROM {table}
             WHERE "user" IN ({staff}){linked}"""
 
-    queries["source"] = f"SELECT id,type,ext_id FROM source WHERE id IN ({sources})"
+    queries["source"] = f"SELECT id,type,ext_id FROM source WHERE {source_filter('id')}"
     for kind, fields in {
         "vessel": "ext_name,ext_shiptype,flag",
         "infra": "geometry,ext_name,operator,sovereign,orig_yr,last_known_status,first_detection,last_detection,mmsi",
@@ -130,7 +168,7 @@ def projections(src):
         "natural": "geometry",
     }.items():
         queries[f"source_{kind}"] = (
-            f"SELECT source_id,{fields} FROM source_{kind} WHERE source_id IN ({sources})"
+            f"SELECT source_id,{fields} FROM source_{kind} WHERE {source_filter('source_id')}"
         )
     # This placeholder exists on fresh installs but is absent on PROD.
     if not src.execute("SELECT to_regclass('public.source_natural')").fetchone()[0]:
@@ -138,7 +176,7 @@ def projections(src):
     queries["source_to_tag"] = f"""
         SELECT source_type,tag,create_time,source_ext_id
         FROM source_to_tag t JOIN source s ON s.type=t.source_type AND s.ext_id=t.source_ext_id
-        WHERE tag IN ({tags}) AND s.id IN ({sources})"""
+        WHERE tag IN ({tags}) AND {source_filter("s.id")}"""
     queries["slick_to_source"] = f"""
         SELECT id,slick,source,active,coincidence_score,collated_score,rank,create_time,
         git_hash,git_tag,geometry,geojson_fc,hitl_verification,hitl_confidence,hitl_time,

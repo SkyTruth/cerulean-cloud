@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from google.cloud import storage
 from psycopg import connect, sql
 
-from .sample import PUBLIC_AOI_TYPES, ROLE, RUN_LIMIT, STAFF, projections
+from .sample import PUBLIC_AOI_TYPES, ROLE, RUN_LIMIT, STAFF, projections, scene_url_sql
 
 CORE = ("orchestrator_run", "sentinel1_grd", "slick", "slick_to_source", "source")
 EMPTY = "sessions accounts verifications historical_run aoi_user filter subscription".split()
@@ -49,8 +49,8 @@ def ddl_digest(path):
     return hashlib.sha256(ddl).hexdigest()
 
 
-def copy_rows(src, dst):
-    for table, query in projections(src):
+def copy_rows(src, dst, staging_endpoint):
+    for table, query in projections(src, staging_endpoint):
         # Derive COPY columns from the explicit SQL projection, never the table.
         fields = src.execute(query + " LIMIT 0").description
         columns = sql.SQL(",").join(sql.Identifier(c.name) for c in fields)
@@ -82,7 +82,7 @@ def revision(cur):
     return rows[0][0]
 
 
-def validate(db):
+def validate(db, *, full=False):
     with connect(**db) as conn, conn.cursor() as cur:
         result = {"revision": revision(cur)}
         for table in (
@@ -107,7 +107,8 @@ def validate(db):
                 OR "banReason" IS NOT NULL OR "banExpires" IS NOT NULL)
             OR EXISTS (SELECT FROM aoi WHERE type NOT IN ({PUBLIC_AOI_TYPES}))
             OR EXISTS (SELECT FROM aoi_i18n WHERE status <> 'published' OR updated_by IS NOT NULL)
-            OR EXISTS (SELECT FROM trigger WHERE trigger_logs <> 'redacted')
+            OR ({not full} AND EXISTS (
+                SELECT FROM trigger WHERE trigger_logs <> 'redacted' OR trigger_type <> 'snapshot'))
             OR EXISTS (SELECT FROM orchestrator_run WHERE inference_run_logs <> 'redacted')
             OR EXISTS (SELECT FROM hitl_request WHERE escalation IS NOT NULL)
             OR EXISTS (SELECT FROM tag WHERE public IS NOT TRUE OR owner IS NOT NULL)
@@ -119,12 +120,25 @@ def validate(db):
         return result
 
 
-def measure(db):
+def check_scene_urls(db, endpoint):
+    expected = scene_url_sql(endpoint)
+    with connect(**db) as conn:
+        if conn.execute(
+            sql.SQL("""
+                SELECT 1 FROM public.sentinel1_grd
+                WHERE scene_id !~ '^[A-Za-z0-9_]+$' OR url IS DISTINCT FROM {}
+                LIMIT 1
+            """).format(expected)
+        ).fetchone():
+            raise ValueError("Unexpected STAGING scene URL")
+
+
+def measure(db, *, full=False):
     with connect(**db) as conn:
         conn.execute("ANALYZE")
         size = conn.execute("SELECT pg_database_size(current_database())").fetchone()[0]
         print(f"{db['dbname']}: {size} database bytes")
-        if size > MAX_DATABASE_BYTES:
+        if not full and size > MAX_DATABASE_BYTES:
             raise ValueError("TEST database exceeds size budget")
 
 
@@ -154,12 +168,14 @@ def scratch_database():
             subprocess.run([*ctl, "-m", "fast", "stop"], check=True)
 
 
-def build(prod, db, schema, approved):
+def build(prod, db, schema, approved, *, staging_endpoint=None):
+    full = staging_endpoint is not None
     with connect(**prod) as source, source.cursor() as src:
         src.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         src.execute("SET LOCAL search_path=pg_catalog,public")
         src.execute("SET LOCAL lock_timeout='5s'")
-        src.execute("SET LOCAL statement_timeout='120s'")
+        timeout = "2h" if full else "120s"
+        src.execute(f"SET LOCAL statement_timeout='{timeout}'")
         version = revision(src)
         token = src.execute("SELECT pg_export_snapshot()").fetchone()[0]
         dump(prod, schema, "--schema-only", "--snapshot", token)
@@ -170,12 +186,16 @@ def build(prod, db, schema, approved):
             )
         restore(db, schema, "--section=pre-data")
         with connect(**db) as target, target.cursor() as dst:
-            copy_rows(src, dst)
+            copy_rows(src, dst, staging_endpoint)
     # Install triggers and constraints only after loading historical associations.
     restore(db, schema, "--section=post-data")
-    measure(db)
-    counts = validate(db)
-    if counts["revision"] != version or counts["orchestrator_run"] > RUN_LIMIT:
+    measure(db, full=full)
+    counts = validate(db, full=full)
+    if full:
+        check_scene_urls(db, staging_endpoint)
+    if counts["revision"] != version or (
+        not full and counts["orchestrator_run"] > RUN_LIMIT
+    ):
         raise ValueError("Unexpected baseline revision or run count")
     print(counts)
     return counts
