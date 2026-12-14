@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from google.cloud import storage
 from psycopg import connect, sql
 
-from .sample import PUBLIC_AOI_TYPES, ROLE, RUN_LIMIT, STAFF, projections
+from .sample import PUBLIC_AOI_TYPES, ROLE, RUN_LIMIT, STAFF, projections, scene_url_sql
 
 CORE = ("orchestrator_run", "sentinel1_grd", "slick", "slick_to_source", "source")
 EMPTY = "sessions accounts verifications historical_run aoi_user filter subscription".split()
@@ -49,8 +49,8 @@ def ddl_digest(path):
     return hashlib.sha256(ddl).hexdigest()
 
 
-def copy_rows(src, dst, full):
-    for table, query in projections(src, full):
+def copy_rows(src, dst, staging_endpoint):
+    for table, query in projections(src, staging_endpoint):
         # Derive COPY columns from the explicit SQL projection, never the table.
         fields = src.execute(query + " LIMIT 0").description
         columns = sql.SQL(",").join(sql.Identifier(c.name) for c in fields)
@@ -119,6 +119,19 @@ def validate(db):
         return result
 
 
+def check_scene_urls(db, endpoint):
+    expected = scene_url_sql(endpoint)
+    with connect(**db) as conn:
+        if conn.execute(
+            sql.SQL("""
+                SELECT 1 FROM public.sentinel1_grd
+                WHERE scene_id !~ '^[A-Za-z0-9_]+$' OR url IS DISTINCT FROM {}
+                LIMIT 1
+            """).format(expected)
+        ).fetchone():
+            raise ValueError("Unexpected STAGING scene URL")
+
+
 def measure(db, *, full=False):
     with connect(**db) as conn:
         conn.execute("ANALYZE")
@@ -154,7 +167,8 @@ def scratch_database():
             subprocess.run([*ctl, "-m", "fast", "stop"], check=True)
 
 
-def build(prod, db, schema, approved, *, full=False):
+def build(prod, db, schema, approved, *, staging_endpoint=None):
+    full = staging_endpoint is not None
     with connect(**prod) as source, source.cursor() as src:
         src.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         src.execute("SET LOCAL search_path=pg_catalog,public")
@@ -171,11 +185,13 @@ def build(prod, db, schema, approved, *, full=False):
             )
         restore(db, schema, "--section=pre-data")
         with connect(**db) as target, target.cursor() as dst:
-            copy_rows(src, dst, full)
+            copy_rows(src, dst, staging_endpoint)
     # Install triggers and constraints only after loading historical associations.
     restore(db, schema, "--section=post-data")
     measure(db, full=full)
     counts = validate(db)
+    if full:
+        check_scene_urls(db, staging_endpoint)
     if counts["revision"] != version or (
         not full and counts["orchestrator_run"] > RUN_LIMIT
     ):

@@ -1,5 +1,7 @@
 """Only these SELECTs can export rows. Column aliases are the destination columns."""
 
+import re
+
 from psycopg import sql
 
 RUN_LIMIT = 1000
@@ -25,7 +27,20 @@ SELECT id FROM (
 """
 
 
-def projections(src, full):
+def scene_url_sql(endpoint):
+    """Use the destination stack's public tile template, never a source URL or key."""
+    endpoint = endpoint.rstrip("/")
+    if not re.fullmatch(
+        r"https://[a-z0-9]+\.execute-api\.eu-central-1\.amazonaws\.com", endpoint
+    ):
+        raise ValueError("Unexpected TiTiler endpoint")
+    prefix = endpoint + "/tiles/WebMercatorQuad/{z}/{x}/{y}?scene_id="
+    return sql.SQL("{} || scene_id || '&bands=vv&scale=1&rescale=0,255'").format(
+        sql.Literal(prefix)
+    )
+
+
+def projections(src, staging_endpoint):
     def ids(query):
         values = [row[0] for row in src.execute(query)]
         return sql.Literal(values).as_string(src) + "::bigint[]"
@@ -33,12 +48,16 @@ def projections(src, full):
     public_areas = f"""SELECT id FROM aoi WHERE type IN ({PUBLIC_AOI_TYPES})
         AND NOT EXISTS (SELECT FROM aoi_user WHERE aoi_id=aoi.id)"""
     # Only STAGING streams the entire observation history, including unlinked rows.
+    full = staging_endpoint is not None
     if full:
+        # Construct the full history in one pass, before indexing the candidate.
+        scene_url = scene_url_sql(staging_endpoint).as_string(src)
         selected = "FROM orchestrator_run"
         slick_filter = triggers = scenes = linked = ""
         precursors = "precursor_slicks"
         areas = public_areas
     else:
+        scene_url = "'https://example.invalid/scene/' || id"
         runs = ids(RUNS)
         selected = f"FROM orchestrator_run WHERE id = ANY({runs})"
         triggers = f"WHERE id IN (SELECT trigger {selected})"
@@ -112,7 +131,7 @@ def projections(src, full):
         'redacted' AS trigger_logs,'snapshot' AS trigger_type FROM trigger {triggers}"""
     queries["sentinel1_grd"] = f"""
         SELECT id,scene_id,absolute_orbit_number,mode,polarization,
-        scihub_ingestion_time,start_time,end_time,geometry,'https://example.invalid/scene/' || id AS url
+        scihub_ingestion_time,start_time,end_time,geometry,{scene_url} AS url
         FROM sentinel1_grd {scenes}"""
     queries["orchestrator_run"] = f"""
         SELECT id,inference_start_time,inference_end_time,base_tiles,offset_tiles,
@@ -128,6 +147,7 @@ def projections(src, full):
     # cerulean-ui checks all five profile fields before letting staff past onboarding.
     staff = f"SELECT id FROM users WHERE {STAFF}"
     queries["users"] = f"""SELECT id,email,"emailVerified",banned,{ROLE} AS role,
+        NULL::boolean AS "emailConsent",
         'Test' AS "firstName",'Staff' AS "lastName",'SkyTruth' AS organization,
         '["environmentalOrganization"]'::jsonb AS "organizationType",'USA' AS location
         FROM users WHERE {STAFF}"""
@@ -148,6 +168,9 @@ def projections(src, full):
         queries[f"source_{kind}"] = (
             f"SELECT source_id,{fields} FROM source_{kind} WHERE {source_filter('source_id')}"
         )
+    # This placeholder exists on fresh installs but is absent on PROD.
+    if not src.execute("SELECT to_regclass('public.source_natural')").fetchone()[0]:
+        del queries["source_natural"]
     queries["source_to_tag"] = f"""
         SELECT source_type,tag,create_time,source_ext_id
         FROM source_to_tag t JOIN source s ON s.type=t.source_type AND s.ext_id=t.source_ext_id

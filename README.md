@@ -229,6 +229,14 @@ migrate shared TEST. A new revision, other changes under `alembic/` or `alembic.
 `isolated_database` checkbox select a fresh database. Editing or removing a deployed revision
 fails. Other deployments skip the restore and use shared TEST.
 
+**Shared TEST reset.** The deployment checkbox creates an isolated copy. For shared
+TEST, check queued work and confirm `pulumi stack output active_database --stack test`
+says `shared`. Run **Reset Shared TEST Database** on `main` and type `RESET SHARED TEST`.
+The workflow validates the migrated copy before swapping names. Idle service connections
+close. TEST-only data and grants stay offline in `ceru_test_previous`. Roles and queues
+survive. Run **Test and Deploy** with the checkbox clear. Use `ROLLBACK SHARED TEST`
+to swap back or `DELETE TEST BACKUP` to permanently remove the offline copy once verified.
+
 **New columns.** In the migration, use `sa.Column("notes", sa.Text(), comment="needs-sanitization: true")`
 or `COMMENT ON COLUMN public.example.count IS 'needs-sanitization: false'`. CI checks each
 revision after `9c73b5c1d2e4` for unclassified public table columns before any deployment.
@@ -247,6 +255,8 @@ after six hours. After a partial rollout, redeploy a known good branch to releas
 chunks, published translations and links. User-created and user-owned areas stay out.
 Source IDs, external IDs, attributes, geometry and GeoJSON are real. Public TiPG exposes
 reference AOIs and source IDs. Check API and UI access before connecting a refreshed copy.
+The archive omits original scene URLs. Both isolated restores and shared resets rebuild
+the imagery URLs from scene IDs and the TEST TiTiler endpoint, without embedding credentials.
 
 **Staff access.** Only `@skytruth.org` users remain, with real IDs, emails, verification and
 ban flags. Verified, unbanned staff get the app's `admin` role. Fixed test profile values
@@ -317,6 +327,10 @@ Set its variables `STAGING_REFRESH_INSTANCE` (STAGING connection name),
 `STAGING_REFRESH_WIF_PROVIDER` and `STAGING_REFRESH_SERVICE_ACCOUNT`. Restrict this identity
 to that environment and workflow on main, with Cloud SQL Client only on STAGING. Set the
 STAGING owner's `STAGING_REFRESH_PASSWORD` there. Verify CREATEDB, PostGIS and rename rights.
+Set the environment variable `STAGING_REFRESH_TITILER_URL` to the exact output of
+`pulumi stack output titiler_sentinel_url --stack staging`. Store the STAGING tiler's
+key as the environment secret `STAGING_REFRESH_TITILER_KEY`. Only promotion uses this
+key. Use a fresh dispatch on current main for each operation, including retries.
 
 1. **Prepare privately.** Use the reviewed main checkout, temporary PROD reader, schema
    approval and local proxy on port 5433 described above. Start a second Cloud SQL Auth
@@ -324,12 +338,15 @@ STAGING owner's `STAGING_REFRESH_PASSWORD` there. Verify CREATEDB, PostGIS and r
    maintainer machine and enter both passwords at the prompts.
 
    ```sh
-   STAGING_REFRESH_INSTANCE=staging-connection-name APPROVED_SCHEMA_SHA256=reviewed-digest python -m scripts.branch_db.deploy prepare
+   STAGING_REFRESH_TITILER_URL="$(pulumi stack output titiler_sentinel_url --stack staging)" \
+     STAGING_REFRESH_INSTANCE=staging-connection-name APPROVED_SCHEMA_SHA256=reviewed-digest \
+     python -m scripts.branch_db.deploy prepare
    ```
 
    This streams all runs, sources and public reference AOIs, including unlinked rows, into
    one private STAGING candidate. The staff and privacy rules above still apply. Prefer an
    approved replica off peak. Budget for the long read, both databases, WAL and indexes.
+   Preparation builds tile URLs from scene IDs using the STAGING endpoint during the copy.
    Stop both proxies and disable the PROD login even on failure. Review counts and grants.
    **discard** deletes a marked, unpromoted candidate.
 2. Before **promote**, deploy main and schedule downtime. Pause STAGING schedulers, scene intake
@@ -338,8 +355,12 @@ STAGING owner's `STAGING_REFRESH_PASSWORD` there. Verify CREATEDB, PostGIS and r
    both STAGING TiPG services and the orchestrator. Stop tagged traffic, close UI pools and
    disconnect SQL clients. Check `pg_stat_activity` from `postgres`. Promotion checks both
    databases for sessions and refuses a busy swap. Drain and retry without forcing disconnects.
-3. Promotion upgrades and validates the candidate, then swaps names atomically. STAGING-only
-   writes, login sessions and extra grants do not transfer. Restore required grants and scaling.
+3. Promotion checks all scene URLs against the configured endpoint, upgrades and validates
+   the candidate, and fetches and decodes a tile for an active slick. It swaps the names
+   atomically and repeats the tile check against the new live database. If the check fails
+   after the swap, the new database is already live. Keep intake paused, retain the offline
+   predecessor and investigate before resuming. STAGING-only writes, login sessions and
+   extra grants do not transfer. Restore required grants and scaling.
    Sign in again and check staff admin access, HITL history, public queries and disabled alerts
    before resuming queues and intake. Keep the predecessor offline until sign-off.
    **remove-retired** deletes only that marked copy. Review retained backups separately.
