@@ -28,6 +28,25 @@ def local(port, user, password, dbname="postgres"):
     )
 
 
+def restore_scene_urls(conn, endpoint):
+    """Build TEST tile templates from scene IDs. Never copy PROD URLs or keys."""
+    endpoint = endpoint.rstrip("/")
+    if not re.fullmatch(
+        r"https://[a-z0-9]+\.execute-api\.eu-central-1\.amazonaws\.com", endpoint
+    ):
+        raise ValueError("Unexpected TEST TiTiler endpoint")
+    return conn.execute(
+        """
+        UPDATE public.sentinel1_grd
+        SET url = %s || '/tiles/WebMercatorQuad/{z}/{x}/{y}?scene_id='
+                  || scene_id || '&bands=vv&scale=1&rescale=0,255'
+        WHERE url = 'https://example.invalid/scene/' || id
+          AND scene_id ~ '^[A-Za-z0-9_]+$'
+        """,
+        (endpoint,),
+    ).rowcount
+
+
 def upgrade(db, expected):
     from alembic.script import ScriptDirectory
 
@@ -48,9 +67,11 @@ def upgrade(db, expected):
         check=True,
         env=dict(os.environ, DB_URL=url, PGPASSWORD=db["password"]),
     )
+    endpoint = pulumi("stack", "output", "titiler_sentinel_url")
     with connect(**db) as conn, conn.cursor() as cur:
         if snapshot.revision(cur) != head:
             raise ValueError("Migration did not reach head")
+        restore_scene_urls(conn, endpoint)
         for table in snapshot.CORE:
             if not cur.execute(f"SELECT 1 FROM public.{table} LIMIT 1").fetchone():
                 raise ValueError(f"Migration emptied {table}")
