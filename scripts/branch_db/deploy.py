@@ -58,7 +58,11 @@ def upgrade(db, expected):
         (STAGING_LIVE, STAGING_CANDIDATE),
     ):
         raise ValueError("Unexpected migration target")
-    if db["host"] != "127.0.0.1" or snapshot.validate(db) != expected:
+    staging_candidate = db["dbname"] == STAGING_CANDIDATE
+    if (
+        db["host"] != "127.0.0.1"
+        or snapshot.validate(db, full=staging_candidate) != expected
+    ):
         raise ValueError("Unexpected destination or snapshot manifest")
     scripts = ScriptDirectory("alembic")
     head = scripts.get_current_head()
@@ -72,9 +76,7 @@ def upgrade(db, expected):
         env=dict(os.environ, DB_URL=url, PGPASSWORD=db["password"]),
     )
     endpoint = (
-        None
-        if db["dbname"] == STAGING_CANDIDATE
-        else pulumi("stack", "output", "titiler_sentinel_url")
+        None if staging_candidate else pulumi("stack", "output", "titiler_sentinel_url")
     )
     with connect(**db) as conn, conn.cursor() as cur:
         if snapshot.revision(cur) != head:
@@ -276,11 +278,16 @@ def staging(
     snapshot.check_scene_urls(db, endpoint)
     upgrade(db, json.loads(marker[len(STAGING_READY) :]))
     # Keep the migrated candidate retryable if clients have not drained.
-    mark(conn, STAGING_CANDIDATE, STAGING_READY + json.dumps(snapshot.validate(db)))
+    counts = snapshot.validate(db, full=True)
+    mark(conn, STAGING_CANDIDATE, STAGING_READY + json.dumps(counts))
     snapshot.check_scene_urls(db, endpoint)
     check_staging_tile(db, endpoint, tiler_key)
     with conn.transaction():
-        sessions = "SELECT 1 FROM pg_stat_activity WHERE datname IN (%s,%s) LIMIT 1"
+        sessions = """
+            SELECT 1 FROM pg_stat_activity
+            WHERE datname IN (%s,%s) AND backend_type IS DISTINCT FROM 'autovacuum worker'
+            LIMIT 1
+        """
         if conn.execute(sessions, (STAGING_LIVE, STAGING_CANDIDATE)).fetchone():
             raise ValueError("Drain STAGING connections and retry")
         conn.execute("""

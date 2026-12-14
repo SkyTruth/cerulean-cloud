@@ -82,7 +82,7 @@ def revision(cur):
     return rows[0][0]
 
 
-def validate(db):
+def validate(db, *, full=False):
     with connect(**db) as conn, conn.cursor() as cur:
         result = {"revision": revision(cur)}
         for table in (
@@ -107,7 +107,8 @@ def validate(db):
                 OR "banReason" IS NOT NULL OR "banExpires" IS NOT NULL)
             OR EXISTS (SELECT FROM aoi WHERE type NOT IN ({PUBLIC_AOI_TYPES}))
             OR EXISTS (SELECT FROM aoi_i18n WHERE status <> 'published' OR updated_by IS NOT NULL)
-            OR EXISTS (SELECT FROM trigger WHERE trigger_logs <> 'redacted')
+            OR ({not full} AND EXISTS (
+                SELECT FROM trigger WHERE trigger_logs <> 'redacted' OR trigger_type <> 'snapshot'))
             OR EXISTS (SELECT FROM orchestrator_run WHERE inference_run_logs <> 'redacted')
             OR EXISTS (SELECT FROM hitl_request WHERE escalation IS NOT NULL)
             OR EXISTS (SELECT FROM tag WHERE public IS NOT TRUE OR owner IS NOT NULL)
@@ -189,7 +190,7 @@ def build(prod, db, schema, approved, *, staging_endpoint=None):
     # Install triggers and constraints only after loading historical associations.
     restore(db, schema, "--section=post-data")
     measure(db, full=full)
-    counts = validate(db)
+    counts = validate(db, full=full)
     if full:
         check_scene_urls(db, staging_endpoint)
     if counts["revision"] != version or (

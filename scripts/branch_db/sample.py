@@ -52,12 +52,14 @@ def projections(src, staging_endpoint):
     if full:
         # Construct the full history in one pass, before indexing the candidate.
         scene_url = scene_url_sql(staging_endpoint).as_string(src)
+        trigger_fields = "trigger_logs,trigger_type"
         selected = "FROM orchestrator_run"
         slick_filter = triggers = scenes = linked = ""
         precursors = "precursor_slicks"
         areas = public_areas
     else:
         scene_url = "'https://example.invalid/scene/' || id"
+        trigger_fields = "'redacted' AS trigger_logs,'snapshot' AS trigger_type"
         runs = ids(RUNS)
         selected = f"FROM orchestrator_run WHERE id = ANY({runs})"
         triggers = f"WHERE id IN (SELECT trigger {selected})"
@@ -128,7 +130,7 @@ def projections(src, staging_endpoint):
             SELECT {base}_id,locale,{fields},status,quality,source_checksum
             FROM {base}_i18n WHERE status='published'{filters.get(base, "")}"""
     queries["trigger"] = f"""SELECT id,trigger_time,scene_count,filtered_scene_count,
-        'redacted' AS trigger_logs,'snapshot' AS trigger_type FROM trigger {triggers}"""
+        {trigger_fields} FROM trigger {triggers}"""
     queries["sentinel1_grd"] = f"""
         SELECT id,scene_id,absolute_orbit_number,mode,polarization,
         scihub_ingestion_time,start_time,end_time,geometry,{scene_url} AS url

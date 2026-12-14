@@ -86,7 +86,9 @@ def history(database, postgresql, tmp_path, monkeypatch, request):
             (14,'unverified@skytruth.org',false,false,'admin',NULL),
             (9876,'pii@skytruth.org.example',true,false,'admin','private');
         INSERT INTO sessions ("userId", "expiresAt", token) VALUES (9876,now(),'secret');
-        INSERT INTO trigger (trigger_logs,trigger_type) VALUES ('private','private');
+        INSERT INTO trigger (trigger_logs,trigger_type) VALUES
+            ('https://logs.example.invalid/?run=1&project=prod','SNS_TOPIC'),
+            ('unlinked log','LEGACY');
         INSERT INTO sentinel1_grd (scene_id,start_time,end_time,url,geometry)
             VALUES ('scene',now(),now(),'private','POLYGON((0 0,1 0,1 1,0 0))');
         INSERT INTO orchestrator_run (inference_start_time,inference_end_time,inference_run_logs,geometry,trigger,model,sentinel1_grd)
@@ -218,6 +220,9 @@ def published_sample(postgresql, history, tmp_path, monkeypatch):
             snapshot.build(reader, scratch, schema, "wrong")
         counts = snapshot.build(reader, scratch, schema, approved)
         with psycopg.connect(**scratch) as db:
+            assert db.execute(
+                "SELECT trigger_type,trigger_logs FROM trigger"
+            ).fetchall() == [("snapshot", "redacted")]
             assert db.execute("SELECT url FROM sentinel1_grd").fetchone() == (
                 "https://example.invalid/scene/1",
             )
@@ -362,6 +367,13 @@ def test_staging(database, postgresql, history, fail_after_swap, monkeypatch):
 
     def run(action, digest=approved, key="fixture"):
         with psycopg.connect(**admin, autocommit=True) as conn:
+            if action == "promote":
+                # Simulate autovacuum during the swap while retaining real client sessions.
+                conn.execute("""
+                    CREATE TEMP VIEW pg_stat_activity AS
+                    SELECT datname, backend_type FROM pg_catalog.pg_stat_activity
+                    UNION ALL SELECT 'ceru_staging_candidate', 'autovacuum worker'
+                """)
             deploy.staging(conn, admin, action, schema, reader, digest, tiler_key=key)
 
     postgresql.execute(
@@ -377,8 +389,13 @@ def test_staging(database, postgresql, history, fail_after_swap, monkeypatch):
     deploy.mark(postgresql, deploy.STAGING_CANDIDATE, deploy.STAGING_BUILDING)
     run("discard")
     run("prepare")
-    counts = snapshot.validate(candidate)
+    counts = snapshot.validate(candidate, full=True)
+    with pytest.raises(ValueError, match="sanitization"):
+        snapshot.validate(candidate)
+    triggers = "SELECT * FROM trigger ORDER BY id"
+    original_triggers = postgresql.execute(triggers).fetchall()
     with psycopg.connect(**candidate) as data:
+        assert data.execute(triggers).fetchall() == original_triggers
         assert data.execute("SELECT url FROM sentinel1_grd").fetchone() == (
             TILE_URL.replace(TILER, STAGING_TILER),
         )
@@ -444,9 +461,10 @@ def test_staging(database, postgresql, history, fail_after_swap, monkeypatch):
         assert "scene_id=scene&bands=vv" in call.args[0]
         assert call.kwargs["headers"]["Authorization"] == "Bearer fixture"
         assert not call.kwargs["follow_redirects"]
-    assert snapshot.validate(live) == dict(counts, revision="feature")
+    assert snapshot.validate(live, full=True) == dict(counts, revision="feature")
     with psycopg.connect(**live) as db:
         check_copy(db, postgresql)
+        assert db.execute(triggers).fetchall() == original_triggers
         assert db.execute(
             "SELECT count(*) FROM aoi_i18n WHERE name='unlinked'"
         ).fetchone() == (1,)
