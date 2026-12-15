@@ -1,5 +1,6 @@
 """Exercise the real PostGIS schema, dump, migration and cleanup on local databases."""
 
+import json
 import shutil
 from datetime import datetime, timezone
 from io import BytesIO
@@ -15,7 +16,6 @@ from alembic.script import ScriptDirectory
 from PIL import Image
 
 from scripts.branch_db import deploy, snapshot
-from stack import branch_database
 
 BASE = "9c73b5c1d2e4"  # Last revision before mandatory column labels.
 BRANCH = "ceru_test_123_1"
@@ -297,60 +297,65 @@ def test_isolation(database, postgresql, published_sample):
             ).fetchone()
             == next_id
         )
-        deploy.maintain(admin, "shared", retire=True)
-        assert not db.closed
-    exists = "SELECT 1 FROM pg_database WHERE datname=%s"
-    deploy.maintain(admin, BRANCH)
-    assert admin.execute(exists, (BRANCH,)).fetchone()
-    deploy.maintain(admin, "shared")
-    assert not admin.execute(exists, (BRANCH,)).fetchone()
+    admin.execute(f"DROP DATABASE {BRANCH}")
 
 
 @pytest.mark.parametrize("history", ["prod"], indirect=True)
-def test_shared_reset(database, postgresql, published_sample):
+def test_disposable_rollouts(database, postgresql, published_sample):
     archive, _, blob = published_sample
-    # Local PostGIS installation requires superuser.
-    postgresql.execute('CREATE ROLE "cerulean-cloud-test-database" LOGIN SUPERUSER')
-    postgresql.execute('CREATE DATABASE "cerulean-cloud-test-database"')
-    admin = dict(database, user=deploy.SHARED, dbname="postgres")
-    live = dict(admin, dbname=deploy.SHARED)
-    with psycopg.connect(**admin, autocommit=True) as conn:
+    admin = postgresql
+    admin.execute("CREATE ROLE legacy_owner")
+    admin.execute('CREATE ROLE "cerulean-cloud-test-database" IN ROLE legacy_owner')
+    admin.execute('CREATE DATABASE "cerulean-cloud-test-database" OWNER legacy_owner')
+    legacy = dict(
+        type="gcp:sql/database:Database",
+        urn="legacy",
+        outputs={"name": deploy.TEST_ADMIN},
+    )
 
-        def run(confirmation, serving="shared"):
-            deploy.shared(conn, admin, serving, confirmation, archive)
+    def databases():
+        return {row[0] for row in admin.execute("SELECT datname FROM pg_database")}
 
-        with psycopg.connect(**live, autocommit=True) as old:
-            old.execute("CREATE TABLE old_data (id integer)")
-            with pytest.raises(ValueError, match="shared TEST"):
-                run("RESET SHARED TEST", BRANCH)
-            with pytest.raises(ValueError):
-                run("reset")
-            manifest = blob.metadata["counts"]
-            blob.metadata["counts"] = '{"orchestrator_run": 1}'
-            with pytest.raises(ValueError, match="manifest"):
-                run("RESET SHARED TEST")
-            blob.metadata["counts"] = manifest
-            old.execute("SELECT * FROM old_data")
-            run("RESET SHARED TEST")
-        with psycopg.connect(**live) as new:
-            assert new.execute("SELECT url FROM sentinel1_grd").fetchone() == (
-                TILE_URL,
-            )
-            runs = new.execute("SELECT count(*) FROM orchestrator_run").fetchone()
-            assert runs == (1000,)
-            with pytest.raises(ValueError, match="previous"):
-                run("RESET SHARED TEST")
-            with pytest.raises(psycopg.errors.ObjectInUse):
-                run("ROLLBACK SHARED TEST")
-            assert snapshot.revision(new.cursor()) == "feature"
-        run("ROLLBACK SHARED TEST")
-        with psycopg.connect(**live) as old:
-            old.execute("SELECT * FROM old_data")
-        run("DELETE TEST BACKUP")
-        with pytest.raises(ValueError, match="offline"):
-            run("DELETE TEST BACKUP")
-    postgresql.execute('DROP DATABASE "cerulean-cloud-test-database"')
-    postgresql.execute('DROP ROLE "cerulean-cloud-test-database"')
+    deploy.isolate(admin, database, BRANCH, "x" * 32, archive)
+    # The TEST admin inherits ownership of the legacy database.
+    admin.execute(f'ALTER DATABASE {BRANCH} OWNER TO "cerulean-cloud-test-database"')
+    admin.execute('SET ROLE "cerulean-cloud-test-database"')
+    deploy.pulumi.return_value = json.dumps({"deployment": {"resources": [legacy]}})
+    deploy.detach_legacy_database(admin)
+    deploy.pulumi.assert_called_with("state", "delete", "legacy", "--yes")
+    # No retirement on failed UI health, even if Pulumi already switched.
+    deploy.maintain(admin, BRANCH)
+    assert {deploy.TEST_ADMIN, BRANCH} <= databases()
+    deploy.maintain(admin, BRANCH, retire=True)
+    assert deploy.TEST_ADMIN not in databases()
+    admin.execute("RESET ROLE")
+    admin.execute(f"ALTER DATABASE {BRANCH} OWNER TO CURRENT_USER")
+    admin.execute('DROP ROLE "cerulean-cloud-test-database", legacy_owner')
+
+    deploy.pulumi.return_value = TILER
+    with psycopg.connect(**dict(database, dbname=BRANCH), autocommit=True) as old:
+        old.execute("CREATE TABLE test_only(id int)")
+        manifest = blob.metadata["counts"]
+        blob.metadata["counts"] = '{"orchestrator_run": 1}'
+        with pytest.raises(ValueError, match="manifest"):
+            deploy.isolate(admin, database, "ceru_test_124_1", "x" * 32, archive)
+        assert "ceru_test_124_1" not in databases()
+        old.execute("SELECT * FROM test_only")
+        blob.metadata["counts"] = manifest
+        for name in ("ceru_test_124_2", "ceru_test_125_1"):
+            deploy.isolate(admin, database, name, "x" * 32, archive)
+            deploy.maintain(admin, name, retire=True)
+        old.execute("SELECT * FROM test_only")
+        assert admin.execute(
+            "SELECT datallowconn FROM pg_database WHERE datname=%s", (BRANCH,)
+        ).fetchone() == (False,)
+        assert "ceru_test_124_2" not in databases()
+    deploy.maintain(admin, name)
+    assert BRANCH not in databases()
+    with psycopg.connect(**dict(database, dbname=name)) as new:
+        assert new.execute("SELECT to_regclass('test_only')").fetchone() == (None,)
+        assert snapshot.revision(new.cursor()) == "feature"
+    admin.execute(f"DROP DATABASE {name}")
 
 
 @pytest.mark.parametrize(
@@ -479,21 +484,14 @@ def test_staging(database, postgresql, history, fail_after_swap, monkeypatch):
     postgresql.execute('DROP ROLE "cerulean-cloud-staging-database"')
 
 
-def test_selection_and_target_guards(monkeypatch):
+def test_target_guards(monkeypatch):
     for login, target in [
-        (deploy.SHARED, deploy.STAGING_CANDIDATE),
-        (deploy.STAGING_LIVE, deploy.TEST_CANDIDATE),
+        (deploy.TEST_ADMIN, BRANCH),
+        (deploy.STAGING_LIVE, BRANCH),
         (deploy.STAGING_LIVE, deploy.STAGING_LIVE),
     ]:
         with pytest.raises(ValueError, match="migration target"):
             deploy.upgrade(deploy.local(5434, login, "fixture", target), {})
-    diff = Mock(side_effect=[b"", b"", b"", b"", b"added", b"modified"])
-    monkeypatch.setattr(branch_database, "check_output", diff)
-    assert not branch_database.isolation_required()
-    assert branch_database.isolation_required(force=True)
-    assert branch_database.isolation_required()
-    with pytest.raises(ValueError, match="add a new revision"):
-        branch_database.isolation_required()
     for stack, name in [
         ("prod20240903", BRANCH),
         ("staging", BRANCH),
@@ -517,7 +515,7 @@ def test_selection_and_target_guards(monkeypatch):
         monkeypatch.setenv("GITHUB_REF", f"refs/heads/{ref}")
         monkeypatch.setenv("GITHUB_EVENT_NAME", event)
         monkeypatch.setenv("GITHUB_RUN_ATTEMPT", attempt)
-        for action in ("shared", "promote", "discard", "remove-retired"):
+        for action in ("promote", "discard", "remove-retired"):
             with pytest.raises(ValueError, match="on main"):
                 deploy.run(action, Path("."))
 
@@ -532,13 +530,20 @@ def test_selection_and_target_guards(monkeypatch):
 
 def test_cleanup_only_expires_abandoned_attempts():
     admin = Mock()
+    deploy.maintain(admin, "shared")
+    with pytest.raises(ValueError, match="routing"):
+        deploy.maintain(admin, "shared", retire=True)
+    admin.execute.assert_not_called()
     admin.execute.return_value = [
-        ("shared", "cerulean-branch-v1:retired:1"),
+        (deploy.TEST_ADMIN, None),
         ("ceru_test_1_1", None),
         ("ceru_test_2_1", "cerulean-branch-v1:protected:1"),
         (BRANCH, "cerulean-branch-v1:preparing:1"),
     ]
-    deploy.maintain(admin, "shared")
+    with pytest.raises(ValueError, match="protected"):
+        deploy.maintain(admin, "ceru_test_1_1", retire=True)
+    admin.reset_mock()
+    deploy.maintain(admin, "ceru_test_2_1")
     assert admin.execute.call_count == 2 and BRANCH in repr(admin.execute.call_args)
 
 

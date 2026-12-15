@@ -19,10 +19,10 @@ runs:
           sudo apt-get install -y postgresql-client-18
         fi
         echo '/usr/lib/postgresql/18/bin' >> "$GITHUB_PATH"
-    - if: inputs.operation == 'isolate' || inputs.operation == 'shared' || inputs.operation == 'promote'
+    - if: inputs.operation == 'isolate' || inputs.operation == 'promote'
       shell: bash
       run: pip install -r requirements.txt
-    - if: inputs.operation == 'expire' || inputs.operation == 'shared'
+    - if: inputs.operation == 'expire'
       uses: google-github-actions/auth@v2
       with:
         workload_identity_provider: projects/734798842681/locations/global/workloadIdentityPools/my-pool/providers/gh-provider
@@ -33,7 +33,7 @@ runs:
       run: |
         set -euo pipefail
         case "$OPERATION" in
-          isolate|expire|shared)
+          isolate|expire)
             stack=test port=5433
             instance="$(pulumi stack output database_instance_name --stack test)" ;;
           promote|discard|remove-retired)

@@ -8,12 +8,19 @@ import json
 import os
 import random
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from google.api_core.exceptions import AlreadyExists
 from google.auth import compute_engine
 from google.cloud import tasks_v2
 from google.protobuf import timestamp_pb2
+
+
+def task_database_suffix():
+    # The orchestrator uses a Cloud SQL socket and the batch uses a private IP.
+    database = urlsplit(os.getenv("DB_URL", "")).path.removeprefix("/")
+    return f"-{database}" if database.startswith("ceru_test_") else ""
 
 
 def _canonical_run_flags(run_flags):
@@ -109,7 +116,9 @@ def add_to_asa_queue(
         task_id = f"{task_id}-{suffix_hash}"
     if force_retry:
         task_id = f"{task_id}-{uuid4().hex}"
-    task_name = client.task_path(project, location, queue, task_id)
+    task_name = client.task_path(
+        project, location, queue, task_id + task_database_suffix()
+    )
 
     task = {
         "name": task_name,
