@@ -3,7 +3,7 @@
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import Mock, call
+from unittest.mock import AsyncMock, Mock, call
 
 import httpx
 import psycopg
@@ -12,6 +12,7 @@ from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 
+from cerulean_cloud.db_route import DATABASE_COMMENT, check_test_route
 from scripts.branch_db import cutover, deploy, restore, snapshot
 from stack.branch_database import BACKUP, LIVE, NEXT
 
@@ -330,9 +331,10 @@ def test_stable_rollouts(database, postgresql, published_sample, monkeypatch):
 
     def contents():
         with psycopg.connect(**dict(login, dbname=LIVE)) as db:
-            return db.execute("""
-                SELECT current_setting('cerulean.test_route'), to_regclass('test_only')
-            """).fetchone()
+            comment = db.execute(DATABASE_COMMENT).fetchone()[0]
+            return comment.split(":")[2], db.execute(
+                "SELECT to_regclass('test_only')"
+            ).fetchone()[0]
 
     admin.execute(f"CREATE DATABASE {BRANCH}")
     cutover.mark(admin, BRANCH, "cerulean-branch-v1:protected:1")
@@ -427,18 +429,36 @@ def test_stable_rollouts(database, postgresql, published_sample, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_route_requires_the_current_serving_database(monkeypatch):
+    conn = AsyncMock()
+    monkeypatch.delenv("TEST_DB_ROUTE", raising=False)
+    await check_test_route(conn)
+    conn.fetchval.assert_not_awaited()
+    monkeypatch.setenv("TEST_DB_ROUTE", "123_1")
+    for state in ("pending", "restoring", "live"):
+        conn.fetchval.return_value = f"cerulean-test-v2:{state}:123_1:feature"
+        await check_test_route(conn)
+    for comment in (
+        None,
+        "cerulean-test-v2:live:123_1:",
+        "cerulean-test-v2:live:123_10:feature",
+        "cerulean-test-v2:backup:123_1:feature",
+        "cerulean-test-v2:ready:123_1:feature",
+        "cerulean-test-v2:retired:123_1:feature",
+    ):
+        conn.fetchval.return_value = comment
+        with pytest.raises(RuntimeError, match="Obsolete TEST"):
+            await check_test_route(conn)
+
+
+@pytest.mark.asyncio
 async def test_old_backend_cannot_reconnect(database, postgresql, monkeypatch):
     from cerulean_cloud.cloud_function_historical_run import main as historical
     from cerulean_cloud.cloud_function_scene_relevancy import main as scene
     from cerulean_cloud.database_client import get_engine
 
-    name = psycopg.sql.Identifier(database["dbname"])
     postgresql.autocommit = True
-    postgresql.execute(
-        psycopg.sql.SQL("ALTER DATABASE {} SET cerulean.test_route TO '10_1'").format(
-            name
-        )
-    )
+    cutover.mark(postgresql, database["dbname"], "cerulean-test-v2:live:10_1:feature")
     monkeypatch.setenv("TEST_DB_ROUTE", "10_1")
     engine = get_engine(
         "postgresql+asyncpg://{user}@{host}:{port}/{dbname}".format(**database)
@@ -446,11 +466,7 @@ async def test_old_backend_cannot_reconnect(database, postgresql, monkeypatch):
     async with engine.connect() as connection:
         assert (await connection.exec_driver_sql("SELECT 1")).scalar() == 1
     await engine.dispose()
-    postgresql.execute(
-        psycopg.sql.SQL("ALTER DATABASE {} SET cerulean.test_route TO '11_1'").format(
-            name
-        )
-    )
+    cutover.mark(postgresql, database["dbname"], "cerulean-test-v2:live:11_1:feature")
     with pytest.raises(RuntimeError, match="Obsolete TEST"):
         async with engine.connect():
             pytest.fail("old service acquired a new connection")

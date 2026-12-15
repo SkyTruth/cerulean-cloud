@@ -37,11 +37,10 @@ async def test_catalog_uses_allowlists(postgresql, monkeypatch):
     postgresql.commit()
 
     from cerulean_cloud.cloud_run_tipg import handler
+    from scripts.branch_db.cutover import mark
 
     handler = importlib.reload(handler)
-    postgresql.execute(
-        f"ALTER DATABASE \"{postgresql.info.dbname}\" SET cerulean.test_route TO '1_1'"
-    )
+    mark(postgresql, postgresql.info.dbname, "cerulean-test-v2:pending:1_1:feature")
     postgresql.commit()
     monkeypatch.setenv("TEST_DB_ROUTE", "1_1")
     async with handler.lifespan(handler.app):

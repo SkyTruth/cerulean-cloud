@@ -7,11 +7,11 @@ from dataclasses import dataclass
 
 from psycopg import connect, sql
 
+from cerulean_cloud.db_route import MARKER
 from stack.branch_database import BACKUP, BRANCH_NAME, LIVE, NEXT, ROUTE
 from . import snapshot
 
 LEGACY = "cerulean-branch-v1"
-MARKER = "cerulean-test-v2"
 RETIRED = "ceru_retired_"
 
 
@@ -189,11 +189,6 @@ def switch(conn, branch, login, serving, route, head, rollback=""):
             mark(conn, BACKUP, f"{MARKER}:backup:{previous}:{old_head}")
 
         rename(conn, NEXT, LIVE)
-        conn.execute(
-            sql.SQL("ALTER DATABASE {} SET cerulean.test_route TO {}").format(
-                sql.Identifier(LIVE), route
-            )
-        )
         # During a rollback the promoted data was already a known-good copy.
         # A failed service rollout must keep it as the next deploy's backup.
         phase = "restoring" if rollback else "pending"
