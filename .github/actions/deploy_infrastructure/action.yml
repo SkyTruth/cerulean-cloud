@@ -238,9 +238,7 @@ runs:
       env:
         PULUMI_CONFIG_PASSPHRASE: ${{ inputs.pulumi-stack-passphrase }}
         TEST_INSTANCE: ${{ steps.pulumi.outputs.database_instance_name }}
-      run: |
-        pip install 'psycopg[binary]>=3,<4'
-        python -m scripts.branch_db.deploy retire
+      run: python -m scripts.branch_db.deploy retire
 
     - name: Generate schema and ORM from the live database
       shell: bash

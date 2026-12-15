@@ -12,6 +12,7 @@ from alembic.script import ScriptDirectory
 from psycopg2.extensions import parse_dsn
 
 from scripts.schema_assets import FILES, input_digest
+from stack.branch_database import BRANCH_ROLE, check_target
 
 
 def normalize_dump(sql: str) -> str:
@@ -31,10 +32,19 @@ def generate(output: Path, environment: str) -> None:
     env = os.environ.copy()
     connection = parse_dsn(env.pop("DB_URL"))
     isolated = os.getenv("TEST_BRANCH_DATABASE")
-    if isolated:
-        if environment != "test" or connection["dbname"] != isolated:
-            raise ValueError("Expected the isolated TEST database")
-        connection["port"] = "5433"
+    if environment == "test":
+        if (
+            not isolated
+            or connection["dbname"] != isolated
+            or connection["user"] != BRANCH_ROLE
+        ):
+            raise ValueError(
+                "Expected this deployment's disposable TEST database and login"
+            )
+        check_target(environment, isolated, connection["password"])
+        connection.setdefault("port", "5433")
+    elif isolated:
+        raise ValueError("Unexpected TEST database outside a TEST deployment")
 
     with psycopg2.connect(**connection) as db, db.cursor() as cursor:
         cursor.execute(

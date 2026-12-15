@@ -256,7 +256,9 @@ def published_sample(postgresql, history, tmp_path, monkeypatch):
     return archive, counts, blob
 
 
-def test_isolation(database, postgresql, published_sample):
+def test_isolation(database, postgresql, published_sample, monkeypatch, tmp_path):
+    from scripts.generate_schema import generate
+
     admin = postgresql
     archive, counts, _ = published_sample
     deploy.isolate(admin, database, BRANCH, "x" * 32, archive)
@@ -265,6 +267,15 @@ def test_isolation(database, postgresql, published_sample):
         "private",
     )
     branch = dict(database, dbname=BRANCH, user=deploy.BRANCH_ROLE, password="x" * 32)
+    monkeypatch.setenv("TEST_BRANCH_DATABASE", BRANCH)
+    monkeypatch.setenv("GITHUB_REF_NAME", "feature/schema")
+    monkeypatch.setenv("GITHUB_SHA", "1234")
+    with pytest.raises(ValueError, match="disposable TEST"):
+        generate(tmp_path, "test")
+    monkeypatch.setenv("DB_URL", psycopg.conninfo.make_conninfo(**branch))
+    generate(tmp_path, "test")
+    assert json.loads((tmp_path / "manifest.json").read_text())["revision"] == "feature"
+    assert "class Slick(" in (tmp_path / "database_schema.py").read_text()
     with psycopg.connect(**branch, autocommit=True) as db:
         check_copy(db, admin)
         assert db.execute("SELECT url FROM sentinel1_grd").fetchone() == (TILE_URL,)
@@ -467,7 +478,7 @@ def test_schema_artifact(database, tmp_path, monkeypatch):
     monkeypatch.setenv("GITHUB_SHA", "1234")
     first, second = tmp_path / "first", tmp_path / "second"
     for output in (first, second):
-        generate(output, "test")
+        generate(output, "staging")
     for name in (*FILES, "manifest.json"):
         assert (first / name).read_bytes() == (second / name).read_bytes()
     sql = (first / "database_schema.sql").read_text()
