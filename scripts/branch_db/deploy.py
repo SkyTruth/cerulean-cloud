@@ -179,11 +179,26 @@ def isolate(conn, admin, name, password, archive):
             GRANT CONNECT, TEMP ON DATABASE {0} TO cerulean_test_branch
         """).format(db_id)
         )
+        reader = sql.Identifier(TEST_ADMIN)
         with connect(**dict(admin, dbname=name)) as owner:
             owner.execute(
-                "CREATE EXTENSION postgis; GRANT CREATE ON SCHEMA public TO cerulean_test_branch"
+                sql.SQL("""
+                CREATE EXTENSION postgis;
+                GRANT CREATE ON SCHEMA public TO cerulean_test_branch;
+                GRANT USAGE ON SCHEMA public TO {}
+                """).format(reader)
             )
         db = dict(admin, dbname=name, user=BRANCH_ROLE, password=password)
+        # Both pg_restore and Alembic create objects as the branch login. Set its
+        # defaults in this database first so new application schemas are covered too.
+        with connect(**db) as branch:
+            branch.execute(
+                sql.SQL("""
+                ALTER DEFAULT PRIVILEGES GRANT USAGE ON SCHEMAS TO {0};
+                ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO {0};
+                ALTER DEFAULT PRIVILEGES GRANT SELECT ON SEQUENCES TO {0}
+                """).format(reader)
+            )
         restoring = time.monotonic()
         snapshot.restore(db, archive)
         elapsed = time.monotonic() - restoring

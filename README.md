@@ -231,6 +231,13 @@ Every dispatch and retry restores the approved sanitized PROD sample (up to 1,00
 services. Editing or removing a deployed revision fails. Bookmarks and sessions start fresh.
 Check `pulumi stack output active_database --stack test` against the hosted UI's `/api/health`.
 
+For DBeaver or psql, the TEST administrator login `cerulean-cloud-test-database` can
+read application data in `public`, `api`, and `api_private`. Before restoring the sample,
+provisioning grants the admin `USAGE` on `public` and sets default privileges for objects
+created by `cerulean_test_branch` in that database. The admin gets `USAGE` on new schemas
+and `SELECT` on tables, views, and sequences. These grants apply to newly provisioned
+TEST databases only.
+
 During Alembic upgrades, the TEST administrator grants `cerulean_test_branch` permission
 to create schemas in the new database and revokes it before validation, even on failure.
 TiPG uses the same login for v1 and v2. Its allowlist publishes the seven v2 views in

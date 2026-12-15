@@ -128,9 +128,11 @@ def history(database, postgresql, tmp_path, monkeypatch, request):
     if not postgresql.execute(
         "SELECT FROM pg_roles WHERE rolname='cerulean_snapshot_reader'"
     ).fetchall():
-        postgresql.execute(
-            "CREATE ROLE cerulean_snapshot_reader LOGIN; CREATE ROLE cerulean_test_branch LOGIN"
-        )
+        postgresql.execute("""
+            CREATE ROLE cerulean_snapshot_reader LOGIN;
+            CREATE ROLE cerulean_test_branch LOGIN;
+            CREATE ROLE "cerulean-cloud-test-database" LOGIN;
+        """)
     if getattr(request, "param", None) == "prod":
         postgresql.execute("""
             DROP TABLE source_natural;
@@ -318,6 +320,23 @@ def test_disposable_schema_permissions(
         assert not db.execute(
             "SELECT has_database_privilege(current_database(), 'CREATE')"
         ).fetchone()[0]
+    # The fixture provisions as a superuser. Reproduce the actual TEST owner's access.
+    postgresql.execute(
+        f'ALTER DATABASE {BRANCH} OWNER TO "cerulean-cloud-test-database"'
+    )
+    with psycopg.connect(**dict(database, dbname=BRANCH, user=deploy.TEST_ADMIN)) as db:
+        db.execute("SELECT * FROM api.source_associations LIMIT 1")
+        db.execute("SELECT * FROM api_private.candidates LIMIT 1")
+        db.execute("SELECT * FROM api_private.detection_version LIMIT 1")
+        db.execute("SELECT * FROM public.slick LIMIT 1")
+        assert db.execute("""
+            SELECT has_sequence_privilege(pg_get_serial_sequence('public.users', 'id'), 'SELECT'),
+                   has_sequence_privilege(pg_get_serial_sequence('public.users', 'id'), 'USAGE, UPDATE'),
+                   has_table_privilege('public.slick', 'INSERT, UPDATE, DELETE, TRUNCATE'),
+                   has_table_privilege('api_private.detection_version', 'INSERT, UPDATE, DELETE, TRUNCATE'),
+                   has_schema_privilege('api', 'CREATE'),
+                   has_function_privilege('api_private.touch_detection()', 'EXECUTE')
+        """).fetchone() == (True, False, False, False, False, False)
     deploy.drop_idle(postgresql, BRANCH)
 
     # Simulate a failed migration with a connection delaying database cleanup.
@@ -345,7 +364,7 @@ def test_disposable_rollouts(database, postgresql, published_sample):
     archive, _, blob = published_sample
     admin = postgresql
     admin.execute("CREATE ROLE legacy_owner")
-    admin.execute('CREATE ROLE "cerulean-cloud-test-database" IN ROLE legacy_owner')
+    admin.execute('GRANT legacy_owner TO "cerulean-cloud-test-database"')
     admin.execute('CREATE DATABASE "cerulean-cloud-test-database" OWNER legacy_owner')
     legacy = dict(
         type="gcp:sql/database:Database",
@@ -370,7 +389,7 @@ def test_disposable_rollouts(database, postgresql, published_sample):
     assert deploy.TEST_ADMIN not in databases()
     admin.execute("RESET ROLE")
     admin.execute(f"ALTER DATABASE {BRANCH} OWNER TO CURRENT_USER")
-    admin.execute('DROP ROLE "cerulean-cloud-test-database", legacy_owner')
+    admin.execute("DROP ROLE legacy_owner")
 
     deploy.pulumi.return_value = TILER
     with psycopg.connect(**dict(database, dbname=BRANCH), autocommit=True) as old:
