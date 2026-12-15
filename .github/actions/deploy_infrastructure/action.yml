@@ -19,9 +19,6 @@ inputs:
     description: |-
       The passphrahse to encrypt secrets in the Pulumi stack
     required: true
-  test-branch-password:
-    description: Login for isolated TEST databases only
-    default: ''
   infer-gpus:
     description: Max L4 inference instances. Use 0 for CPU inference.
     default: '0'
@@ -55,6 +52,18 @@ runs:
         workload_identity_provider: "projects/734798842681/locations/global/workloadIdentityPools/my-pool/providers/gh-provider"
         service_account: "git-cerulean-cloud@cerulean-338116.iam.gserviceaccount.com"
 
+    - name: Read isolated TEST login from Secret Manager
+      if: inputs.environment == 'test'
+      id: branch-login
+      shell: bash
+      run: |
+        set -euo pipefail
+        password=$(gcloud secrets versions access latest --project=cerulean-338116 --secret="$TEST_BRANCH_DB_SECRET" |
+          jq -Rser 'capture("\\Acerulean_test_branch:(?<password>[A-Za-z0-9_-]{32,128})\\z").password') ||
+          { echo "::error::Missing or invalid isolated TEST login"; exit 1; }
+        echo "::add-mask::$password"
+        echo "password=$password" >> "$GITHUB_OUTPUT"
+
     - name: Configure AWS credentials
       uses: aws-actions/configure-aws-credentials@v4
       with:
@@ -83,18 +92,18 @@ runs:
         stack-name: ${{ inputs.environment }}
 
     - name: Connect to existing TEST instance
-      if: inputs.environment == 'test' && env.TEST_BRANCH_DATABASE != ''
+      if: inputs.environment == 'test'
       uses: ./.github/actions/branch_db_tools
       with: {operation: isolate}
       env:
         PULUMI_CONFIG_PASSPHRASE: ${{ inputs.pulumi-stack-passphrase }}
 
     - name: Restore, migrate and validate isolated TEST before switching services
-      if: inputs.environment == 'test' && env.TEST_BRANCH_DATABASE != ''
+      if: inputs.environment == 'test'
       shell: bash
       env:
         PULUMI_CONFIG_PASSPHRASE: ${{ inputs.pulumi-stack-passphrase }}
-        TEST_BRANCH_PASSWORD: ${{ inputs.test-branch-password }}
+        TEST_BRANCH_PASSWORD: ${{ steps.branch-login.outputs.password }}
       run: python -m scripts.branch_db.deploy isolate
 
     # Copy shared database_client.py files
@@ -114,7 +123,7 @@ runs:
       env:
         PULUMI_CONFIG_PASSPHRASE: ${{ inputs.pulumi-stack-passphrase }}
         MODEL: ${{ steps.pulumi-images.outputs.model }}
-        TEST_BRANCH_PASSWORD: ${{ inputs.test-branch-password }}
+        TEST_BRANCH_PASSWORD: ${{ steps.branch-login.outputs.password }}
       with:
         pulumi-version: ${{ inputs.pulumi-version }}
         command: up
@@ -124,13 +133,13 @@ runs:
         comment-on-summary: true
 
     - name: Start Google Cloud SQL Proxy
-      if: env.TEST_BRANCH_DATABASE == ''
+      if: inputs.environment != 'test'
       uses: wagnerpereira/gce-cloudsql-proxy-action@v2
       with:
         instance: ${{ steps.pulumi.outputs.database_instance_name }}
 
     - name: Run database migrations
-      if: env.TEST_BRANCH_DATABASE == ''
+      if: inputs.environment != 'test'
       shell: bash
       env:
         DB_URL: ${{ steps.pulumi.outputs.database_url_alembic }}
@@ -201,12 +210,28 @@ runs:
         diff = ids ^ {f"public.{t}" for t in STAFF_TABLES}
         sys.exit(f"Unexpected staff catalog: {diff}" if diff else 0)'
 
+    - name: Route and verify the TEST UI
+      if: inputs.environment == 'test'
+      shell: bash
+      env:
+        CLOUDSDK_CORE_PROJECT: cerulean-338116
+        DATABASE: ${{ steps.pulumi.outputs.active_database }}
+      run: |
+        set -euo pipefail
+        [[ "$DATABASE" == "${TEST_BRANCH_DATABASE:?}" ]] || { echo "Unexpected TEST database"; exit 1; }
+        revision=$(gcloud run services update cerulean-ui-test --region=us-east4 --quiet \
+          --update-env-vars="DB_NAME=$DATABASE,DB_SECRET_NAME=$TEST_BRANCH_DB_SECRET,TEST_DB_ROUTE=${GITHUB_RUN_ID}_${GITHUB_RUN_ATTEMPT}" \
+          --format='json(status)' |
+          jq -er '.status | .latestCreatedRevisionName as $r | select(.latestReadyRevisionName == $r)
+            | .traffic[] | select(.revisionName == $r and .percent == 100) | $r')
+        curl -fsS --max-time 30 https://test.cerulean.skytruth.org/api/health |
+          jq -se --arg rev "${revision:?}" --arg db "$DATABASE" \
+            '.[0] | (.status == "ok" and .revision == $rev and .database == $db) or error("TEST UI routing mismatch")'
+
     - name: Retire previously served TEST databases after successful rollout
-      if: inputs.environment == 'test' && env.TEST_SNAPSHOT_BUCKET != ''
+      if: inputs.environment == 'test'
       shell: bash
       env:
         PULUMI_CONFIG_PASSPHRASE: ${{ inputs.pulumi-stack-passphrase }}
         TEST_INSTANCE: ${{ steps.pulumi.outputs.database_instance_name }}
-      run: |
-        pip install 'psycopg[binary]>=3,<4'
-        python -m scripts.branch_db.deploy retire
+      run: python -m scripts.branch_db.deploy retire

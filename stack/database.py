@@ -72,28 +72,31 @@ users = gcp.sql.User(
     instance=instance.name,
     password=password,
 )
-database = gcp.sql.Database(
-    db_name,
-    instance=instance.name,
-    name=db_name,
-    opts=pulumi.ResourceOptions(depends_on=[users]),
-)
-
-# Change only the connection strings, never the managed resources above.
-branch_database = os.environ.get("TEST_BRANCH_DATABASE")
-if branch_database:
-    secret = os.environ["TEST_BRANCH_PASSWORD"]
-    check_target(pulumi.get_stack(), branch_database, secret)
+if pulumi.get_stack() == "test":
+    # PR previews have neither a restored database nor the restricted login.
+    if pulumi.runtime.is_dry_run():
+        selected_database = secret = pulumi.UNKNOWN
+    else:
+        selected_database = os.environ["TEST_BRANCH_DATABASE"]
+        secret = os.environ["TEST_BRANCH_PASSWORD"]
+        check_target(pulumi.get_stack(), selected_database, secret)
     password = pulumi.Output.secret(secret)
-
-selected_database = branch_database or db_name
-credentials = pulumi.Output.concat(
-    BRANCH_ROLE if branch_database else db_name, ":", password
-)
+    credentials = pulumi.Output.concat(BRANCH_ROLE, ":", password)
+else:
+    database = gcp.sql.Database(
+        db_name,
+        instance=instance.name,
+        name=db_name,
+        opts=pulumi.ResourceOptions(depends_on=[users]),
+    )
+    selected_database = db_name
+    credentials = pulumi.Output.concat(db_name, ":", password)
 
 
 def dry_run(key):
-    return "True" if branch_database else pulumi.Config("cerulean-cloud").require(key)
+    if pulumi.get_stack() == "test" and key != "dryrun_asa":
+        return "True"
+    return pulumi.Config("cerulean-cloud").require(key)
 
 
 sql_instance_url_with_asyncpg = pulumi.Output.concat(

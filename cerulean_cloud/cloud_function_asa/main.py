@@ -23,7 +23,7 @@ from google.auth import compute_engine
 from google.cloud import bigquery, bigquery_storage, storage
 from google.oauth2 import id_token
 from google.oauth2.service_account import Credentials
-from queuer import add_to_asa_queue
+from queuer import add_to_asa_queue, task_database_suffix
 from shapely import wkb
 from sqlalchemy import case, func, or_, select, update
 from utils import constants as c
@@ -624,6 +624,13 @@ def main(request):
         abort(
             400, description="Batch runs need the Scheduler token, scenes the API key"
         )
+    if suffix := task_database_suffix():
+        # Direct calls have no task name. Acknowledge stale tasks without touching SQL.
+        task = request.headers.get("X-CloudTasks-TaskName")
+        if task and not task.endswith(suffix):
+            return "Skipped obsolete TEST task"
+        if os.getenv("ASA_IS_DRY_RUN", "").lower() == "true":
+            return "Success!"
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     try:
