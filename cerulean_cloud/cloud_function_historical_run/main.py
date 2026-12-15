@@ -82,6 +82,10 @@ async def add_trigger_row(n_scenes=1, n_filtered_scenes=1, logs_url=""):
     """get a row"""
     conn = await asyncpg.connect(os.getenv("DB_URL"))
     try:
+        if os.getenv("TEST_DB_ROUTE"):
+            from cerulean_cloud.db_route import check_test_route
+
+            await check_test_route(conn)
         return await conn.fetchrow(
             """
             INSERT INTO trigger(scene_count, filtered_scene_count, trigger_logs, trigger_type)
@@ -111,6 +115,10 @@ async def get_processed_scene_ids(scene_ids):
                 raise
             await asyncio.sleep(2**attempt)
     try:
+        if os.getenv("TEST_DB_ROUTE"):
+            from cerulean_cloud.db_route import check_test_route
+
+            await check_test_route(conn)
         rows = await conn.fetch(
             """
             SELECT s.scene_id

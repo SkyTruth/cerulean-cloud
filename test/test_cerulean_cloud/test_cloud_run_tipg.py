@@ -39,6 +39,11 @@ async def test_catalog_uses_allowlists(postgresql, monkeypatch):
     from cerulean_cloud.cloud_run_tipg import handler
 
     handler = importlib.reload(handler)
+    postgresql.execute(
+        f"ALTER DATABASE \"{postgresql.info.dbname}\" SET cerulean.test_route TO '1_1'"
+    )
+    postgresql.commit()
+    monkeypatch.setenv("TEST_DB_ROUTE", "1_1")
     async with handler.lifespan(handler.app):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=handler.app), base_url="http://test"
@@ -49,6 +54,10 @@ async def test_catalog_uses_allowlists(postgresql, monkeypatch):
             ]
             response = await client.get("/collections/public.new_private_table/items")
             assert response.status_code == 404
+        monkeypatch.setenv("TEST_DB_ROUTE", "2_1")
+        with pytest.raises(RuntimeError, match="Obsolete TEST"):
+            async with handler.app.state.pool.acquire():
+                pytest.fail("old TiPG revision acquired the new deployment")
 
 
 @pytest.mark.asyncio

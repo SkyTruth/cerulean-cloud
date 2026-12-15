@@ -8,7 +8,6 @@ import json
 import os
 import random
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlsplit
 from uuid import uuid4
 
 from google.api_core.exceptions import AlreadyExists
@@ -18,9 +17,8 @@ from google.protobuf import timestamp_pb2
 
 
 def task_database_suffix():
-    # The orchestrator uses a Cloud SQL socket and the batch uses a private IP.
-    database = urlsplit(os.getenv("DB_URL", "")).path.removeprefix("/")
-    return f"-{database}" if database.startswith("ceru_test_") else ""
+    route = os.getenv("TEST_DB_ROUTE")
+    return f"-ceru_test_{route}" if route else ""
 
 
 def _canonical_run_flags(run_flags):

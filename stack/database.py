@@ -4,7 +4,7 @@ import os
 
 import pulumi
 import pulumi_gcp as gcp
-from branch_database import BRANCH_ROLE, check_target
+from branch_database import BRANCH_ROLE, LIVE, ROUTE, check_password
 from utils import construct_name
 
 # See versions at https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/sql_database_instance#database_version
@@ -72,14 +72,19 @@ users = gcp.sql.User(
     instance=instance.name,
     password=password,
 )
+route_env = {}
 if pulumi.get_stack() == "test":
+    selected_database = LIVE
     # PR previews have neither a restored database nor the restricted login.
     if pulumi.runtime.is_dry_run():
-        selected_database = secret = pulumi.UNKNOWN
+        test_route = secret = pulumi.UNKNOWN
     else:
-        selected_database = os.environ["TEST_BRANCH_DATABASE"]
+        test_route = os.environ["TEST_DB_ROUTE"]
         secret = os.environ["TEST_BRANCH_PASSWORD"]
-        check_target(pulumi.get_stack(), selected_database, secret)
+        check_password(secret)
+        if not ROUTE.fullmatch(test_route):
+            raise ValueError("Invalid TEST deployment")
+    route_env = {"TEST_DB_ROUTE": test_route}
     password = pulumi.Output.secret(secret)
     credentials = pulumi.Output.concat(BRANCH_ROLE, ":", password)
 else:
