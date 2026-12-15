@@ -35,11 +35,13 @@ jobs:
       - run: python -m scripts.branch_db.deploy expire
 
   staging:
+    name: STAGING maintenance (${{ inputs.operation }})
     if: >-
       github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' &&
       contains(fromJSON('["promote","discard","remove-retired"]'), inputs.operation)
+    # GitHub reserves job concurrency before environment review. Take the shared
+    # deploy lock in the database only after approval and the main/attempt checks.
     environment: staging-refresh
-    concurrency: staging
     runs-on: ubuntu-latest
     timeout-minutes: 350
     env:
@@ -60,6 +62,7 @@ jobs:
       - run: python -m scripts.branch_db.deploy "$OPERATION"
         env:
           OPERATION: ${{ inputs.operation }}
+          GH_TOKEN: ${{ github.token }}
           STAGING_REFRESH_PASSWORD: ${{ secrets.STAGING_REFRESH_PASSWORD }}
           STAGING_REFRESH_TITILER_URL: ${{ vars.STAGING_REFRESH_TITILER_URL }}
           STAGING_REFRESH_TITILER_KEY: ${{ inputs.operation == 'promote' && secrets.STAGING_REFRESH_TITILER_KEY || '' }}

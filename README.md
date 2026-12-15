@@ -337,9 +337,15 @@ Set the environment variable `STAGING_REFRESH_TITILER_URL` to the exact output o
 `pulumi stack output titiler_sentinel_url --stack staging`. Store the STAGING tiler's
 key as the environment secret `STAGING_REFRESH_TITILER_KEY`. Only promotion uses this
 key. Use a fresh dispatch on current main for each operation, including retries.
-Maintenance and **Deploy [STAGING]** share a queue. A new job can replace a pending
-job. Before dispatching maintenance, let queued and running STAGING deploys finish.
-Afterwards, verify the latest main commit deployed successfully.
+
+Waiting for `staging-refresh` approval leaves **Deploy [STAGING]** free to run.
+After approval, maintenance and deploys take turns using the `staging-deploy`
+PostgreSQL advisory lock on `postgres`. If a deploy is running, maintenance waits
+and checks the approved commit against main again after acquiring the lock. If
+main has advanced, dispatch a fresh request. Each job holds the lock through
+verification and releases it when its database session closes. STAGING deploys
+require the existing Cloud SQL instance and its Pulumi stack output before
+rollout. Verify the latest main commit deployed successfully after maintenance.
 
 1. **Prepare privately.** Use the reviewed main checkout, temporary PROD reader, schema
    approval and local proxy on port 5433 described above. Start a second Cloud SQL Auth

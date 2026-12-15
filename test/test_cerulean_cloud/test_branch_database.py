@@ -10,6 +10,7 @@ from unittest.mock import Mock
 import httpx
 import psycopg
 import pytest
+import yaml
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -356,6 +357,15 @@ def test_disposable_rollouts(database, postgresql, published_sample):
         assert new.execute("SELECT to_regclass('test_only')").fetchone() == (None,)
         assert snapshot.revision(new.cursor()) == "feature"
     admin.execute(f"DROP DATABASE {name}")
+
+
+def test_staging_approval_does_not_reserve_deployment_queue():
+    workflow = Path(".github/workflows/database_maintenance.yml")
+    maintenance = yaml.safe_load(workflow.read_text())
+    staging = maintenance["jobs"]["staging"]
+    assert staging["environment"] == "staging-refresh"
+    assert "concurrency" not in maintenance
+    assert "concurrency" not in staging
 
 
 @pytest.mark.parametrize(

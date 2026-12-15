@@ -8,9 +8,10 @@ runs:
   using: composite
   steps:
     - uses: actions/setup-python@v5
-      if: inputs.operation != 'isolate'
+      if: inputs.operation != 'isolate' && inputs.operation != 'deploy-staging'
       with: {python-version: '3.11'}
     - shell: bash
+      if: inputs.operation != 'deploy-staging'
       run: |
         set -euo pipefail
         pip install 'psycopg[binary]>=3,<4' google-cloud-storage
@@ -36,12 +37,16 @@ runs:
           isolate|expire)
             stack=test port=5433
             instance="$(pulumi stack output database_instance_name --stack test)" ;;
+          deploy-staging)
+            stack=staging port=5432
+            instance="$(pulumi stack output database_instance_name --stack staging)" ;;
           promote|discard|remove-retired)
             stack=staging port=5434
             instance="$STAGING_REFRESH_INSTANCE" ;;
           *) exit 1 ;;
         esac
         [[ "$instance" =~ ^cerulean-338116:europe-west1:cerulean-cloud-${stack}-database-instance-[a-z0-9-]+$ ]]
+        if [[ "$OPERATION" == deploy-staging ]]; then echo "STAGING_INSTANCE=$instance" >> "$GITHUB_ENV"; fi
         docker run -d --rm --network host --user "$(id -u):$(id -g)" \
           -v "$GOOGLE_APPLICATION_CREDENTIALS:/adc.json:ro" \
           gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.28.2 \

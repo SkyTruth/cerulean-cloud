@@ -80,6 +80,31 @@ runs:
       run: |
         pip install -r requirements-pulumi.txt
 
+    - name: Install Pulumi to read the existing STAGING instance
+      if: inputs.environment == 'staging'
+      uses: pulumi/actions@v5
+      with:
+        pulumi-version: ${{ inputs.pulumi-version }}
+
+    - name: Connect to the STAGING maintenance database
+      if: inputs.environment == 'staging'
+      uses: ./.github/actions/branch_db_tools
+      with: {operation: deploy-staging}
+      env:
+        PULUMI_CONFIG_PASSPHRASE: ${{ inputs.pulumi-stack-passphrase }}
+
+    - name: Wait for approved STAGING maintenance and reserve STAGING
+      if: inputs.environment == 'staging'
+      shell: bash
+      env:
+        PULUMI_CONFIG_PASSPHRASE: ${{ inputs.pulumi-stack-passphrase }}
+        PGPORT: '5432'
+        PGUSER: cerulean-cloud-staging-database
+      run: |
+        set -euo pipefail
+        password="$(pulumi config get db:db-password --stack staging)"
+        PGPASSWORD="$password" bash scripts/branch_db/lock_staging_deploy.sh
+
     - name: Build Container Images
       uses: pulumi/actions@v5
       id: pulumi-images
@@ -117,6 +142,11 @@ runs:
         cp cerulean_cloud/centerlines.py  cerulean_cloud/cloud_function_asa/cerulean_cloud/centerlines.py
         cp cerulean_cloud/__init__.py cerulean_cloud/cloud_function_asa/cerulean_cloud/__init__.py
 
+    - name: Check STAGING lock before rollout
+      if: inputs.environment == 'staging'
+      shell: bash
+      run: kill -0 "${STAGING_LOCK_PID:?}"
+
     - name: Deploy Infrastructure
       uses: pulumi/actions@v5
       id: pulumi
@@ -133,7 +163,7 @@ runs:
         comment-on-summary: true
 
     - name: Start Google Cloud SQL Proxy
-      if: inputs.environment != 'test'
+      if: inputs.environment != 'test' && inputs.environment != 'staging'
       uses: wagnerpereira/gce-cloudsql-proxy-action@v2
       with:
         instance: ${{ steps.pulumi.outputs.database_instance_name }}
@@ -143,8 +173,16 @@ runs:
       shell: bash
       env:
         DB_URL: ${{ steps.pulumi.outputs.database_url_alembic }}
+        INSTANCE: ${{ steps.pulumi.outputs.database_instance_name }}
+        CERULEAN_ENV: ${{ inputs.environment }}
       run: |
-        pip install -r requirements.txt && alembic upgrade head
+        pip install -r requirements.txt
+        if [[ "$CERULEAN_ENV" == staging ]]; then
+          [[ "$INSTANCE" == "${STAGING_INSTANCE:?}" ]] ||
+            { echo "::error::STAGING instance changed during rollout"; exit 1; }
+          kill -0 "${STAGING_LOCK_PID:?}"
+        fi
+        alembic upgrade head
 
     - name: Enable L4 inference
       if: inputs.infer-gpus != '0'
@@ -235,3 +273,9 @@ runs:
         PULUMI_CONFIG_PASSPHRASE: ${{ inputs.pulumi-stack-passphrase }}
         TEST_INSTANCE: ${{ steps.pulumi.outputs.database_instance_name }}
       run: python -m scripts.branch_db.deploy retire
+
+    - name: Release STAGING
+      if: always() && inputs.environment == 'staging' && env.STAGING_LOCK_PID != ''
+      shell: bash
+      run: |
+        kill "$STAGING_LOCK_PID" || { echo "::error::Lost the STAGING database lock during deploy"; exit 1; }

@@ -216,6 +216,24 @@ def check_staging_tile(db, endpoint, key):
             raise ValueError("Blank STAGING imagery tile")
 
 
+def reserve_staging(conn):
+    """Wait for rollout, then check the approved revision again under the lock."""
+    print("Waiting for exclusive access to STAGING", flush=True)
+    conn.execute("SELECT pg_advisory_lock(hashtext('staging-deploy'))")
+    head = subprocess.check_output(
+        [
+            "gh",
+            "api",
+            f"repos/{os.environ['GITHUB_REPOSITORY']}/git/ref/heads/main",
+            "--jq",
+            ".object.sha",
+        ],
+        text=True,
+    ).strip()
+    if head != os.environ["GITHUB_SHA"]:
+        raise ValueError("Main changed. Dispatch fresh STAGING maintenance")
+
+
 def staging(
     conn, admin, action, schema=None, prod=None, approved=None, *, tiler_key=None
 ):
@@ -372,6 +390,8 @@ def run(action, work):
         )
         admin = local(5434, STAGING_LIVE, password)
         with connect(**admin, autocommit=True) as conn:
+            if action != "prepare":
+                reserve_staging(conn)
             return staging(
                 conn,
                 admin,
