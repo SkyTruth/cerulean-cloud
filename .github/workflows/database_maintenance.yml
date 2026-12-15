@@ -4,9 +4,16 @@ on:
     inputs:
       operation:
         type: choice
-        description: Expire idle TEST databases or manage a prepared STAGING copy
-        options: [expire, promote, discard, remove-retired]
+        description: Expire idle TEST databases or refresh STAGING
+        options: [expire, refresh]
         required: true
+      backup:
+        description: For refresh, exact approved PROD backup resource
+      resume_operation:
+        description: Only for a failed refresh, the exact restore operation to resume
+      recovery_confirmed:
+        type: boolean
+        description: For refresh, verified isolation, recovery point, capacity, client drain and exclusive restore window
   schedule:
     - cron: '31 4 * * *'
 
@@ -37,29 +44,32 @@ jobs:
   staging:
     if: >-
       github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' &&
-      contains(fromJSON('["promote","discard","remove-retired"]'), inputs.operation)
+      inputs.operation == 'refresh'
     environment: staging-refresh
     concurrency: staging
     runs-on: ubuntu-latest
     timeout-minutes: 350
     env:
       STAGING_REFRESH_INSTANCE: ${{ vars.STAGING_REFRESH_INSTANCE }}
+      RESTORE_ACCOUNT: ${{ vars.STAGING_RESTORE_ACCOUNT }}
     steps:
       - uses: actions/checkout@v4
         with: {ref: main, persist-credentials: false}
       - run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA" && test "$GITHUB_RUN_ATTEMPT" = 1
+      - run: test -n "$RESTORE_ACCOUNT" && test -n "$VERIFIED" && test "$VERIFIED" = "$STAGING_REFRESH_INSTANCE"
+        env:
+          VERIFIED: ${{ vars.STAGING_RESTORE_VERIFIED }}
       - uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ vars.STAGING_REFRESH_WIF_PROVIDER }}
-          service_account: ${{ vars.STAGING_REFRESH_SERVICE_ACCOUNT }}
+          service_account: ${{ env.RESTORE_ACCOUNT }}
       - uses: ./.github/actions/branch_db_tools
-        with:
-          operation: ${{ inputs.operation }}
-      - if: inputs.operation == 'promote'
-        run: python -m pip install mercantile Pillow
-      - run: python -m scripts.branch_db.deploy "$OPERATION"
+        with: {operation: refresh}
+      - run: python -m scripts.branch_db.restore refresh
         env:
-          OPERATION: ${{ inputs.operation }}
+          BACKUP: ${{ inputs.backup }}
+          RESUME_OPERATION: ${{ inputs.resume_operation }}
+          APPROVED_SCHEMA_SHA256: ${{ vars.APPROVED_SCHEMA_SHA256 }}
+          RECOVERY_CONFIRMED: ${{ inputs.recovery_confirmed }}
           STAGING_REFRESH_PASSWORD: ${{ secrets.STAGING_REFRESH_PASSWORD }}
           STAGING_REFRESH_TITILER_URL: ${{ vars.STAGING_REFRESH_TITILER_URL }}
-          STAGING_REFRESH_TITILER_KEY: ${{ inputs.operation == 'promote' && secrets.STAGING_REFRESH_TITILER_KEY || '' }}

@@ -338,98 +338,50 @@ to accounts and sessions. Disable the login after use, including on failure.
 
 </details>
 
-**STAGING refresh.** First restrict access to the old raw copy and backups, review access logs
-and rotate any exposed credentials. Main pushes still migrate live STAGING. Use **Database
-maintenance** on protected main with a separate, reviewer-gated `staging-refresh` environment.
-Set its variables `STAGING_REFRESH_INSTANCE` (STAGING connection name),
-`STAGING_REFRESH_WIF_PROVIDER` and `STAGING_REFRESH_SERVICE_ACCOUNT`. Restrict this identity
-to that environment and workflow on main, with Cloud SQL Client only on STAGING. Set the
-STAGING owner's `STAGING_REFRESH_PASSWORD` there. Verify CREATEDB, PostGIS and rename rights.
-Set the environment variable `STAGING_REFRESH_TITILER_URL` to the exact output of
-`pulumi stack output titiler_sentinel_url --stack staging`. Store the STAGING tiler's
-key as the environment secret `STAGING_REFRESH_TITILER_KEY`. Only promotion uses this
-key. Use a fresh dispatch on current main for each operation, including retries.
-Maintenance and **Deploy [STAGING]** share a queue. A new job can replace a pending
-job. Before dispatching maintenance, let queued and running STAGING deploys finish.
-Afterwards, verify the latest main commit deployed successfully.
+**Automatic sanitization after a Console restore** (disabled by default).
+Dispatch **Database maintenance → refresh** on reviewed main with the exact PROD backup
+(`projects/cerulean-338116/backups/UID`). The reviewer confirms the source, capacity,
+recovery point, isolation, drained clients and exclusive restore window. After approval,
+wait for **Waiting for Console restore** and restore that backup to the printed STAGING
+instance in Console. The job waits up to two hours for a successful restore and matching
+audit records. A restore outside the waiting job starts nothing.
 
-1. **Prepare privately.** Use the reviewed main checkout, temporary PROD reader, schema
-   approval and local proxy on port 5433 described above. Start a second Cloud SQL Auth
-   Proxy for the verified STAGING instance on `127.0.0.1:5434`. Run the following on the
-   maintainer machine and enter both passwords at the prompts.
+The job repairs copied logins, verifies the public schema and runs
+[the sanitizer](scripts/branch_db/sanitize_staging.sql). Cleanup, scene URL replacement
+and a receipt commit together. After checking the receipt, data and URLs, the job renames
+the database and sets the STAGING password together. An imagery outage cannot block it.
 
-   ```sh
-   STAGING_REFRESH_TITILER_URL="$(pulumi stack output titiler_sentinel_url --stack staging)" \
-     STAGING_REFRESH_INSTANCE=staging-connection-name APPROVED_SCHEMA_SHA256=reviewed-digest \
-     python -m scripts.branch_db.deploy prepare
-   ```
+STAGING keeps job history but redacts commands and removes request geometry and error
+text. Verified, unbanned staff keep their existing roles. Other retained accounts get
+`user`. Staff profiles are cleared, so sign-in may require onboarding again.
 
-   This streams all runs, sources and public reference AOIs, including unlinked rows, into
-   one private STAGING candidate. The staff and privacy rules above still apply.
-   STAGING preserves every trigger's original type and log, including PROD log links.
-   The staff TiPG API exposes this table. Review staff access before promotion.
-   TEST replaces types with `snapshot` and redacts trigger logs. Both environments
-   redact inference run logs.
-   Prefer an approved replica off peak. Budget for the long read, both databases, WAL and indexes.
-   Preparation builds tile URLs from scene IDs using the STAGING endpoint during the copy.
-   Stop both proxies and disable the PROD login even on failure. Review counts and grants.
-   **discard** deletes a marked, unpromoted candidate.
-2. Before **promote**, deploy main and schedule downtime. Pause STAGING schedulers, scene intake
-   and the orchestrator, historical and ASA task queues. Let workers finish. Record scaling and
-   [scale to zero](https://docs.cloud.google.com/run/docs/configuring/services/manual-scaling)
-   both STAGING TiPG services and the orchestrator. Stop tagged traffic, close UI pools and
-   disconnect SQL clients. From `postgres`, record the live database OID from `pg_database`
-   for recovery and check `pg_stat_activity`. Promotion ignores autovacuum workers but
-   refuses other sessions on either database. Drain and retry without forcing disconnects.
-3. Promotion checks all scene URLs against the configured endpoint, upgrades and validates
-   the candidate, and fetches and decodes a tile for an active slick. It swaps the names
-   atomically and repeats the tile check against the new live database. If the check fails
-   after the swap, the new database is already live. Keep intake paused, retain the offline
-   predecessor and investigate before resuming. STAGING-only writes, login sessions and
-   extra grants do not transfer. Restore required grants and scaling.
-   Sign in again and check staff admin access, HITL history, public queries and disabled alerts
-   before resuming queues and intake. Keep the predecessor offline until sign-off.
-   **remove-retired** deletes only that marked copy. Review retained backups separately.
-   A third copy is blocked.
+**Before enabling**, rehearse on disposable Cloud SQL with synthetic data.
 
-<details>
-<summary>Manual recovery after a committed STAGING swap</summary>
+- Prove independent access controls keep raw data and backups inaccessible throughout
+  restore, including to direct clients with copied passwords. The PROD database name
+  keeps ordinary STAGING clients out until publication. It cannot prevent direct access.
+  Only the named database is sanitized. Check other databases separately since roles
+  are shared. Keep outbound delivery suppressed. Verify staff and public access afterward.
+- Verify IAM database authentication and a STAGING-only recovery login that can manage
+  the copied owner, reader and postgres roles, change ownership and rename the database.
+  Unexpected logins stop the run. Verify operation and audit reads and deny access to
+  PROD and restore initiation. Confirm capacity against the selected backup.
+- Set repository variable `STAGING_REFRESH_INSTANCE` to the connection name for both
+  workflows. Allow the STAGING deploy identity to list operations and databases. Deploys
+  stop during restore and while the PROD-named copy exists.
+- Restrict the reviewer-protected `staging-refresh` environment to main. Set
+  `STAGING_REFRESH_WIF_PROVIDER`, `STAGING_RESTORE_ACCOUNT`, `STAGING_REFRESH_TITILER_URL`
+  (the STAGING `titiler_sentinel_url` output) and secret `STAGING_REFRESH_PASSWORD`.
+  Set `APPROVED_SCHEMA_SHA256` from TEST step 1 above using
+  `ddl_digest(sys.argv[1], skip_indexes=True)`. Standalone index changes need no
+  reapproval. Review new fields against the sanitizer before updating the digest.
+  Only after rehearsal set protected `STAGING_RESTORE_VERIFIED` to the connection name.
 
-Keep traffic and writes paused. Check the tiler and grants first. Restore the predecessor
-only if it is safe to serve, including its data, credentials and grants. Stop if writes
-have resumed or the old copy still contains unapproved PROD data. Keep deploys paused
-and connect as the STAGING owner to `postgres` on the verified STAGING instance.
-
-```sql
-BEGIN;
-SET LOCAL lock_timeout = '5s';
-SELECT pg_advisory_xact_lock(hashtext('staging-refresh'));
-SELECT datname, oid, pg_get_userbyid(datdba) AS owner, datallowconn,
-       shobj_description(oid, 'pg_database') AS marker
-FROM pg_database
-WHERE datname IN ('cerulean-cloud-staging-database', 'ceru_staging_retired', 'ceru_staging_candidate');
-```
-
-Expect exactly two databases owned by the STAGING login. Live must be enabled and
-unmarked. The retired copy must match the recorded OID, be offline and carry the
-`cerulean-staging-v1:offline` marker. On any mismatch or error, run `ROLLBACK;` and
-investigate. Otherwise, in the same session, swap them back and keep the failed copy offline.
-
-```sql
-ALTER DATABASE "cerulean-cloud-staging-database" ALLOW_CONNECTIONS false;
-ALTER DATABASE "cerulean-cloud-staging-database" RENAME TO ceru_staging_candidate;
-ALTER DATABASE ceru_staging_retired RENAME TO "cerulean-cloud-staging-database";
-ALTER DATABASE ceru_staging_candidate RENAME TO ceru_staging_retired;
-ALTER DATABASE "cerulean-cloud-staging-database" ALLOW_CONNECTIONS true;
-COMMENT ON DATABASE "cerulean-cloud-staging-database" IS NULL;
-COMMENT ON DATABASE ceru_staging_retired IS 'cerulean-staging-v1:offline';
-COMMIT;
-```
-
-Confirm the live OID matches the original. Repeat the access and imagery checks above
-before resuming traffic. Retain the failed copy until the investigation is complete.
-
-</details>
+On failure keep the copy isolated. Once login repair commits, a new approved dispatch
+with the original backup and exact `resume_operation` can resume that copy. The job
+checks the database marker and latest restore. A committed receipt skips cleanup.
+Without a matching marker, start a new approved restore or recover from the independent
+recovery point. Never rerun cleanup on a published database.
 
 We are using [alembic](https://alembic.sqlalchemy.org/en/latest/tutorial.html) to run migration in our database. You can create a new revision using:
 ```sh

@@ -164,6 +164,8 @@ jobs:
     runs-on: ubuntu-latest
     environment: staging
     concurrency: staging
+    env:
+      STAGING_REFRESH_INSTANCE: ${{ vars.STAGING_REFRESH_INSTANCE }}
     needs: [tests]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     steps:

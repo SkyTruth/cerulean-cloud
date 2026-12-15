@@ -52,6 +52,10 @@ runs:
         workload_identity_provider: "projects/734798842681/locations/global/workloadIdentityPools/my-pool/providers/gh-provider"
         service_account: "git-cerulean-cloud@cerulean-338116.iam.gserviceaccount.com"
 
+    - if: inputs.environment == 'staging' && env.STAGING_REFRESH_INSTANCE != ''
+      shell: bash
+      run: python -m scripts.branch_db.restore guard
+
     - name: Read isolated TEST login from Secret Manager
       if: inputs.environment == 'test'
       id: branch-login
