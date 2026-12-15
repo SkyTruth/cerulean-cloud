@@ -9,11 +9,12 @@ from geoalchemy2.shape import from_shape
 from shapely.affinity import translate
 from shapely.geometry import MultiPolygon, Polygon, base, box, shape
 from shapely.ops import unary_union
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, event, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 import cerulean_cloud.database_schema as db
+from cerulean_cloud.db_route import check_test_route
 
 
 class InstanceNotFoundError(Exception):
@@ -30,7 +31,7 @@ def get_engine(db_url: str = os.getenv("DB_URL")):
     # Ref: https://www.postgresql.org/docs/current/runtime-config-client.html#GUC-STATEMENT-TIMEOUT
     # Note: specifying a 1 minute timeout per statement, since each orchestrator
     # run may attempt to execute many statements
-    return create_async_engine(
+    engine = create_async_engine(
         db_url,
         echo=False,
         # connect_args={"options": f"-c statement_timeout={1000 * 60}"},
@@ -40,6 +41,13 @@ def get_engine(db_url: str = os.getenv("DB_URL")):
         pool_timeout=300,  # Default pool timeout
         pool_recycle=600,  # Default pool recycle
     )
+    if os.getenv("TEST_DB_ROUTE"):
+
+        @event.listens_for(engine.sync_engine, "connect")
+        def verify_route(connection, _record):
+            connection.run_async(check_test_route)
+
+    return engine
 
 
 async def get(sess, kls, error_if_absent=True, **kwargs):

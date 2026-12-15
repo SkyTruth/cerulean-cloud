@@ -212,7 +212,7 @@ cd . # where cloud_sql_proxy
 
 In order to connect in pgAdmin, you can take apart the connection string that you get from the pulumi output:
 ```sh
-postgresql://cerulean_test_branch:some_password@127.0.0.1:5432/ceru_test_123_1
+postgresql://cerulean_test_branch:some_password@127.0.0.1:5432/cerulean-cloud-test-database
 # postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${DATABASE_NAME}
 # HOST and PORT refer to the cloud sql proxy host (your localhost)
 ```
@@ -224,23 +224,58 @@ psql ${database_url_alembic}
 
 ### Migrations
 
-**TEST.** Before dispatching **Test and Deploy**, sync older branches with main.
-Workflows predating disposable TEST can recreate the shared database and retire the active one.
-Every dispatch and retry restores the approved sanitized PROD sample (up to 1,000 runs) into
-`ceru_test_<run_id>_<attempt>`, migrates to the branch head and validates before switching
-services. Editing or removing a deployed revision fails. Bookmarks and sessions start fresh.
-Check `pulumi stack output active_database --stack test` against the hosted UI's `/api/health`.
+**TEST connections.** After the first stable-name deployment, set DBeaver's
+**Database** to `cerulean-cloud-test-database` once. Keep the TEST instance, proxy
+and login. Save work before deploying. The switch disconnects clients and rolls
+back uncommitted transactions. Reconnect after the deployment finishes.
 
-The first rollout detaches the old shared database from Pulumi state while keeping its
-login and instance. Only after backend and UI checks pass does cleanup retire previous
-databases. Connected copies drain naturally. Daily cleanup retries drops and collects
-unfinished preparations after six hours. After a partial rollout, redeploy a known good
-branch to release protected copies.
+**Test and Deploy.** Sync older branches with main before dispatching. Older
+workflows can switch TEST back to a numbered database. Leave `rollback_test`
+blank for a fresh deployment. The job restores the approved sanitized PROD sample
+(up to 1,000 runs) into `cerulean-cloud-test-database-next`, migrates to the
+branch head and checks the data and views while the current database stays live.
+Editing or removing a deployed migration fails.
+
+After validation, the job pauses the hosted TEST UI, disconnects the TEST
+application and owner sessions, then swaps database names in one transaction.
+The previous database becomes `cerulean-cloud-test-database-last-deploy` with
+connections disabled. The first deployment adopts the protected numbered database
+selected by Pulumi. An unexpected owner, marker or remaining connection blocks the
+swap. Leave room for the live database, the candidate and the previous backup.
+
+Each deployment, including a rollback, gets a new `<run_id>_<attempt>` ID.
+Backend connections check this ID against the database before using it. The UI
+resumes with a fresh Redis and session namespace. Sign in again. After the TiPG
+and UI checks pass, cleanup removes superseded copies. Scheduled cleanup never
+deletes the live database or its last-deploy backup.
+
+**Verify or recover TEST.**
+
+- Check `pulumi stack output active_database --stack test` against the hosted
+  UI's `/api/health`. Compare `pulumi stack output test_db_route --stack test`
+  with the third field of the database comment in DBeaver.
+
+  ```sql
+  SELECT split_part(shobj_description(oid, 'pg_database'), ':', 3)
+  FROM pg_database WHERE datname = current_database();
+  ```
+- For a failed restore or migration, fix the branch and dispatch again. If a
+  rollout stops **after the swap**, the UI may stay paused until recovery.
+  A fresh deployment keeps the previous verified backup during the retry.
+- To restore the backup, open **Test and Deploy** on a trusted branch with the
+  corresponding code and Alembic head. Enter the rollback ID from the latest
+  switch's job summary in `rollback_test`. Use a new dispatch. The job rejects
+  reruns, stale IDs and mismatched revisions. It swaps the backup back into
+  service without migrating it and deploys the selected branch. Writes made
+  since the original switch stay with the displaced database.
+- If interrupted before the summary, connect to `postgres` on TEST and run
+  `SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = 'cerulean-cloud-test-database-last-deploy';`.
+  The backup comment is `cerulean-test-v2:backup:<rollback ID>:<Alembic head>`.
 
 TEST runs INFRA after inference and VESSEL/DARK on the daily schedule according to
-`dryrun_asa`. The manual queue cell reads `active_database` from the TEST Pulumi stack.
-TEST ASA task names end in `-<database>` so old tasks are skipped and a new deployment
-can process the same scene immediately.
+`dryrun_asa`. The manual queue cell reads `test_db_route` from the TEST stack.
+ASA task names end in `-ceru_test_<run_id>_<attempt>` so old tasks are skipped
+and a fresh deployment can process the same scene immediately.
 Alerts stay paused and scene relevancy stays in dry-run mode.
 
 **New columns.** In the migration, use `sa.Column("notes", sa.Text(), comment="needs-sanitization: true")`
@@ -267,15 +302,17 @@ in test mode.
 <summary>TEST setup and private manual refresh</summary>
 
 **Once.** Create `cerulean_test_branch` on the existing TEST instance with
-`LOGIN NOINHERIT NOCREATEDB NOCREATEROLE` and no memberships. TEST's owner
-needs access to `postgres`, CREATEDB and PostGIS. In Secret Manager in `cerulean-338116`, store
+`LOGIN NOINHERIT NOCREATEDB NOCREATEROLE` and no memberships. Both this login
+and the TEST owner need CONNECT on `postgres` to disconnect their own clients.
+The owner also needs CREATEDB and PostGIS. In Secret Manager in `cerulean-338116`, store
 `cerulean_test_branch:<password>` in `cerulean-ui-test-branch` without a trailing newline.
 Use the login's random 32–128 character password (letters, digits, `_`, `-`). Grant the
 deployment and TEST UI identities read access to this secret. Deploys read it once for restore
 and Pulumi. No GitHub password secret is required.
 
-**Hosted TEST UI.** The backend updates only `DB_NAME`, `DB_SECRET_NAME` and
-`TEST_DB_ROUTE` on `cerulean-ui-test`. The run ID and attempt scope Redis and sessions.
+**Hosted TEST UI.** Keep `cerulean-ui-test` on automatic scaling. The deployer
+must be able to pause and resume scaling and update `DB_NAME`, `DB_SECRET_NAME`
+and `TEST_DB_ROUTE` on this service. The run ID and attempt scope Redis and sessions.
 Independent UI image deploys preserve these settings. The backend checks that the new
 revision serves all traffic and `/api/health` reports that revision and database.
 

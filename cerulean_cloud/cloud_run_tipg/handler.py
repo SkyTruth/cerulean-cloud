@@ -11,6 +11,7 @@ Make sure to set in your environment:
 """
 
 import logging
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, List, Optional
@@ -37,6 +38,8 @@ from cerulean_cloud.cloud_run_tipg.agent_docs import (
     DocumentationCatalogMiddleware,
     router as agent_docs_router,
 )
+
+from cerulean_cloud.db_route import check_test_route
 
 settings = APISettings()
 db_settings = DatabaseSettings()
@@ -160,6 +163,7 @@ async def _initialize_db(app: FastAPI):
         app,
         settings=postgres_settings,
         schemas=db_settings.schemas,
+        setup=check_test_route if os.getenv("TEST_DB_ROUTE") else None,
     )
     await register_collection_catalog(app, db_settings=db_settings)
 

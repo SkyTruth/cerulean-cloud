@@ -171,6 +171,7 @@ def test_asa_task_deduplication_and_routing(asa_main, monkeypatch):
     monkeypatch.setenv(
         "DB_URL", "postgresql+asyncpg://host/cerulean-cloud-staging-database"
     )
+    monkeypatch.delenv("TEST_DB_ROUTE", raising=False)
     legacy = enqueue()
     assert legacy.name.startswith("asa-scene-") and "ceru_test_" not in legacy.name
     assert enqueue() is None
@@ -179,12 +180,14 @@ def test_asa_task_deduplication_and_routing(asa_main, monkeypatch):
     assert len(reserved_names) == 3
 
     monkeypatch.setenv(
-        "DB_URL", "postgresql+asyncpg://user:pw@/ceru_test_7_1?host=/cloudsql/instance"
+        "DB_URL",
+        "postgresql+asyncpg://user:pw@/cerulean-cloud-test-database?host=/cloudsql/instance",
     )
+    monkeypatch.setenv("TEST_DB_ROUTE", "7_1")
     old = enqueue()
     assert old.name == legacy.name + "-ceru_test_7_1"
     assert enqueue() is None
-    monkeypatch.setenv("DB_URL", "postgresql+asyncpg://user:pw@host:5432/ceru_test_7_2")
+    monkeypatch.setenv("TEST_DB_ROUTE", "7_2")
     current = enqueue()
     assert current.name == legacy.name + "-ceru_test_7_2"
 

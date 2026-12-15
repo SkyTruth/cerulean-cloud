@@ -11,7 +11,7 @@ import git
 import pulumi
 import pulumi_gcp as gcp
 import titiler_sentinel
-from database import dry_run, instance, sql_instance_url_with_asyncpg
+from database import dry_run, instance, route_env, sql_instance_url_with_asyncpg
 from utils import construct_name
 
 stack = pulumi.get_stack()
@@ -99,6 +99,12 @@ default = gcp.cloudrun.Service(
                 gcp.cloudrun.ServiceTemplateSpecContainerArgs(
                     image=cloud_run_images.cloud_run_orchestrator_image.name,
                     envs=[
+                        *[
+                            gcp.cloudrun.ServiceTemplateSpecContainerEnvArgs(
+                                name=name, value=value
+                            )
+                            for name, value in route_env.items()
+                        ],
                         gcp.cloudrun.ServiceTemplateSpecContainerEnvArgs(
                             name="UVICORN_PORT",
                             value="8080",

@@ -103,6 +103,7 @@ scheduler_service_account = serviceaccount.Account(
 )
 
 config_values = {
+    **database.route_env,
     "DB_URL": database.sql_instance_url_with_ip_asyncpg,
     "GIT_HASH": git_sha,
     "GIT_TAG": git_tag,
