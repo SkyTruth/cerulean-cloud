@@ -215,6 +215,7 @@ async def test_orchestrate_releases_each_tileset_before_fetching_the_next(
     db.get_db_model.return_value = database_schema.Model(
         type="FASTAIUNET", layers=["VV"], tile_width_px=512, zoom_level=9, scale=2
     )
+    db.get_slick_to_aoi_accessor_configs.return_value = []
     db.deactivate_stale_slicks_from_scene_id.return_value = 0
     monkeypatch.setattr(orchestrator_handler, "DatabaseClient", lambda _: db)
     monkeypatch.setattr(fixture_titiler_client, "get_bounds", mock_get_bounds)
@@ -433,11 +434,30 @@ async def test_orchestrator_keeps_inference_regions_compact(
         ),
         "deactivate_stale_slicks_from_scene_id": 0,
         "add_orchestrator": SimpleNamespace(id=1),
-        "add_slick": None,
+        "get_slick_to_aoi_accessor_configs": [{"short_name": "EEZ"}],
+        "add_slick": SimpleNamespace(id=1),
+        "insert_slick_to_aoi_from_dataframe": 0,
     }.items():
         setattr(db_client, method, AsyncMock(return_value=value))
     monkeypatch.setattr(orchestrator_handler, "DatabaseClient", lambda _: db_client)
 
+    db_client.session.flush = AsyncMock()
+
+    async def match_region(scene_bounds, scene_time, slicks):
+        west, _, east, _ = scene_bounds
+        assert 0 < east - west < 10
+        assert all(west <= geom.centroid.x <= east for geom in slicks.geometry)
+        return [{"EEZ": []} for _ in slicks.geometry]
+
+    accessor = SimpleNamespace(
+        short_name="EEZ",
+        dataset_version="test",
+        dataset_gs_uri=None,
+        matches_for_scene=AsyncMock(side_effect=match_region),
+    )
+    monkeypatch.setattr(
+        orchestrator_handler, "build_aoi_accessor", lambda *args, **kwargs: accessor
+    )
     clients = []
     inferred_tilesets = []
 
@@ -524,6 +544,7 @@ async def test_orchestrator_keeps_inference_regions_compact(
     )
 
     assert result.status == "Success"
+    assert accessor.matches_for_scene.await_count == expected_groups
     assert len(clients) == expected_groups
     assert len(inferred_tilesets) == expected_groups * 3
     assert model.postprocess_tileset.call_count == expected_groups * 3
