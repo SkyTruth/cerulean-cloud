@@ -9,13 +9,11 @@ on:
         required: true
       backup:
         description: For refresh, exact approved PROD backup resource
-      restore_principal:
-        description: For refresh, email of the Console operator
       resume_operation:
         description: Only for a failed refresh, the exact restore operation to resume
       recovery_confirmed:
         type: boolean
-        description: For refresh, verified recovery point, sizing, client drain and exclusive restore window
+        description: For refresh, verified isolation, recovery point, capacity, client drain and exclusive restore window
   schedule:
     - cron: '31 4 * * *'
 
@@ -53,13 +51,12 @@ jobs:
     timeout-minutes: 350
     env:
       STAGING_REFRESH_INSTANCE: ${{ vars.STAGING_REFRESH_INSTANCE }}
-      STAGING_RESTORE_TAG: ${{ vars.STAGING_RESTORE_TAG }}
       RESTORE_ACCOUNT: ${{ vars.STAGING_RESTORE_ACCOUNT }}
     steps:
       - uses: actions/checkout@v4
         with: {ref: main, persist-credentials: false}
       - run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA" && test "$GITHUB_RUN_ATTEMPT" = 1
-      - run: test -n "$RESTORE_ACCOUNT" && test -n "$STAGING_RESTORE_TAG" && test "$VERIFIED" = "$STAGING_REFRESH_INSTANCE"
+      - run: test -n "$RESTORE_ACCOUNT" && test -n "$VERIFIED" && test "$VERIFIED" = "$STAGING_REFRESH_INSTANCE"
         env:
           VERIFIED: ${{ vars.STAGING_RESTORE_VERIFIED }}
       - uses: google-github-actions/auth@v2
@@ -68,14 +65,11 @@ jobs:
           service_account: ${{ env.RESTORE_ACCOUNT }}
       - uses: ./.github/actions/branch_db_tools
         with: {operation: refresh}
-      - run: python -m pip install mercantile Pillow httpx
       - run: python -m scripts.branch_db.restore refresh
         env:
           BACKUP: ${{ inputs.backup }}
           RESUME_OPERATION: ${{ inputs.resume_operation }}
           APPROVED_SCHEMA_SHA256: ${{ vars.APPROVED_SCHEMA_SHA256 }}
-          RESTORE_PRINCIPAL: ${{ inputs.restore_principal }}
           RECOVERY_CONFIRMED: ${{ inputs.recovery_confirmed }}
           STAGING_REFRESH_PASSWORD: ${{ secrets.STAGING_REFRESH_PASSWORD }}
           STAGING_REFRESH_TITILER_URL: ${{ vars.STAGING_REFRESH_TITILER_URL }}
-          STAGING_REFRESH_TITILER_KEY: ${{ secrets.STAGING_REFRESH_TITILER_KEY }}

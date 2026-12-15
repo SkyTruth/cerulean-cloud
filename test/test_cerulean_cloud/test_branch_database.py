@@ -2,7 +2,6 @@
 
 import shutil
 from datetime import datetime, timezone
-from io import BytesIO
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -12,7 +11,6 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from PIL import Image
 
 from scripts.branch_db import deploy, restore, snapshot
 from stack import branch_database
@@ -471,28 +469,23 @@ def console(monkeypatch):
     target = f"{restore.PROJECT}:{restore.REGION}:{instance}"
     account = "recovery@cerulean-338116.iam.gserviceaccount.com"
     backup = "projects/cerulean-338116/backups/approved"
-    principal = "operator@example.com"
-    tag = "tagValues/42"
     for key, value in dict(
         STAGING_REFRESH_INSTANCE=target,
-        STAGING_RESTORE_TAG=tag,
         RESTORE_ACCOUNT=account,
         APPROVED_SCHEMA_SHA256="f" * 64,
         RESUME_OPERATION="",
         BACKUP=backup,
-        RESTORE_PRINCIPAL=principal,
         RECOVERY_CONFIRMED="true",
         STAGING_REFRESH_TITILER_URL=STAGING_TILER,
-        STAGING_REFRESH_TITILER_KEY="test",
         STAGING_REFRESH_PASSWORD="new-password",
     ).items():
         monkeypatch.setenv(key, value)
     now = "2026-12-14T12:00:00Z"
     clock = Mock()
-    clock.time.return_value = restore.timestamp(now)
+    clock.time.return_value = datetime.fromisoformat(now).timestamp()
 
     def sleep(seconds):
-        clock.time.return_value += 7201 if seconds == 30 else 0
+        clock.time.return_value += 7201
 
     clock.sleep.side_effect = sleep
     monkeypatch.setattr(restore, "time", clock)
@@ -501,7 +494,6 @@ def console(monkeypatch):
         timestamp=now,
         operation=dict(id="op", first=True),
         protoPayload={
-            "authenticationInfo": {"principalEmail": principal},
             "request": {"body": {"backup": backup}},
         },
     )
@@ -514,75 +506,56 @@ def console(monkeypatch):
         status="DONE",
         insertTime=now,
     )
-    bindings = []
-    permissions = "connect executeSql executeSqlReadOnly export clone".split()
-    rule = dict(
-        deniedPrincipals=["principalSet://goog/public:all"],
-        exceptionPrincipals=[
-            f"principal://iam.googleapis.com/projects/-/serviceAccounts/{account}"
-        ],
-        denialCondition=dict(
-            expression="resource.matchTagId('tagKeys/1', 'tagValues/42')"
-        ),
-        deniedPermissions=[
-            f"cloudsql.googleapis.com/instances.{p}" for p in permissions
-        ],
-    )
-    settings = dict(
-        tier="db-custom-32-49152",
-        connectorEnforcement="REQUIRED",
-        databaseFlags=[dict(name="cloudsql.iam_authentication", value="on")],
-    )
     responses = {
-        "iam policies get": {"rules": [{"denyRule": rule}]},
-        "resource-manager tags values describe": {"parent": "tagKeys/1"},
         "sql instances describe": dict(
             connectionName=target,
             state="RUNNABLE",
-            databaseVersion="POSTGRES_18",
-            settings=settings,
+            settings=dict(
+                tier="db-custom-4-15360",
+                databaseFlags=[dict(name="cloudsql.iam_authentication", value="on")],
+            ),
         ),
         "sql operations list": [op],
+        "sql databases list": [{"name": restore.SOURCE}],
+        "logging read": logs,
     }
-
-    def gcloud(command, *args):
-        if command == "resource-manager tags bindings":
-            if args[0] == "create":
-                bindings.append({"tagValue": tag})
-            if args[0] == "delete":
-                if responses.pop("interrupted", False):
-                    raise SystemExit
-                bindings.pop()
-            return bindings
-        if command == "logging read":
-            assert bindings and instance in args[0]
-            return logs
-        return responses[command]
-
-    monkeypatch.setattr(restore, "gcloud", gcloud)
-    return logs, responses
+    monkeypatch.setattr(restore, "gcloud", lambda command, *args: responses[command])
+    return responses
 
 
-def test_restore_requires_isolation(console):
-    _, responses = console
-    responses["iam policies get"]["rules"][0]["denyRule"]["deniedPermissions"] = []
-    with pytest.raises(restore.Blocked, match="access barrier"):
-        restore.main("refresh")
+def test_restore_guard(console):
+    with pytest.raises(restore.Blocked, match="unpublished"):
+        restore.main("guard")
+    console["sql databases list"] = [{"name": deploy.STAGING_LIVE}]
     restore.main("guard")
+    console["sql operations list"][0]["status"] = "RUNNING"
+    with pytest.raises(restore.Blocked, match="progress"):
+        restore.main("guard")
 
 
 @pytest.mark.parametrize(
     "fault",
-    ["backup", "operator", "duplicate", "failed", "missing", "stale", "concurrent"],
+    [
+        "backup",
+        "unconfirmed",
+        "target",
+        "conflict",
+        "failed",
+        "missing",
+        "stale",
+        "concurrent",
+    ],
 )
-def test_restore_stays_locked(console, monkeypatch, fault):
-    logs, responses = console
-    operations = responses["sql operations list"]
+def test_restore_refuses_before_connecting(console, monkeypatch, fault):
+    logs = console["logging read"]
+    operations = console["sql operations list"]
     if fault == "backup":
         logs[1]["protoPayload"]["request"]["body"]["backup"] += "-recovery"
-    if fault == "operator":
-        monkeypatch.setenv("RESTORE_PRINCIPAL", "another@example.com")
-    if fault == "duplicate":
+    if fault == "unconfirmed":
+        monkeypatch.setenv("RECOVERY_CONFIRMED", "false")
+    if fault == "target":
+        operations[0]["targetId"] = "other"
+    if fault == "conflict":
         logs[0]["operation"]["id"] = "other"
     if fault == "failed":
         operations[0]["error"] = {"errors": [{}]}
@@ -592,11 +565,9 @@ def test_restore_stays_locked(console, monkeypatch, fault):
         operations[0]["insertTime"] = "2026-12-14T11:00:00Z"
     if fault == "concurrent":
         operations.append(dict(operations[0], name="other", status="RUNNING"))
-    monkeypatch.setattr(restore, "sanitize", Mock(side_effect=AssertionError))
+    monkeypatch.setattr(psycopg, "connect", Mock(side_effect=AssertionError))
     with pytest.raises(restore.Blocked):
         restore.main("refresh")
-    with pytest.raises(restore.Blocked, match="isolated"):
-        restore.main("guard")
 
 
 @pytest.mark.parametrize(
@@ -605,8 +576,7 @@ def test_restore_stays_locked(console, monkeypatch, fault):
         ("fresh", None),
         ("prod", None),
         ("prod", "rollback"),
-        ("fresh", "tile"),
-        ("prod", "release"),
+        ("fresh", "resume"),
         ("fresh", "second"),
     ],
     indirect=["history"],
@@ -629,11 +599,7 @@ def test_console_restore(
             "ALTER TABLE sentinel1_grd ADD CONSTRAINT late_failure CHECK (url='private')"
         )
     snapshot.dump(database, archive, "--exclude-table-data=public.spatial_ref_sys")
-    tile = BytesIO()
-    Image.linear_gradient("L").save(tile, format="PNG")
-    request = httpx.Request("GET", STAGING_TILER)
-    tiler = Mock(return_value=httpx.Response(403, request=request))
-    monkeypatch.setattr(httpx, "get", tiler)
+    monkeypatch.setattr(httpx, "get", Mock(side_effect=AssertionError))
     with snapshot.scratch_database() as admin:
         with psycopg.connect(**admin, autocommit=True) as conn:
             conn.execute(f"""
@@ -646,6 +612,7 @@ def test_console_restore(
             conn.execute(
                 f'CREATE DATABASE "{restore.SOURCE}" OWNER "{restore.SOURCE}" TEMPLATE postgres'
             )
+            conn.execute("CREATE DATABASE unrelated")
             # Require real password authentication for both application names.
             hba = Path(conn.execute("SHOW hba_file").fetchone()[0])
             hba.write_text(
@@ -668,9 +635,13 @@ def test_console_restore(
         def approve_schema(db):
             schema = tmp_path / "approved.dump"
             snapshot.dump(db, schema, "--schema-only")
-            monkeypatch.setenv("APPROVED_SCHEMA_SHA256", snapshot.ddl_digest(schema))
+            monkeypatch.setenv(
+                "APPROVED_SCHEMA_SHA256", snapshot.ddl_digest(schema, skip_indexes=True)
+            )
 
         approve_schema(source)
+        with psycopg.connect(**source) as conn:
+            conn.execute("CREATE INDEX harmless_idx ON slick(notes)")
         monkeypatch.setattr(
             deploy,
             "local",
@@ -694,16 +665,45 @@ def test_console_restore(
             password="new-password",
         )
         copy = dict(admin, user="cloudsqladmin", dbname=restore.SOURCE)
-        if failure in ("rollback", "tile"):
-            expected = (
-                psycopg.errors.CheckViolation
-                if failure == "rollback"
-                else httpx.HTTPStatusError
-            )
-            with pytest.raises(expected):
+        if failure == "resume":
+            with monkeypatch.context() as patch:
+                patch.setenv("RESUME_OPERATION", "op")
+                with pytest.raises(restore.Blocked, match="original refresh"):
+                    restore.main("refresh")
+            with psycopg.connect(**copy, autocommit=True) as conn:
+                conn.execute(f'CREATE DATABASE "{deploy.STAGING_LIVE}"')
+                with pytest.raises(restore.Blocked, match="unambiguous"):
+                    restore.main("refresh")
+                conn.execute(f'DROP DATABASE "{deploy.STAGING_LIVE}"')
+                conn.execute("CREATE ROLE extra LOGIN")
+                with pytest.raises(restore.Blocked, match="Unexpected restored logins"):
+                    restore.main("refresh")
+                conn.execute("DROP ROLE extra")
+
+        if failure in ("resume", "second"):
+            verify = snapshot.check_scene_urls
+
+            def interrupt(*args):
+                verify(*args)
+                if failure == "resume":
+                    raise SystemExit
+                ops = console["sql operations list"]
+                ops.append(dict(ops[0], name="second", status="RUNNING"))
+
+            with monkeypatch.context() as patch:
+                patch.setattr(snapshot, "check_scene_urls", interrupt)
+                with pytest.raises(
+                    SystemExit if failure == "resume" else restore.Blocked
+                ):
+                    restore.main("refresh")
+            if failure == "second":
+                with pytest.raises(restore.Blocked, match="progress"):
+                    restore.main("guard")
+                return
+        if failure == "rollback":
+            with pytest.raises(psycopg.errors.CheckViolation):
                 restore.main("refresh")
-            with pytest.raises(restore.Blocked, match="isolated"):
-                restore.main("guard")
+        if failure:
             for login in (db, dict(db, dbname=restore.SOURCE), source):
                 with pytest.raises(psycopg.OperationalError):
                     psycopg.connect(**login)
@@ -736,41 +736,23 @@ def test_console_restore(
                     assert conn.execute(
                         "SELECT operation FROM staging_restore.receipt"
                     ).fetchall() == [("op",)]
-                monkeypatch.setenv("RESUME_OPERATION", "wrong")
-                with pytest.raises(restore.Blocked):
-                    restore.main("refresh")
-                monkeypatch.setenv("RESUME_OPERATION", "op")
-        tiler.return_value = httpx.Response(
-            200, content=tile.getvalue(), request=request
-        )
-        if failure == "release":
-            console[1]["interrupted"] = True
-            with pytest.raises(SystemExit):
-                restore.main("refresh")
-            with pytest.raises(restore.Blocked, match="isolated"):
-                restore.main("guard")
-            monkeypatch.setenv("RESUME_OPERATION", "op")
-        if failure == "second":
-
-            def second_restore(*args, **kwargs):
-                ops = console[1]["sql operations list"]
-                ops.append(dict(ops[0], name="second", status="RUNNING"))
-                return tiler.return_value
-
-            tiler.side_effect = second_restore
-            with pytest.raises(restore.Blocked, match="Competing"):
-                restore.main("refresh")
-            with pytest.raises(restore.Blocked, match="isolated"):
-                restore.main("guard")
-            return
+                with monkeypatch.context() as patch:
+                    patch.setenv("BACKUP", "projects/cerulean-338116/backups/different")
+                    with pytest.raises(restore.Blocked, match="original refresh"):
+                        restore.main("refresh")
         restore.main("refresh")
-        restore.main("guard")
         with pytest.raises(psycopg.OperationalError, match="authentication failed"):
             psycopg.connect(**dict(db, password="copied"))
         with psycopg.connect(**db, autocommit=True) as conn:
             assert conn.execute(
                 "SELECT rolcanlogin FROM pg_roles WHERE rolname='cerulean_snapshot_reader'"
             ).fetchone() == (False,)
+            assert (
+                conn.execute(
+                    "SELECT FROM pg_database WHERE datname='unrelated'"
+                ).fetchone()
+                is not None
+            )
             check_copy(conn, postgresql, staging=True)
             assert conn.execute(
                 "SELECT cli_command,geometry,submission_error FROM historical_run"

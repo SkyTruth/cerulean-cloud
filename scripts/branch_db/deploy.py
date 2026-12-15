@@ -7,7 +7,6 @@ import sys
 import tempfile
 import time
 from getpass import getpass
-from io import BytesIO
 from pathlib import Path
 
 import psycopg
@@ -155,43 +154,6 @@ def isolate(conn, admin, name, password, archive):
     # A partial Pulumi rollout can have clients using both databases.
     mark(conn, name, "protected")
     print(f"TEST preparation: {time.monotonic() - started:.1f}s")
-
-
-def check_staging_tile(db, endpoint, key):
-    """Fetch a tile through the approved endpoint using a point inside a real slick."""
-    import httpx
-    import mercantile
-    from PIL import Image
-
-    with connect(**db) as conn:
-        scene = conn.execute(
-            sql.SQL("""
-            SELECT g.url, {}, ST_X(p), ST_Y(p)
-            FROM public.slick s
-            JOIN public.orchestrator_run r ON r.id=s.orchestrator_run
-            JOIN public.sentinel1_grd g ON g.id=r.sentinel1_grd
-            CROSS JOIN LATERAL ST_PointOnSurface(s.geometry::geometry) AS point(p)
-            WHERE s.active AND abs(ST_Y(p)) < 85 AND g.scene_id ~ '^[A-Za-z0-9_]+$'
-            ORDER BY s.id DESC LIMIT 1
-            """).format(scene_url_sql(endpoint))
-        ).fetchone()
-    if not scene or scene[0] != scene[1]:
-        raise ValueError("No usable STAGING slick tile")
-    tile = mercantile.tile(scene[2], scene[3], 11)
-    url = scene[1].format(z=tile.z, x=tile.x, y=tile.y)
-    response = httpx.get(
-        url,
-        headers={"Authorization": f"Bearer {key}"},
-        timeout=45,
-        follow_redirects=False,
-    )
-    response.raise_for_status()
-    with Image.open(BytesIO(response.content), formats=["PNG", "JPEG"]) as image:
-        if image.size != (256, 256):
-            raise ValueError("Unexpected STAGING tile dimensions")
-        low, high = image.convert("L").getextrema()
-        if low == high:
-            raise ValueError("Blank STAGING imagery tile")
 
 
 def pulumi(*args):

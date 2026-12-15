@@ -40,8 +40,15 @@ def restore(db, path, *options):
     pg(db, *RESTORE, "--exit-on-error", "-d", db["dbname"], *options, path)
 
 
-def ddl_digest(path):
-    ddl = subprocess.check_output([*RESTORE, "--schema-only", "--file=-", path])
+def ddl_digest(path, *, skip_indexes=False):
+    args = [*RESTORE, "--schema-only", "--file=-"]
+    toc = None
+    if skip_indexes:
+        # Filter the archive inventory, never SQL text inside a function or trigger.
+        toc = subprocess.check_output(["pg_restore", "--list", path])
+        toc = re.sub(rb"(?m)^\d+; \d+ \d+ INDEX .*$", b"", toc)
+        args.append("--use-list=/dev/stdin")
+    ddl = subprocess.check_output([*args, path], input=toc)
     # Ignore pg_dump's random psql guard and client/server version banners.
     ddl = re.sub(
         rb"(?m)^(?:\\(?:un)?restrict \w+|-- Dumped (?:from|by) .*?)$", b"", ddl

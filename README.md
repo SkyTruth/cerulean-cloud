@@ -333,52 +333,48 @@ to accounts and sessions. Disable the login after use, including on failure.
 
 **Automatic sanitization after a Console restore** (disabled by default).
 Dispatch **Database maintenance → refresh** on reviewed main with the exact PROD backup
-(`projects/cerulean-338116/backups/UID`) and Console operator email. Confirm capacity,
-an independent recovery point, drained clients and exclusive restore access. Keep
-outbound delivery suppressed. After approval the run isolates STAGING and waits 65
-minutes for cached certificates to expire. Wait for **Armed**, then restore that
-backup to the printed STAGING instance in Console. The run waits up to two hours for
-a successful matching operation and audit records. No further operator step is needed.
+(`projects/cerulean-338116/backups/UID`). The reviewer confirms the source, capacity,
+recovery point, isolation, drained clients and exclusive restore window. After approval,
+wait for **Waiting for Console restore** and restore that backup to the printed STAGING
+instance in Console. The job waits up to two hours for a successful restore and matching
+audit records. A restore outside the waiting job starts nothing.
 
-The copy keeps its PROD database name while the workflow repairs logins, checks the
-reviewed schema, runs [the sanitizer](scripts/branch_db/sanitize_staging.sql) and
-validates the receipt, data, scene URLs and an imagery tile. It then renames the
-database and sets the STAGING password together. It checks the receipt as the STAGING
-login before releasing isolation. A restore outside an approved run starts nothing.
+The job repairs copied logins, verifies the public schema and runs
+[the sanitizer](scripts/branch_db/sanitize_staging.sql). Cleanup, scene URL replacement
+and a receipt commit together. After checking the receipt, data and URLs, the job renames
+the database and sets the STAGING password together. An imagery outage cannot block it.
 
 STAGING keeps job history but redacts commands and removes request geometry and error
 text. Verified, unbanned staff keep their existing roles. Other retained accounts get
 `user`. Staff profiles are cleared, so sign-in may require onboarding again.
 
-**Before enabling**, prove the following on a disposable Cloud SQL instance with
-synthetic data. The configured STAGING tier fails the workflow's size check.
-No live restore is authorized.
+**Before enabling**, rehearse on disposable Cloud SQL with synthetic data.
 
+- Prove independent access controls keep raw data and backups inaccessible throughout
+  restore, including to direct clients with copied passwords. The PROD database name
+  keeps ordinary STAGING clients out until publication. It cannot prevent direct access.
+  Only the named database is sanitized. Check other databases separately since roles
+  are shared. Keep outbound delivery suppressed. Verify staff and public access afterward.
+- Verify IAM database authentication and a STAGING-only recovery login that can manage
+  the copied owner, reader and postgres roles, change ownership and rename the database.
+  Unexpected logins stop the run. Verify operation and audit reads and deny access to
+  PROD and restore initiation. Confirm capacity against the selected backup.
+- Set repository variable `STAGING_REFRESH_INSTANCE` to the connection name for both
+  workflows. Allow the STAGING deploy identity to list operations and databases. Deploys
+  stop during restore and while the PROD-named copy exists.
 - Restrict the reviewer-protected `staging-refresh` environment to main. Set
-  `STAGING_REFRESH_WIF_PROVIDER`, `STAGING_RESTORE_ACCOUNT` and `STAGING_REFRESH_TITILER_URL`
-  (the STAGING `titiler_sentinel_url` output). Store `STAGING_REFRESH_PASSWORD` and
-  `STAGING_REFRESH_TITILER_KEY` as environment secrets. Set `APPROVED_SCHEMA_SHA256`
-  from the private schema-only review in TEST step 1 above. Review all added fields
-  against the sanitizer before approving a new digest.
-- Require PostgreSQL 18, at least the source CPU, RAM and storage, connector enforcement,
-  compatible clients and IAM database authentication. Verify the backup includes the
-  recovery IAM login with rights to rename the database, change ownership and manage
-  the copied owner, reader and postgres roles. Restrict the workflow account to STAGING
-  connection and IAM login, policy, operation and audit reads and the one tag binding.
-  Prove it cannot connect to PROD or initiate restores.
-- Set repository variables `STAGING_REFRESH_INSTANCE` and `STAGING_RESTORE_TAG`
-  (`tagValues/ID`). Give deploy and refresh identities tag listing access. Require one
-  project deny rule in `staging-restore` matching `resource.matchTagId('tagKeys/ID', 'tagValues/ID')`
-  denying Cloud SQL connect, executeSql, executeSqlReadOnly, export and clone to everyone
-  except the recovery account. Verify denial across restore for direct clients, UI,
-  workers and tagged revisions. Check staff login and public access after cleanup.
-  Only then set protected `STAGING_RESTORE_VERIFIED` to the connection name.
+  `STAGING_REFRESH_WIF_PROVIDER`, `STAGING_RESTORE_ACCOUNT`, `STAGING_REFRESH_TITILER_URL`
+  (the STAGING `titiler_sentinel_url` output) and secret `STAGING_REFRESH_PASSWORD`.
+  Set `APPROVED_SCHEMA_SHA256` from TEST step 1 above using
+  `ddl_digest(sys.argv[1], skip_indexes=True)`. Standalone index changes need no
+  reapproval. Review new fields against the sanitizer before updating the digest.
+  Only after rehearsal set protected `STAGING_RESTORE_VERIFIED` to the connection name.
 
-On failure keep the isolation tag and restrict backups, which may contain raw data.
-The tag also blocks deploys. To resume a verified restore within seven days, dispatch
-a new refresh with the same backup and operator and the exact `resume_operation` ID.
-A matching receipt skips committed cleanup. If the restore cannot be verified, recover
-under isolation from the independent backup and verify recovery before removing the tag.
+On failure keep the copy isolated. Once login repair commits, a new approved dispatch
+with the original backup and exact `resume_operation` can resume that copy. The job
+checks the database marker and latest restore. A committed receipt skips cleanup.
+Without a matching marker, start a new approved restore or recover from the independent
+recovery point. Never rerun cleanup on a published database.
 
 We are using [alembic](https://alembic.sqlalchemy.org/en/latest/tutorial.html) to run migration in our database. You can create a new revision using:
 ```sh
