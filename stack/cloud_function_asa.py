@@ -264,7 +264,7 @@ scheduler_job = cloudscheduler.Job(
     time_zone="Etc/UTC",
     # Each deploy leaves staging's job paused. Resume it in the console to run
     # batches there.
-    paused=stack == "staging" or bool(database.branch_database),
+    paused=stack == "staging",
     attempt_deadline=f"{timeout_seconds}s",
     http_target=batch_target(32),
     # A busy batch returns 503, and a timed-out attempt can keep running and hold
@@ -287,7 +287,7 @@ cloudscheduler.Job(
         depends_on=[cloud_run_invoker],
         # Operators choose the campaign window and when to resume or pause it.
         ignore_changes=["httpTarget.body"]
-        if database.branch_database
+        if stack == "test"
         else ["paused", "httpTarget.body"],
     ),
 )

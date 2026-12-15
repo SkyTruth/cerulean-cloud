@@ -1,8 +1,8 @@
 """Exercise the real PostGIS schema, dump, migration and cleanup on local databases."""
 
+import json
 import shutil
 from datetime import datetime, timezone
-from io import BytesIO
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -12,10 +12,8 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from PIL import Image
 
-from scripts.branch_db import deploy, snapshot
-from stack import branch_database
+from scripts.branch_db import deploy, restore, snapshot
 
 BASE = "9c73b5c1d2e4"  # Last revision before mandatory column labels.
 BRANCH = "ceru_test_123_1"
@@ -95,6 +93,9 @@ def history(database, postgresql, tmp_path, monkeypatch, request):
             SELECT now(),now(),'private',geometry,1,1,id FROM sentinel1_grd CROSS JOIN generate_series(1,1101);
         INSERT INTO slick (slick_timestamp,geometry,active,orchestrator_run,inference_idx,cls,notes)
             VALUES (now(),'MULTIPOLYGON(((0 0,1 0,1 1,0 0)))',false,1,1,1,'private');
+        INSERT INTO historical_run (trigger,cli_command,date_start,date_end,geometry,dry_run,
+            queued_task_count,submission_start_time,git_hash,submission_success,submission_error)
+            SELECT 1,'private','2020-01-01','2020-01-02',geometry,true,7,now(),'abc',false,'private' FROM slick;
         INSERT INTO hitl_request (slick,"user",escalation) VALUES (1,9876,'private');
         INSERT INTO hitl_request (slick,"user",escalation) VALUES (1,11,'private');
         INSERT INTO hitl_slick (slick,"user",cls,is_duplicate) VALUES (1,11,1,true),(1,9876,1,false);
@@ -135,7 +136,9 @@ def history(database, postgresql, tmp_path, monkeypatch, request):
         postgresql.execute("""
             DROP TABLE source_natural;
             ALTER TABLE users ALTER COLUMN "emailConsent" SET DEFAULT false;
-            CREATE TABLE asa_backfill_receipt_20261120_pre2023 (id bigint);
+            CREATE TABLE asa_backfill_receipt_20261120_pre2023 (
+                id bigint PRIMARY KEY, vessel_set boolean NOT NULL, infra_set boolean NOT NULL, dark_set boolean NOT NULL);
+            INSERT INTO asa_backfill_receipt_20261120_pre2023 VALUES (1,true,false,true);
         """)
     postgresql.execute(Path("scripts/branch_db/reader.sql").read_text())
     reader = dict(database, user="cerulean_snapshot_reader")
@@ -159,10 +162,10 @@ def upgrade():
     return reader, schema, snapshot.ddl_digest(schema)
 
 
-def check_copy(db, original):
+def check_copy(db, original, *, staging=False):
     assert db.execute("SELECT id,email,role FROM users ORDER BY id").fetchall() == [
-        (11, "reviewer@skytruth.org", "admin"),
-        (12, "no-reviews@SkyTruth.org", "admin"),
+        (11, "reviewer@skytruth.org", "skytruth" if staging else "admin"),
+        (12, "no-reviews@SkyTruth.org", "user" if staging else "admin"),
         (13, "banned@skytruth.org", "user"),
         (14, "unverified@skytruth.org", "user"),
     ]
@@ -230,6 +233,7 @@ def published_sample(postgresql, history, tmp_path, monkeypatch):
         assert counts["aoi"] == counts["aoi_chunks"] == 3
         assert counts["slick_to_aoi"] == 3 * counts["slick"]
         assert counts["source"] == 4
+        assert counts["historical_run"] == 0
         snapshot.dump(scratch, archive, "--exclude-table-data=public.spatial_ref_sys")
     assert not Path(scratch["host"]).exists()
     bucket = Mock()
@@ -297,203 +301,75 @@ def test_isolation(database, postgresql, published_sample):
             ).fetchone()
             == next_id
         )
-        deploy.maintain(admin, "shared", retire=True)
-        assert not db.closed
-    exists = "SELECT 1 FROM pg_database WHERE datname=%s"
-    deploy.maintain(admin, BRANCH)
-    assert admin.execute(exists, (BRANCH,)).fetchone()
-    deploy.maintain(admin, "shared")
-    assert not admin.execute(exists, (BRANCH,)).fetchone()
+    admin.execute(f"DROP DATABASE {BRANCH}")
 
 
 @pytest.mark.parametrize("history", ["prod"], indirect=True)
-def test_shared_reset(database, postgresql, published_sample):
+def test_disposable_rollouts(database, postgresql, published_sample):
     archive, _, blob = published_sample
-    # Local PostGIS installation requires superuser.
-    postgresql.execute('CREATE ROLE "cerulean-cloud-test-database" LOGIN SUPERUSER')
-    postgresql.execute('CREATE DATABASE "cerulean-cloud-test-database"')
-    admin = dict(database, user=deploy.SHARED, dbname="postgres")
-    live = dict(admin, dbname=deploy.SHARED)
-    with psycopg.connect(**admin, autocommit=True) as conn:
-
-        def run(confirmation, serving="shared"):
-            deploy.shared(conn, admin, serving, confirmation, archive)
-
-        with psycopg.connect(**live, autocommit=True) as old:
-            old.execute("CREATE TABLE old_data (id integer)")
-            with pytest.raises(ValueError, match="shared TEST"):
-                run("RESET SHARED TEST", BRANCH)
-            with pytest.raises(ValueError):
-                run("reset")
-            manifest = blob.metadata["counts"]
-            blob.metadata["counts"] = '{"orchestrator_run": 1}'
-            with pytest.raises(ValueError, match="manifest"):
-                run("RESET SHARED TEST")
-            blob.metadata["counts"] = manifest
-            old.execute("SELECT * FROM old_data")
-            run("RESET SHARED TEST")
-        with psycopg.connect(**live) as new:
-            assert new.execute("SELECT url FROM sentinel1_grd").fetchone() == (
-                TILE_URL,
-            )
-            runs = new.execute("SELECT count(*) FROM orchestrator_run").fetchone()
-            assert runs == (1000,)
-            with pytest.raises(ValueError, match="previous"):
-                run("RESET SHARED TEST")
-            with pytest.raises(psycopg.errors.ObjectInUse):
-                run("ROLLBACK SHARED TEST")
-            assert snapshot.revision(new.cursor()) == "feature"
-        run("ROLLBACK SHARED TEST")
-        with psycopg.connect(**live) as old:
-            old.execute("SELECT * FROM old_data")
-        run("DELETE TEST BACKUP")
-        with pytest.raises(ValueError, match="offline"):
-            run("DELETE TEST BACKUP")
-    postgresql.execute('DROP DATABASE "cerulean-cloud-test-database"')
-    postgresql.execute('DROP ROLE "cerulean-cloud-test-database"')
-
-
-@pytest.mark.parametrize(
-    "history,fail_after_swap", [("fresh", True), ("prod", False)], indirect=["history"]
-)
-def test_staging(database, postgresql, history, fail_after_swap, monkeypatch):
-    reader, schema, approved = history
-    monkeypatch.setenv("STAGING_REFRESH_TITILER_URL", STAGING_TILER)
-    monkeypatch.setattr(
-        deploy, "pulumi", Mock(side_effect=AssertionError("TEST stack access"))
+    admin = postgresql
+    admin.execute("CREATE ROLE legacy_owner")
+    admin.execute('CREATE ROLE "cerulean-cloud-test-database" IN ROLE legacy_owner')
+    admin.execute('CREATE DATABASE "cerulean-cloud-test-database" OWNER legacy_owner')
+    legacy = dict(
+        type="gcp:sql/database:Database",
+        urn="legacy",
+        outputs={"name": deploy.TEST_ADMIN},
     )
-    postgresql.execute('CREATE ROLE "cerulean-cloud-staging-database" LOGIN SUPERUSER')
-    admin = dict(database, user=deploy.STAGING_LIVE, dbname="postgres")
 
-    def run(action, digest=approved, key="fixture"):
-        with psycopg.connect(**admin, autocommit=True) as conn:
-            if action == "promote":
-                # Simulate autovacuum during the swap while retaining real client sessions.
-                conn.execute("""
-                    CREATE TEMP VIEW pg_stat_activity AS
-                    SELECT datname, backend_type FROM pg_catalog.pg_stat_activity
-                    UNION ALL SELECT 'ceru_staging_candidate', 'autovacuum worker'
-                """)
-            deploy.staging(conn, admin, action, schema, reader, digest, tiler_key=key)
+    def databases():
+        return {row[0] for row in admin.execute("SELECT datname FROM pg_database")}
 
-    postgresql.execute(
-        'CREATE DATABASE "cerulean-cloud-staging-database" OWNER "cerulean-cloud-staging-database"'
-    )
-    live = dict(admin, dbname=deploy.STAGING_LIVE)
-    candidate = dict(admin, dbname=deploy.STAGING_CANDIDATE)
-    with pytest.raises(ValueError, match="Review public DDL"):
-        run("prepare", "wrong")
-    postgresql.execute("CREATE DATABASE ceru_staging_candidate")
-    with pytest.raises(ValueError, match="validated"):
-        run("discard")
-    deploy.mark(postgresql, deploy.STAGING_CANDIDATE, deploy.STAGING_BUILDING)
-    run("discard")
-    run("prepare")
-    counts = snapshot.validate(candidate, full=True)
-    with pytest.raises(ValueError, match="sanitization"):
-        snapshot.validate(candidate)
-    triggers = "SELECT * FROM trigger ORDER BY id"
-    original_triggers = postgresql.execute(triggers).fetchall()
-    with psycopg.connect(**candidate) as data:
-        assert data.execute(triggers).fetchall() == original_triggers
-        assert data.execute("SELECT url FROM sentinel1_grd").fetchone() == (
-            TILE_URL.replace(TILER, STAGING_TILER),
-        )
-        assert data.execute('SELECT count("emailConsent") FROM users').fetchone() == (
-            0,
-        )
-    assert counts["orchestrator_run"] == 1101 and counts["source"] == 5
-    assert counts["aoi"] == 4 and counts["aoi_chunks"] == counts["slick_to_aoi"] == 3
-    with pytest.raises(psycopg.errors.DuplicateDatabase):
-        run("prepare")
-    with pytest.raises(ValueError, match="offline predecessor"):
-        run("remove-retired")
-    with psycopg.connect(**live, autocommit=True) as db:
-        db.execute(
-            "CREATE TABLE alembic_version(version_num text); INSERT INTO alembic_version VALUES ('old')"
-        )
-        with pytest.raises(ValueError, match="Deploy main"):
-            run("promote")
-        db.execute("UPDATE alembic_version SET version_num='feature'")
-        with pytest.raises(ValueError, match="TiTiler key"):
-            run("promote", key="")
-        with psycopg.connect(**candidate, autocommit=True) as data:
-            data.execute("UPDATE users SET name='private'")
-            with pytest.raises(ValueError, match="sanitization"):
-                run("promote")
-            data.execute("UPDATE users SET name=NULL")
-            data.execute("UPDATE sentinel1_grd SET url=%s", (TILE_URL,))
-            with pytest.raises(ValueError, match="STAGING scene URL"):
-                run("promote")
-            data.execute(
-                "UPDATE sentinel1_grd SET url=%s",
-                (TILE_URL.replace(TILER, STAGING_TILER),),
-            )
-        request = httpx.Request("GET", STAGING_TILER)
+    deploy.isolate(admin, database, BRANCH, "x" * 32, archive)
+    # The TEST admin inherits ownership of the legacy database.
+    admin.execute(f'ALTER DATABASE {BRANCH} OWNER TO "cerulean-cloud-test-database"')
+    admin.execute('SET ROLE "cerulean-cloud-test-database"')
+    deploy.pulumi.return_value = json.dumps({"deployment": {"resources": [legacy]}})
+    deploy.detach_legacy_database(admin)
+    deploy.pulumi.assert_called_with("state", "delete", "legacy", "--yes")
+    # No retirement on failed UI health, even if Pulumi already switched.
+    deploy.maintain(admin, BRANCH)
+    assert {deploy.TEST_ADMIN, BRANCH} <= databases()
+    deploy.maintain(admin, BRANCH, retire=True)
+    assert deploy.TEST_ADMIN not in databases()
+    admin.execute("RESET ROLE")
+    admin.execute(f"ALTER DATABASE {BRANCH} OWNER TO CURRENT_USER")
+    admin.execute('DROP ROLE "cerulean-cloud-test-database", legacy_owner')
 
-        def tile_response(image):
-            tile = BytesIO()
-            image.save(tile, format="JPEG")
-            return httpx.Response(200, content=tile.getvalue(), request=request)
-
-        success = tile_response(Image.linear_gradient("L"))
-        failure = httpx.Response(403, request=request)
-        httpx.get.return_value = failure
-        with pytest.raises(httpx.HTTPStatusError):
-            run("promote")
-        httpx.get.return_value = tile_response(Image.new("L", (256, 256)))
-        with pytest.raises(ValueError, match="Blank STAGING"):
-            run("promote")
-        httpx.get.return_value = success
-        with pytest.raises(ValueError, match="Drain STAGING"):
-            run("promote")
-        assert db.execute("SELECT to_regclass('slick')").fetchone() == (None,)
-    httpx.get.reset_mock()
-    if fail_after_swap:
-        httpx.get.side_effect = [success, failure]
-        with pytest.raises(RuntimeError, match="swap committed"):
-            run("promote")
-    else:
-        run("promote")
-    assert httpx.get.call_count == 2
-    for call in httpx.get.call_args_list:
-        assert call.args[0].startswith(STAGING_TILER + "/tiles/WebMercatorQuad/11/")
-        assert "scene_id=scene&bands=vv" in call.args[0]
-        assert call.kwargs["headers"]["Authorization"] == "Bearer fixture"
-        assert not call.kwargs["follow_redirects"]
-    assert snapshot.validate(live, full=True) == dict(counts, revision="feature")
-    with psycopg.connect(**live) as db:
-        check_copy(db, postgresql)
-        assert db.execute(triggers).fetchall() == original_triggers
-        assert db.execute(
-            "SELECT count(*) FROM aoi_i18n WHERE name='unlinked'"
-        ).fetchone() == (1,)
-    assert not postgresql.execute(
-        "SELECT datallowconn FROM pg_database WHERE datname=%s",
-        (deploy.STAGING_RETIRED,),
-    ).fetchone()[0]
-    with pytest.raises(ValueError, match="offline STAGING"):
-        run("prepare")
-    run("remove-retired")
-    postgresql.execute('DROP DATABASE "cerulean-cloud-staging-database"')
-    postgresql.execute('DROP ROLE "cerulean-cloud-staging-database"')
+    deploy.pulumi.return_value = TILER
+    with psycopg.connect(**dict(database, dbname=BRANCH), autocommit=True) as old:
+        old.execute("CREATE TABLE test_only(id int)")
+        manifest = blob.metadata["counts"]
+        blob.metadata["counts"] = '{"orchestrator_run": 1}'
+        with pytest.raises(ValueError, match="manifest"):
+            deploy.isolate(admin, database, "ceru_test_124_1", "x" * 32, archive)
+        assert "ceru_test_124_1" not in databases()
+        old.execute("SELECT * FROM test_only")
+        blob.metadata["counts"] = manifest
+        for name in ("ceru_test_124_2", "ceru_test_125_1"):
+            deploy.isolate(admin, database, name, "x" * 32, archive)
+            deploy.maintain(admin, name, retire=True)
+        old.execute("SELECT * FROM test_only")
+        assert admin.execute(
+            "SELECT datallowconn FROM pg_database WHERE datname=%s", (BRANCH,)
+        ).fetchone() == (False,)
+        assert "ceru_test_124_2" not in databases()
+    deploy.maintain(admin, name)
+    assert BRANCH not in databases()
+    with psycopg.connect(**dict(database, dbname=name)) as new:
+        assert new.execute("SELECT to_regclass('test_only')").fetchone() == (None,)
+        assert snapshot.revision(new.cursor()) == "feature"
+    admin.execute(f"DROP DATABASE {name}")
 
 
-def test_selection_and_target_guards(monkeypatch):
+def test_target_guards(monkeypatch):
     for login, target in [
-        (deploy.SHARED, deploy.STAGING_CANDIDATE),
-        (deploy.STAGING_LIVE, deploy.TEST_CANDIDATE),
+        (deploy.TEST_ADMIN, BRANCH),
+        (deploy.STAGING_LIVE, BRANCH),
         (deploy.STAGING_LIVE, deploy.STAGING_LIVE),
     ]:
         with pytest.raises(ValueError, match="migration target"):
             deploy.upgrade(deploy.local(5434, login, "fixture", target), {})
-    diff = Mock(side_effect=[b"", b"", b"", b"", b"added", b"modified"])
-    monkeypatch.setattr(branch_database, "check_output", diff)
-    assert not branch_database.isolation_required()
-    assert branch_database.isolation_required(force=True)
-    assert branch_database.isolation_required()
-    with pytest.raises(ValueError, match="add a new revision"):
-        branch_database.isolation_required()
     for stack, name in [
         ("prod20240903", BRANCH),
         ("staging", BRANCH),
@@ -509,44 +385,31 @@ def test_selection_and_target_guards(monkeypatch):
     )
     with pytest.raises(ValueError, match="Unexpected TEST"):
         deploy.run("expire", Path("."))
-    for ref, event, attempt in [
-        ("feature", "workflow_dispatch", "1"),
-        ("main", "schedule", "1"),
-        ("main", "workflow_dispatch", "2"),
-    ]:
-        monkeypatch.setenv("GITHUB_REF", f"refs/heads/{ref}")
-        monkeypatch.setenv("GITHUB_EVENT_NAME", event)
-        monkeypatch.setenv("GITHUB_RUN_ATTEMPT", attempt)
-        for action in ("shared", "promote", "discard", "remove-retired"):
-            with pytest.raises(ValueError, match="on main"):
-                deploy.run(action, Path("."))
-
-    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
-    monkeypatch.setenv(
-        "STAGING_REFRESH_INSTANCE",
-        "cerulean-338116:europe-west1:cerulean-cloud-test-database-instance-x",
-    )
-    with pytest.raises(ValueError, match="Unexpected STAGING"):
-        deploy.run("promote", Path("."))
 
 
 def test_cleanup_only_expires_abandoned_attempts():
     admin = Mock()
+    deploy.maintain(admin, "shared")
+    with pytest.raises(ValueError, match="routing"):
+        deploy.maintain(admin, "shared", retire=True)
+    admin.execute.assert_not_called()
     admin.execute.return_value = [
-        ("shared", "cerulean-branch-v1:retired:1"),
+        (deploy.TEST_ADMIN, None),
         ("ceru_test_1_1", None),
         ("ceru_test_2_1", "cerulean-branch-v1:protected:1"),
         (BRANCH, "cerulean-branch-v1:preparing:1"),
     ]
-    deploy.maintain(admin, "shared")
+    with pytest.raises(ValueError, match="protected"):
+        deploy.maintain(admin, "ceru_test_1_1", retire=True)
+    admin.reset_mock()
+    deploy.maintain(admin, "ceru_test_2_1")
     assert admin.execute.call_count == 2 and BRANCH in repr(admin.execute.call_args)
 
 
 def test_publication_guards(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    for action in ("snapshot", "prepare"):
-        with pytest.raises(SystemExit, match="privately"):
-            deploy.run(action, tmp_path)
+    with pytest.raises(SystemExit, match="privately"):
+        deploy.run("snapshot", tmp_path)
     path = tmp_path / "test.dump"
     path.write_bytes(b"data")
     approved = snapshot.checksum(path)
@@ -613,3 +476,316 @@ def test_schema_artifact(database, tmp_path, monkeypatch):
     assert "CREATE TRIGGER" in sql
     assert "COPY public." not in sql
     assert "class Slick(" in (first / "database_schema.py").read_text()
+
+
+@pytest.fixture
+def console(monkeypatch):
+    instance = "cerulean-cloud-staging-database-instance-123"
+    target = f"{restore.PROJECT}:{restore.REGION}:{instance}"
+    account = "recovery@cerulean-338116.iam.gserviceaccount.com"
+    backup = "projects/cerulean-338116/backups/approved"
+    for key, value in dict(
+        STAGING_REFRESH_INSTANCE=target,
+        RESTORE_ACCOUNT=account,
+        APPROVED_SCHEMA_SHA256="f" * 64,
+        RESUME_OPERATION="",
+        BACKUP=backup,
+        RECOVERY_CONFIRMED="true",
+        STAGING_REFRESH_TITILER_URL=STAGING_TILER,
+        STAGING_REFRESH_PASSWORD="new-password",
+    ).items():
+        monkeypatch.setenv(key, value)
+    now = "2026-12-14T12:00:00Z"
+    clock = Mock()
+    clock.time.return_value = datetime.fromisoformat(now).timestamp()
+
+    def sleep(seconds):
+        clock.time.return_value += 7201
+
+    clock.sleep.side_effect = sleep
+    monkeypatch.setattr(restore, "time", clock)
+    end = dict(timestamp=now, operation=dict(id="op", last=True), protoPayload={})
+    start = dict(
+        timestamp=now,
+        operation=dict(id="op", first=True),
+        protoPayload={
+            "request": {"body": {"backup": backup}},
+        },
+    )
+    logs = [end, start, start]
+    op = dict(
+        targetProject=restore.PROJECT,
+        targetId=instance,
+        name="op",
+        operationType="RESTORE_VOLUME",
+        status="DONE",
+        insertTime=now,
+    )
+    responses = {
+        "sql instances describe": dict(
+            connectionName=target,
+            state="RUNNABLE",
+            settings=dict(
+                tier="db-custom-4-15360",
+                databaseFlags=[dict(name="cloudsql.iam_authentication", value="on")],
+            ),
+        ),
+        "sql operations list": [op],
+        "sql databases list": [{"name": restore.SOURCE}],
+        "logging read": logs,
+    }
+    monkeypatch.setattr(restore, "gcloud", lambda command, *args: responses[command])
+    return responses
+
+
+def test_restore_guard(console):
+    with pytest.raises(restore.Blocked, match="unpublished"):
+        restore.main("guard")
+    console["sql databases list"] = [{"name": deploy.STAGING_LIVE}]
+    restore.main("guard")
+    console["sql operations list"][0]["status"] = "RUNNING"
+    with pytest.raises(restore.Blocked, match="progress"):
+        restore.main("guard")
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "backup",
+        "unconfirmed",
+        "target",
+        "conflict",
+        "failed",
+        "missing",
+        "stale",
+        "concurrent",
+    ],
+)
+def test_restore_refuses_before_connecting(console, monkeypatch, fault):
+    logs = console["logging read"]
+    operations = console["sql operations list"]
+    if fault == "backup":
+        logs[1]["protoPayload"]["request"]["body"]["backup"] += "-recovery"
+    if fault == "unconfirmed":
+        monkeypatch.setenv("RECOVERY_CONFIRMED", "false")
+    if fault == "target":
+        operations[0]["targetId"] = "other"
+    if fault == "conflict":
+        logs[0]["operation"]["id"] = "other"
+    if fault == "failed":
+        operations[0]["error"] = {"errors": [{}]}
+    if fault == "missing":
+        logs.pop(0)
+    if fault == "stale":
+        operations[0]["insertTime"] = "2026-12-14T11:00:00Z"
+    if fault == "concurrent":
+        operations.append(dict(operations[0], name="other", status="RUNNING"))
+    monkeypatch.setattr(psycopg, "connect", Mock(side_effect=AssertionError))
+    with pytest.raises(restore.Blocked):
+        restore.main("refresh")
+
+
+@pytest.mark.parametrize(
+    "history, failure",
+    [
+        ("fresh", None),
+        ("prod", None),
+        ("prod", "rollback"),
+        ("fresh", "resume"),
+        ("fresh", "second"),
+    ],
+    indirect=["history"],
+)
+def test_console_restore(
+    console, history, failure, database, postgresql, tmp_path, monkeypatch
+):
+    archive = tmp_path / "staging.dump"
+    postgresql.execute("""
+        INSERT INTO accounts ("userId","providerId","accountId","accessToken")
+            VALUES (11,'provider','staff','secret');
+        UPDATE users SET "firstName"='private', location='private' WHERE id=11;
+        UPDATE aoi_i18n SET status='draft' WHERE name='unlinked';
+        UPDATE cls_i18n SET updated_by=9876;
+        UPDATE slick SET active=true;
+        ALTER TABLE slick DROP COLUMN unexpected_text;
+    """)
+    if failure == "rollback":
+        postgresql.execute(
+            "ALTER TABLE sentinel1_grd ADD CONSTRAINT late_failure CHECK (url='private')"
+        )
+    snapshot.dump(database, archive, "--exclude-table-data=public.spatial_ref_sys")
+    monkeypatch.setattr(httpx, "get", Mock(side_effect=AssertionError))
+    with snapshot.scratch_database() as admin:
+        with psycopg.connect(**admin, autocommit=True) as conn:
+            conn.execute(f"""
+                CREATE ROLE cloudsqladmin LOGIN SUPERUSER;
+                CREATE ROLE recovery LOGIN CREATEDB CREATEROLE;
+                CREATE ROLE cerulean_snapshot_reader LOGIN;
+                CREATE ROLE "{restore.SOURCE}" LOGIN PASSWORD 'copied';
+                GRANT "{restore.SOURCE}", cerulean_snapshot_reader TO recovery WITH ADMIN OPTION
+            """)
+            conn.execute(
+                f'CREATE DATABASE "{restore.SOURCE}" OWNER "{restore.SOURCE}" TEMPLATE postgres'
+            )
+            conn.execute("CREATE DATABASE unrelated")
+            # Require real password authentication for both application names.
+            hba = Path(conn.execute("SHOW hba_file").fetchone()[0])
+            hba.write_text(
+                f'local all "{restore.SOURCE}","{deploy.STAGING_LIVE}" scram-sha-256\n'
+                + hba.read_text()
+            )
+            conn.execute("SELECT pg_reload_conf()")
+        with psycopg.connect(**dict(admin, user="cloudsqladmin")) as conn:
+            conn.execute("ALTER ROLE postgres RENAME TO original_admin")
+            conn.execute("ALTER ROLE original_admin NOLOGIN")
+            conn.execute(
+                "CREATE ROLE postgres LOGIN; GRANT postgres TO recovery WITH ADMIN OPTION"
+            )
+        source = dict(
+            admin, user=restore.SOURCE, dbname=restore.SOURCE, password="copied"
+        )
+        snapshot.restore(source, archive)
+
+        # Use the same public-schema review process as the workflow.
+        def approve_schema(db):
+            schema = tmp_path / "approved.dump"
+            snapshot.dump(db, schema, "--schema-only")
+            monkeypatch.setenv(
+                "APPROVED_SCHEMA_SHA256", snapshot.ddl_digest(schema, skip_indexes=True)
+            )
+
+        approve_schema(source)
+        with psycopg.connect(**source) as conn:
+            conn.execute("CREATE INDEX harmless_idx ON slick(notes)")
+        monkeypatch.setattr(
+            deploy,
+            "local",
+            lambda port, user, password, dbname="postgres": dict(
+                admin,
+                user="recovery" if port == 5435 else user,
+                password=password,
+                dbname=dbname,
+            ),
+        )
+        # Live PROD has no STAGING login, so the sanitizer cannot apply there.
+        with (
+            psycopg.connect(**source) as conn,
+            pytest.raises(psycopg.Error, match="quarantined"),
+        ):
+            conn.execute(restore.SQL)
+        db = dict(
+            admin,
+            user=deploy.STAGING_LIVE,
+            dbname=deploy.STAGING_LIVE,
+            password="new-password",
+        )
+        copy = dict(admin, user="cloudsqladmin", dbname=restore.SOURCE)
+        if failure == "resume":
+            with monkeypatch.context() as patch:
+                patch.setenv("RESUME_OPERATION", "op")
+                with pytest.raises(restore.Blocked, match="original refresh"):
+                    restore.main("refresh")
+            with psycopg.connect(**copy, autocommit=True) as conn:
+                conn.execute(f'CREATE DATABASE "{deploy.STAGING_LIVE}"')
+                with pytest.raises(restore.Blocked, match="unambiguous"):
+                    restore.main("refresh")
+                conn.execute(f'DROP DATABASE "{deploy.STAGING_LIVE}"')
+                conn.execute("CREATE ROLE extra LOGIN")
+                with pytest.raises(restore.Blocked, match="Unexpected restored logins"):
+                    restore.main("refresh")
+                conn.execute("DROP ROLE extra")
+
+        if failure in ("resume", "second"):
+            verify = snapshot.check_scene_urls
+
+            def interrupt(*args):
+                verify(*args)
+                if failure == "resume":
+                    raise SystemExit
+                ops = console["sql operations list"]
+                ops.append(dict(ops[0], name="second", status="RUNNING"))
+
+            with monkeypatch.context() as patch:
+                patch.setattr(snapshot, "check_scene_urls", interrupt)
+                with pytest.raises(
+                    SystemExit if failure == "resume" else restore.Blocked
+                ):
+                    restore.main("refresh")
+            if failure == "second":
+                with pytest.raises(restore.Blocked, match="progress"):
+                    restore.main("guard")
+                return
+        if failure == "rollback":
+            with pytest.raises(psycopg.errors.CheckViolation):
+                restore.main("refresh")
+        if failure:
+            for login in (db, dict(db, dbname=restore.SOURCE), source):
+                with pytest.raises(psycopg.OperationalError):
+                    psycopg.connect(**login)
+            monkeypatch.setenv("RESUME_OPERATION", "op")
+            if failure == "rollback":
+                with psycopg.connect(**copy, autocommit=True) as conn:
+                    conn.execute(
+                        "ALTER TABLE sentinel1_grd DROP CONSTRAINT late_failure"
+                    )
+                    conn.execute(f'SET SESSION AUTHORIZATION "{deploy.STAGING_LIVE}"')
+                    conn.execute(restore.SQL)
+                    assert conn.execute("SELECT 1 FROM sessions").fetchone()
+                    conn.execute(
+                        "ALTER TABLE source_to_tag DISABLE TRIGGER source_to_tag_sync_exc_state_delete"
+                    )
+                    with pytest.raises(psycopg.Error, match="EXC"):
+                        conn.execute(restore.SQL)
+                    conn.execute(
+                        "ALTER TABLE source_to_tag ENABLE TRIGGER source_to_tag_sync_exc_state_delete"
+                    )
+                approve_schema(copy)
+                with psycopg.connect(**copy) as conn:
+                    conn.execute("ALTER TABLE slick ADD COLUMN unexpected_text text")
+                with pytest.raises(restore.Blocked, match="Unexpected public schema"):
+                    restore.main("refresh")
+                with psycopg.connect(**copy) as conn:
+                    conn.execute("ALTER TABLE slick DROP COLUMN unexpected_text")
+            else:
+                with psycopg.connect(**copy) as conn:
+                    assert conn.execute(
+                        "SELECT operation FROM staging_restore.receipt"
+                    ).fetchall() == [("op",)]
+                with monkeypatch.context() as patch:
+                    patch.setenv("BACKUP", "projects/cerulean-338116/backups/different")
+                    with pytest.raises(restore.Blocked, match="original refresh"):
+                        restore.main("refresh")
+        restore.main("refresh")
+        with pytest.raises(psycopg.OperationalError, match="authentication failed"):
+            psycopg.connect(**dict(db, password="copied"))
+        with psycopg.connect(**db, autocommit=True) as conn:
+            assert conn.execute(
+                "SELECT rolcanlogin FROM pg_roles WHERE rolname='cerulean_snapshot_reader'"
+            ).fetchone() == (False,)
+            assert (
+                conn.execute(
+                    "SELECT FROM pg_database WHERE datname='unrelated'"
+                ).fetchone()
+                is not None
+            )
+            check_copy(conn, postgresql, staging=True)
+            assert conn.execute(
+                "SELECT cli_command,geometry,submission_error FROM historical_run"
+            ).fetchall() == [("redacted", None, None)]
+            for query in (
+                "SELECT * FROM trigger ORDER BY id",
+                "SELECT id,trigger,date_start,date_end,dry_run,queued_task_count,submission_start_time,git_hash,submission_success FROM historical_run",
+                "SELECT id,source,active,hitl_verification,geometry FROM slick_to_source ORDER BY id",
+                "SELECT id,geometry,cls,hitl_cls,active FROM slick ORDER BY id",
+            ):
+                assert (
+                    conn.execute(query).fetchall()
+                    == postgresql.execute(query).fetchall()
+                )
+            for query in (
+                "SELECT FROM aoi WHERE name IN ('owned','private')",
+                "SELECT FROM cls_i18n WHERE updated_by IS NOT NULL",
+                "SELECT FROM layer WHERE source_url LIKE '%token%'",
+            ):
+                assert conn.execute(query).fetchone() is None, query
+        assert snapshot.validate(db, full=True)["orchestrator_run"] == 1101

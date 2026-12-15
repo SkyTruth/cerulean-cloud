@@ -16,7 +16,7 @@ from psycopg import connect, sql
 from .sample import PUBLIC_AOI_TYPES, ROLE, RUN_LIMIT, STAFF, projections, scene_url_sql
 
 CORE = ("orchestrator_run", "sentinel1_grd", "slick", "slick_to_source", "source")
-EMPTY = "sessions accounts verifications historical_run aoi_user filter subscription".split()
+EMPTY = "sessions accounts verifications aoi_user filter subscription".split()
 MAX_ARCHIVE_BYTES, MAX_DATABASE_BYTES = 1024**3, 4 * 1024**3
 PREFIX = "cerulean/v4"
 KEY = re.compile(rf"{PREFIX}/\d{{8}}T\d{{6}}Z-\w+\.dump")
@@ -40,8 +40,15 @@ def restore(db, path, *options):
     pg(db, *RESTORE, "--exit-on-error", "-d", db["dbname"], *options, path)
 
 
-def ddl_digest(path):
-    ddl = subprocess.check_output([*RESTORE, "--schema-only", "--file=-", path])
+def ddl_digest(path, *, skip_indexes=False):
+    args = [*RESTORE, "--schema-only", "--file=-"]
+    toc = None
+    if skip_indexes:
+        # Filter the archive inventory, never SQL text inside a function or trigger.
+        toc = subprocess.check_output(["pg_restore", "--list", path])
+        toc = re.sub(rb"(?m)^\d+; \d+ \d+ INDEX .*$", b"", toc)
+        args.append("--use-list=/dev/stdin")
+    ddl = subprocess.check_output([*args, path], input=toc)
     # Ignore pg_dump's random psql guard and client/server version banners.
     ddl = re.sub(
         rb"(?m)^(?:\\(?:un)?restrict \w+|-- Dumped (?:from|by) .*?)$", b"", ddl
@@ -49,8 +56,8 @@ def ddl_digest(path):
     return hashlib.sha256(ddl).hexdigest()
 
 
-def copy_rows(src, dst, staging_endpoint):
-    for table, query in projections(src, staging_endpoint):
+def copy_rows(src, dst):
+    for table, query in projections(src):
         # Derive COPY columns from the explicit SQL projection, never the table.
         fields = src.execute(query + " LIMIT 0").description
         columns = sql.SQL(",").join(sql.Identifier(c.name) for c in fields)
@@ -92,19 +99,28 @@ def validate(db, *, full=False):
             "aoi",
             "aoi_chunks",
             "slick_to_aoi",
+            "historical_run",
             *EMPTY,
         ):
             count = cur.execute(f'SELECT count(*) FROM public."{table}"').fetchone()[0]
             if (table in CORE and not count) or (table in EMPTY and count):
                 raise ValueError(f"Unexpected row count for {table}")
             result[table] = count
-        cur.execute(f"""
-            SELECT EXISTS (SELECT FROM users WHERE NOT ({STAFF})
-                OR role IS DISTINCT FROM ({ROLE})
+        if full:
+            invalid_profile = """
+                num_nonnulls("firstName","lastName",organization,"organizationType",location) > 0
+                OR (("emailVerified" IS NOT TRUE OR banned IS TRUE) AND role IS DISTINCT FROM 'user')"""
+        else:
+            invalid_profile = f"""
+                role IS DISTINCT FROM ({ROLE})
                 OR ("firstName","lastName",organization,"organizationType",location) IS DISTINCT FROM
-                   ('Test','Staff','SkyTruth','["environmentalOrganization"]'::jsonb,'USA')
+                   ('Test','Staff','SkyTruth','["environmentalOrganization"]'::jsonb,'USA')"""
+        cur.execute(f"""
+            SELECT EXISTS (SELECT FROM users WHERE NOT ({STAFF}) OR ({invalid_profile})
                 OR name IS NOT NULL OR image IS NOT NULL OR "emailConsent" IS NOT NULL
                 OR "banReason" IS NOT NULL OR "banExpires" IS NOT NULL)
+            OR EXISTS (SELECT FROM historical_run WHERE {not full}
+                OR cli_command IS DISTINCT FROM 'redacted' OR geometry IS NOT NULL OR submission_error IS NOT NULL)
             OR EXISTS (SELECT FROM aoi WHERE type NOT IN ({PUBLIC_AOI_TYPES}))
             OR EXISTS (SELECT FROM aoi_i18n WHERE status <> 'published' OR updated_by IS NOT NULL)
             OR ({not full} AND EXISTS (
@@ -133,12 +149,12 @@ def check_scene_urls(db, endpoint):
             raise ValueError("Unexpected STAGING scene URL")
 
 
-def measure(db, *, full=False):
+def measure(db):
     with connect(**db) as conn:
         conn.execute("ANALYZE")
         size = conn.execute("SELECT pg_database_size(current_database())").fetchone()[0]
         print(f"{db['dbname']}: {size} database bytes")
-        if not full and size > MAX_DATABASE_BYTES:
+        if size > MAX_DATABASE_BYTES:
             raise ValueError("TEST database exceeds size budget")
 
 
@@ -168,14 +184,12 @@ def scratch_database():
             subprocess.run([*ctl, "-m", "fast", "stop"], check=True)
 
 
-def build(prod, db, schema, approved, *, staging_endpoint=None):
-    full = staging_endpoint is not None
+def build(prod, db, schema, approved):
     with connect(**prod) as source, source.cursor() as src:
         src.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         src.execute("SET LOCAL search_path=pg_catalog,public")
         src.execute("SET LOCAL lock_timeout='5s'")
-        timeout = "2h" if full else "120s"
-        src.execute(f"SET LOCAL statement_timeout='{timeout}'")
+        src.execute("SET LOCAL statement_timeout='120s'")
         version = revision(src)
         token = src.execute("SELECT pg_export_snapshot()").fetchone()[0]
         dump(prod, schema, "--schema-only", "--snapshot", token)
@@ -186,16 +200,12 @@ def build(prod, db, schema, approved, *, staging_endpoint=None):
             )
         restore(db, schema, "--section=pre-data")
         with connect(**db) as target, target.cursor() as dst:
-            copy_rows(src, dst, staging_endpoint)
+            copy_rows(src, dst)
     # Install triggers and constraints only after loading historical associations.
     restore(db, schema, "--section=post-data")
-    measure(db, full=full)
-    counts = validate(db, full=full)
-    if full:
-        check_scene_urls(db, staging_endpoint)
-    if counts["revision"] != version or (
-        not full and counts["orchestrator_run"] > RUN_LIMIT
-    ):
+    measure(db)
+    counts = validate(db)
+    if counts["revision"] != version or counts["orchestrator_run"] > RUN_LIMIT:
         raise ValueError("Unexpected baseline revision or run count")
     print(counts)
     return counts
