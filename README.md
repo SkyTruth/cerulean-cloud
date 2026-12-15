@@ -212,7 +212,7 @@ cd . # where cloud_sql_proxy
 
 In order to connect in pgAdmin, you can take apart the connection string that you get from the pulumi output:
 ```sh
-postgresql://cerulean-cloud-test-database:some_password@127.0.0.1:5432/cerulean-cloud-test-database
+postgresql://cerulean_test_branch:some_password@127.0.0.1:5432/ceru_test_123_1
 # postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${DATABASE_NAME}
 # HOST and PORT refer to the cloud sql proxy host (your localhost)
 ```
@@ -224,18 +224,24 @@ psql ${database_url_alembic}
 
 ### Migrations
 
-**TEST.** Sync with main before dispatching **Test and Deploy**. Older workflows can still
-migrate shared TEST. A new revision, other changes under `alembic/` or `alembic.ini`, or the
-`isolated_database` checkbox select a fresh database. Editing or removing a deployed revision
-fails. Other deployments skip the restore and use shared TEST.
+**TEST.** Before dispatching **Test and Deploy**, sync older branches with main.
+Workflows predating disposable TEST can recreate the shared database and retire the active one.
+Every dispatch and retry restores the approved sanitized PROD sample (up to 1,000 runs) into
+`ceru_test_<run_id>_<attempt>`, migrates to the branch head and validates before switching
+services. Editing or removing a deployed revision fails. Bookmarks and sessions start fresh.
+Check `pulumi stack output active_database --stack test` against the hosted UI's `/api/health`.
 
-**Shared TEST reset.** The deployment checkbox creates an isolated copy. For shared
-TEST, check queued work and confirm `pulumi stack output active_database --stack test`
-says `shared`. Run **Reset Shared TEST Database** on `main` and type `RESET SHARED TEST`.
-The workflow validates the migrated copy before swapping names. Idle service connections
-close. TEST-only data and grants stay offline in `ceru_test_previous`. Roles and queues
-survive. Run **Test and Deploy** with the checkbox clear. Use `ROLLBACK SHARED TEST`
-to swap back or `DELETE TEST BACKUP` to permanently remove the offline copy once verified.
+The first rollout detaches the old shared database from Pulumi state while keeping its
+login and instance. Only after backend and UI checks pass does cleanup retire previous
+databases. Connected copies drain naturally. Daily cleanup retries drops and collects
+unfinished preparations after six hours. After a partial rollout, redeploy a known good
+branch to release protected copies.
+
+TEST runs INFRA after inference and VESSEL/DARK on the daily schedule according to
+`dryrun_asa`. The manual queue cell reads `active_database` from the TEST Pulumi stack.
+TEST ASA task names end in `-<database>` so old tasks are skipped and a new deployment
+can process the same scene immediately.
+Alerts stay paused and scene relevancy stays in dry-run mode.
 
 **New columns.** In the migration, use `sa.Column("notes", sa.Text(), comment="needs-sanitization: true")`
 or `COMMENT ON COLUMN public.example.count IS 'needs-sanitization: false'`. CI checks each
@@ -243,19 +249,11 @@ revision after `9c73b5c1d2e4` for unclassified public table columns before any d
 Neither label exports data. Review [the explicit projections](scripts/branch_db/sample.py)
 for every new export. The schema digest separately protects executable SQL and defaults.
 
-Isolation restores up to 1,000 recent, old and unusual orchestrator runs at PROD's recorded
-revision, upgrades to branch head and validates before switching services. Queues and services
-remain shared. Check in-flight work. ASA and alert schedules pause and ASA, alerts and relevancy
-use dry-run settings. Verify `pulumi stack output active_database --stack test` and the affected
-rows. Dispatch updated main without the checkbox to return to `shared`. Successful deployments
-retire previous copies. Daily cleanup retries idle drops and collects unfinished preparations
-after six hours. After a partial rollout, redeploy a known good branch to release protected copies.
-
 **Keep snapshots private.** TEST includes the sampled slicks' EEZ, IHO and MPA areas,
 chunks, published translations and links. User-created and user-owned areas stay out.
 Source IDs, external IDs, attributes, geometry and GeoJSON are real. Public TiPG exposes
 reference AOIs and source IDs. Check API and UI access before connecting a refreshed copy.
-The archive omits original scene URLs. Both isolated restores and shared resets rebuild
+The archive omits original scene URLs. Each restore rebuilds
 the imagery URLs from scene IDs and the TEST TiTiler endpoint, without embedding credentials.
 
 **Staff access.** Only `@skytruth.org` users remain, with real IDs, emails, verification and
@@ -268,21 +266,18 @@ in test mode.
 <details>
 <summary>TEST setup and private manual refresh</summary>
 
-**Once.** Run shared TEST to export its routing. Create `cerulean_test_branch` on TEST with
-`LOGIN NOINHERIT NOCREATEDB NOCREATEROLE`, no memberships and no shared grants. TEST's owner
+**Once.** Create `cerulean_test_branch` on the existing TEST instance with
+`LOGIN NOINHERIT NOCREATEDB NOCREATEROLE` and no memberships. TEST's owner
 needs access to `postgres`, CREATEDB and PostGIS. In Secret Manager in `cerulean-338116`, store
 `cerulean_test_branch:<password>` in `cerulean-ui-test-branch` without a trailing newline.
 Use the login's random 32–128 character password (letters, digits, `_`, `-`). Grant the
-deployment identity read access to this secret. Isolated deploys read it once for restore
+deployment and TEST UI identities read access to this secret. Deploys read it once for restore
 and Pulumi. No GitHub password secret is required.
 
-**Hosted TEST UI.** Leave `TEST_UI_SHARED_DB_SECRET` unset until the UI scopes Redis and
-sessions by `TEST_DB_ROUTE` and `/api/health` returns `status: ok`, `revision` (Cloud Run
-`K_REVISION`) and `database` (PostgreSQL `current_database()`). Then grant the TEST UI
-identity read access to the same branch secret and set the GitHub `test` environment
-variable `TEST_UI_SHARED_DB_SECRET` to the UI's existing shared `DB_SECRET_NAME`.
-The deploy updates only `DB_NAME`, `DB_SECRET_NAME` and `TEST_DB_ROUTE` on `cerulean-ui-test`.
-If routing or verification fails, the previous database stays protected for recovery.
+**Hosted TEST UI.** The backend updates only `DB_NAME`, `DB_SECRET_NAME` and
+`TEST_DB_ROUTE` on `cerulean-ui-test`. The run ID and attempt scope Redis and sessions.
+Independent UI image deploys preserve these settings. The backend checks that the new
+revision serves all traffic and `/api/health` reports that revision and database.
 
 Use a dedicated private bucket with uniform access and enforced public access prevention.
 Check inherited grants, versioning and soft delete. Give TEST object get/list only and the
@@ -324,9 +319,9 @@ to accounts and sessions. Disable the login after use, including on failure.
    counts and size (1 GiB dump, 4 GiB restored). Copy the printed `TEST_SNAPSHOT_SHA256`
    directly into the GitHub repository variable of that name. TEST checks the
    downloaded bytes against it before restore. A newer upload alone cannot switch samples.
-4. Run **Test and Deploy** with `isolated_database` checked. Verify the active database
+4. Run **Test and Deploy**. Verify the active database
    and public TiPG output. Real scene and slick geometry and times remain. Refresh manually
-   after PROD schema changes and at least every 14 days while using isolation. Stale or
+   after PROD schema changes and at least every 14 days while using TEST. Stale or
    missing approved samples stop the deploy. Rehearse production-scale locking separately.
 
 </details>

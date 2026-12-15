@@ -142,7 +142,7 @@ def test_write_ais_slices(asa_main):
     assert all(table.column_names == ["timestamp", "lon"] for table in tables)
 
 
-def test_force_retry_recreates_a_purged_task_on_the_same_day(monkeypatch):
+def test_asa_task_deduplication_and_routing(asa_main, monkeypatch):
     # Cloud Tasks remembers a deleted name. Simulate the name reservation after purge.
     reserved_names = set()
 
@@ -168,11 +168,45 @@ def test_force_retry_recreates_a_purged_task_on_the_same_day(monkeypatch):
             "scene", ["VESSEL"], task_suffix=[7], force_retry=force_retry
         )
 
-    assert enqueue() is not None
+    monkeypatch.setenv(
+        "DB_URL", "postgresql+asyncpg://host/cerulean-cloud-staging-database"
+    )
+    legacy = enqueue()
+    assert legacy.name.startswith("asa-scene-") and "ceru_test_" not in legacy.name
     assert enqueue() is None
     assert enqueue(True) is not None
     assert enqueue(True) is not None
     assert len(reserved_names) == 3
+
+    monkeypatch.setenv(
+        "DB_URL", "postgresql+asyncpg://user:pw@/ceru_test_7_1?host=/cloudsql/instance"
+    )
+    old = enqueue()
+    assert old.name == legacy.name + "-ceru_test_7_1"
+    assert enqueue() is None
+    monkeypatch.setenv("DB_URL", "postgresql+asyncpg://user:pw@host:5432/ceru_test_7_2")
+    current = enqueue()
+    assert current.name == legacy.name + "-ceru_test_7_2"
+
+    monkeypatch.setenv("API_KEY", "key")
+    monkeypatch.setenv("ASA_IS_DRY_RUN", "")
+    handle = AsyncMock(return_value="Success!")
+    monkeypatch.setattr(asa_main, "handle_asa_request", handle)
+    request = SimpleNamespace(
+        headers={"Authorization": "Bearer key"},
+        get_json=lambda **_: {"scene_id": "scene"},
+    )
+    for task in (legacy, old):
+        request.headers["X-CloudTasks-TaskName"] = task.name
+        assert "Skipped" in asa_main.main(request)
+    handle.assert_not_awaited()
+    request.headers["X-CloudTasks-TaskName"] = current.name
+    assert asa_main.main(request) == "Success!"
+    del request.headers["X-CloudTasks-TaskName"]  # Direct manual request
+    assert asa_main.main(request) == "Success!"
+    monkeypatch.setenv("ASA_IS_DRY_RUN", "True")
+    assert asa_main.main(request) == "Success!"
+    assert handle.await_count == 2
 
 
 def test_overlapping_asa_batches(asa_main, postgresql, monkeypatch):
