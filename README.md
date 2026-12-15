@@ -332,47 +332,48 @@ to accounts and sessions. Disable the login after use, including on failure.
 </details>
 
 **Automatic sanitization after a Console restore** (disabled by default).
-Before restoring, dispatch **Database maintenance → refresh** on reviewed main.
-Supply the exact verified PROD backup (`projects/cerulean-338116/backups/UID`) and
-Console operator email. Confirm an independent recovery point, target capacity,
-drained clients and exclusive restore access. Keep outbound delivery suppressed.
-Wait for **Armed** in the approved run (65 minutes for cached connector certificates).
-Restore that backup to the printed STAGING instance in Console within the two-hour
-window. This is the last operator step. The same run checks the audit records and
-operation, repairs the copied roles and database, runs [the sanitizer](scripts/branch_db/sanitize_staging.sql)
-and verifies its receipt, data and a tile before lifting the block. It leaves
-service settings unchanged. An ordinary disaster recovery restore never starts a run.
+Dispatch **Database maintenance → refresh** on reviewed main with the exact PROD backup
+(`projects/cerulean-338116/backups/UID`) and Console operator email. Confirm capacity,
+an independent recovery point, drained clients and exclusive restore access. Keep
+outbound delivery suppressed. After approval the run isolates STAGING and waits 65
+minutes for cached certificates to expire. Wait for **Armed**, then restore that
+backup to the printed STAGING instance in Console. The run waits up to two hours for
+a successful matching operation and audit records. No further operator step is needed.
 
-**Before enabling**, prove the following with synthetic data in an authorized disposable
-trial. The current smaller STAGING tier is ineligible. No live restore is authorized.
+The copy keeps its PROD database name while the workflow repairs logins, checks the
+reviewed schema, runs [the sanitizer](scripts/branch_db/sanitize_staging.sql) and
+validates the receipt, data, scene URLs and an imagery tile. It then renames the
+database and sets the STAGING password together. It checks the receipt as the STAGING
+login before releasing isolation. A restore outside an approved run starts nothing.
+
+**Before enabling**, prove the following on a disposable Cloud SQL instance with
+synthetic data. The current STAGING tier is too small. No live restore is authorized.
 
 - Restrict the reviewer-protected `staging-refresh` environment to main. Set
   `STAGING_REFRESH_WIF_PROVIDER`, `STAGING_RESTORE_ACCOUNT` and `STAGING_REFRESH_TITILER_URL`
   (the STAGING `titiler_sentinel_url` output). Store `STAGING_REFRESH_PASSWORD` and
-  `STAGING_REFRESH_TITILER_KEY` as environment secrets.
-- Require PostgreSQL 18, at least
-  the source CPU, RAM and storage, connector enforcement, connector-compatible clients
-  and IAM database authentication. Verify the backup has the expected database, owner,
-  and recovery IAM login with rights to rename the database, change ownership and manage
-  the copied owner, reader and postgres credentials. Review grants and membership.
-  Restrict `STAGING_RESTORE_ACCOUNT` to this workflow, STAGING connection and IAM login,
-  audit/operation and policy reads, and binding one dedicated tag to STAGING. Prove
-  it cannot access PROD or initiate restores.
+  `STAGING_REFRESH_TITILER_KEY` as environment secrets. Set `APPROVED_SCHEMA_SHA256`
+  from the private schema-only review in TEST step 1 above. Review all added fields
+  against the sanitizer before approving a new digest.
+- Require PostgreSQL 18, at least the source CPU, RAM and storage, connector enforcement,
+  compatible clients and IAM database authentication. Verify the backup includes the
+  recovery IAM login with rights to rename the database, change ownership and manage
+  the copied owner, reader and postgres roles. Restrict the workflow account to STAGING
+  connection and IAM login, policy, operation and audit reads and the one tag binding.
+  Prove it cannot connect to PROD or initiate restores.
 - Set repository variables `STAGING_REFRESH_INSTANCE` and `STAGING_RESTORE_TAG`
-  (`tagValues/ID`) consistently across both environments. Give deploy and maintenance
-  identities tag listing access. The project deny policy `staging-restore` must have one
-  rule matching `resource.matchTagId('tagKeys/ID', 'tagValues/ID')` denying Cloud SQL
-  connect, executeSql, executeSqlReadOnly, export and clone to everyone except the
-  recovery account. Verify that the tag and denial survive restore, including UI,
-  tagged revisions, workers and direct clients. Check staff login and public access
-  after cleanup. Only then set protected `STAGING_RESTORE_VERIFIED` to the connection name.
+  (`tagValues/ID`). Give deploy and refresh identities tag listing access. Require one
+  project deny rule in `staging-restore` matching `resource.matchTagId('tagKeys/ID', 'tagValues/ID')`
+  denying Cloud SQL connect, executeSql, executeSqlReadOnly, export and clone to everyone
+  except the recovery account. Verify denial across restore for direct clients, UI,
+  workers and tagged revisions. Check staff login and public access after cleanup.
+  Only then set protected `STAGING_RESTORE_VERIFIED` to the connection name.
 
-On failure or cancellation, keep the tag and backups restricted. The tag blocks
-deploys and maintenance independently of the runner. Check the operation and
-`staging_restore.receipt` before any intervention. Validate a committed result or
-recover from the independent backup under isolation. Never replay a run. Remove the
-tag manually only after verified recovery. Review schema changes against both fixtures
-before changing the sanitizer's Alembic revision or column hashes.
+On failure keep the isolation tag and restrict backups, which may contain raw data.
+The tag also blocks deploys. To resume a verified restore within seven days, dispatch
+a new refresh with the same backup and operator and the exact `resume_operation` ID.
+A matching receipt skips committed cleanup. If the restore cannot be verified, recover
+under isolation from the independent backup and verify recovery before removing the tag.
 
 We are using [alembic](https://alembic.sqlalchemy.org/en/latest/tutorial.html) to run migration in our database. You can create a new revision using:
 ```sh

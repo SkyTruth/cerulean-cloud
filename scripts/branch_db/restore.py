@@ -7,14 +7,15 @@ import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import time
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 PROJECT = "cerulean-338116"
 REGION = "europe-west1"
 SOURCE = "cerulean-cloud-prod20240903-database"
-WINDOW = 2 * 60 * 60
+READER = "cerulean_snapshot_reader"
 SQL = Path(__file__).with_name("sanitize_staging.sql").read_bytes()
 
 
@@ -39,34 +40,47 @@ def timestamp(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
 
 
-def matching_restore(instance, start, backup, principal):
-    target = f"projects/{PROJECT}/instances/{instance}"
-    since = datetime.fromtimestamp(start, timezone.utc).isoformat()
+def approved_restore(instance, backup, principal, start, resume):
+    restores = gcloud(
+        "sql operations list",
+        "--instance",
+        instance,
+        "--filter=operationType=RESTORE_VOLUME",
+    )
+    newest = max(restores, key=lambda op: timestamp(op["insertTime"]), default=None)
+    if not resume:
+        recent = [op for op in restores if timestamp(op["insertTime"]) >= start]
+        require(len(recent) <= 1, "Competing restores")
+        if not recent or newest["status"] != "DONE":
+            return None
+    require(
+        newest
+        and (not resume or newest["name"] == resume)
+        and newest["operationType"] == "RESTORE_VOLUME"
+        and newest["targetProject"] == PROJECT
+        and newest["targetId"] == instance
+        and all(op["status"] == "DONE" for op in restores)
+        and not newest.get("error"),
+        "Missing, competing or failed restore",
+    )
+    operation = newest["name"]
     entries = gcloud(
         "logging read",
-        f'''
-        log_id("cloudaudit.googleapis.com/activity")
-        resource.type="cloudsql_database"
-        resource.labels.database_id="{PROJECT}:{instance}"
+        f'''log_id("cloudaudit.googleapis.com/activity")
         protoPayload.serviceName="cloudsql.googleapis.com"
         protoPayload.methodName="cloudsql.instances.restoreBackup"
-        protoPayload.resourceName="{target}"
-        timestamp>="{since}"''',
-        "--limit=100",
+        protoPayload.resourceName="projects/{PROJECT}/instances/{instance}"
+        operation.id="{operation}"''',
+        "--freshness=7d",
     )
-    operation = None
-    flags = set()
+    started = finished = False
     for entry in entries:
         op, payload = entry["operation"], entry["protoPayload"]
-        operation = operation or op["id"]
         require(
-            start <= timestamp(entry["timestamp"]) <= time.time()
-            and op["id"] == operation
-            and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", operation),
-            "Conflicting restore operations",
+            op["id"] == operation and not payload.get("status", {}).get("code"),
+            "Conflicting or failed restore",
         )
-        require(payload.get("status", {}) in ({}, {"code": 0}), "Restore failed")
-        if op.get("first") is True:
+        if op.get("first"):
             body = payload["request"]["body"]
             require(
                 payload["authenticationInfo"]["principalEmail"] == principal
@@ -74,59 +88,48 @@ def matching_restore(instance, start, backup, principal):
                 and not {"restoreBackupContext", "backupdrBackup"}.intersection(body),
                 "Unapproved backup or operator",
             )
-            flags.add("first")
-        if op.get("last") is True:
-            flags.add("last")
-    require(len(entries) < 100, "Ambiguous restore history")
-    if len(flags) == 2:
+            started = True
+        finished |= op.get("last", False)
+    if started and finished:
         return operation
 
 
-def verify(instance, start, operation):
-    # A second restore invalidates even a genuine, successful audit pair.
-    operations = gcloud("sql operations list", "--instance", instance)
-    recent = [
-        op["name"]
-        for op in operations
-        if op["operationType"] == "RESTORE_VOLUME"
-        and (op["status"] != "DONE" or timestamp(op["endTime"]) >= start)
-    ]
-    require(recent == [operation], "Missing or competing restore")
-    op = gcloud("sql operations describe", operation)
-    inserted, ended = timestamp(op["insertTime"]), timestamp(op["endTime"])
-    require(
-        op["targetProject"] == PROJECT
-        and op["targetId"] == instance
-        and op["name"] == operation
-        and op["operationType"] == "RESTORE_VOLUME"
-        and op["status"] == "DONE"
-        and not op.get("error")
-        and start <= inserted <= ended <= time.time() < start + WINDOW,
-        "Restore is stale or unsuccessful",
-    )
-
-
-def sanitize(admin, app, operation, endpoint, key, check):
+def sanitize(account, operation, endpoint, check):
     import psycopg
     from . import deploy, snapshot
 
-    # The recovery IAM login must be present in the backup. Preserve owner OIDs.
-    temporary = dict(app, password=secrets.token_urlsafe(32))
-    for attempt in range(30):
-        try:
-            conn = psycopg.connect(**admin, connect_timeout=10)
-            break
-        except psycopg.OperationalError:
-            if attempt == 29:
-                raise
-            time.sleep(5)
-    owner = deploy.STAGING_LIVE
-    with conn:
+    live = deploy.STAGING_LIVE
+    resuming = os.environ.get("RESUME_OPERATION") == operation
+    admin = deploy.local(5435, account.removesuffix(".gserviceaccount.com"), "")
+    db = deploy.local(5434, live, secrets.token_urlsafe(32), SOURCE)
+    published = deploy.local(5434, live, os.environ["STAGING_REFRESH_PASSWORD"], live)
+    digest = hashlib.sha256(SQL).hexdigest()
+
+    def verify_receipt(db):
+        with psycopg.connect(**db) as conn:
+            receipt = conn.execute("""
+                SELECT operation,digest FROM staging_restore.receipt
+                WHERE db=(SELECT oid FROM pg_database WHERE datname=current_database()) AND login=session_user
+            """).fetchall()
+            require(receipt == [(operation, digest)], "Invalid sanitizer receipt")
+
+    def validate(db):
+        verify_receipt(db)
+        snapshot.validate(db, full=True)
+        snapshot.check_scene_urls(db, endpoint)
+        deploy.check_staging_tile(
+            db, endpoint, os.environ["STAGING_REFRESH_TITILER_KEY"]
+        )
+
+    with psycopg.connect(**admin, connect_timeout=30) as conn:
         databases = conn.execute("""
             SELECT datname FROM pg_database WHERE NOT datistemplate
             AND datname NOT IN ('postgres','cloudsqladmin')
         """).fetchall()
-        require(databases == [(SOURCE,)], "Unexpected restored databases")
+        if databases == [(live,)] and resuming:
+            # A previous run may have committed the rename before it lost the runner.
+            return validate(published)
+        require(databases == [(SOURCE,)], "STAGING holds no pending PROD copy")
         clients = conn.execute("""
             SELECT pid FROM pg_stat_activity WHERE backend_type='client backend'
             AND pid<>pg_backend_pid() AND usename NOT LIKE 'cloudsql%'
@@ -137,53 +140,56 @@ def sanitize(admin, app, operation, endpoint, key, check):
             (current_user,'postgres','cloudsqladmin','cloudsqlagent','cloudsqlconnpooladmin',
              'cloudsqlimportexport','cloudsqllogical','cloudsqlobservability','cloudsqlreplica')
         """)
-        reader = "cerulean_snapshot_reader"
-        roles = {row[0] for row in logins}
-        require(roles in ({SOURCE}, {SOURCE, reader}), "Unexpected restored logins")
+        roles = {r[0] for r in logins}
+        expected = live if resuming and SOURCE not in roles else SOURCE
+        require(roles - {READER} == {expected}, "Unexpected restored logins")
         check()
-        conn.execute(f"""
-            ALTER ROLE postgres PASSWORD NULL;
-            ALTER ROLE "{SOURCE}" RENAME TO "{owner}";
-            ALTER DATABASE "{SOURCE}" RENAME TO "{owner}";
-            ALTER DATABASE "{owner}" OWNER TO "{owner}";
-            REVOKE CONNECT ON DATABASE "{owner}" FROM PUBLIC
-        """)
-        if reader in roles:
-            conn.execute("ALTER ROLE cerulean_snapshot_reader NOLOGIN PASSWORD NULL")
-        conn.pgconn.change_password(owner.encode(), temporary["password"].encode())
+        if SOURCE in roles:
+            conn.execute(f"""
+                ALTER ROLE "{SOURCE}" RENAME TO "{live}";
+                ALTER ROLE postgres PASSWORD NULL;
+                ALTER DATABASE "{SOURCE}" OWNER TO "{live}";
+                REVOKE CONNECT ON DATABASE "{SOURCE}" FROM PUBLIC
+            """)
+        if READER in roles:
+            conn.execute(f"ALTER ROLE {READER} NOLOGIN PASSWORD NULL")
+        conn.pgconn.change_password(live.encode(), db["password"].encode())
 
-    digest = hashlib.sha256(SQL).hexdigest()
-    with psycopg.connect(**temporary) as conn:
+    # Reuse the reviewed public DDL digest, including functions and triggers.
+    with tempfile.TemporaryDirectory() as directory:
+        schema = Path(directory) / "public.dump"
+        snapshot.dump(db, schema, "--schema-only")
+        require(
+            snapshot.ddl_digest(schema) == os.environ["APPROVED_SCHEMA_SHA256"],
+            "Unexpected public schema",
+        )
+    with psycopg.connect(**db) as conn:
         check()
-        conn.execute(
-            "CREATE TEMP TABLE sanitize_request(tile_endpoint text) ON COMMIT DROP"
-        )
-        conn.execute("INSERT INTO pg_temp.sanitize_request VALUES (%s)", (endpoint,))
-        conn.execute(SQL)
-        conn.execute("""
-            CREATE SCHEMA staging_restore;
-            REVOKE ALL ON SCHEMA staging_restore FROM PUBLIC;
-            CREATE TABLE staging_restore.receipt(operation text PRIMARY KEY, digest text, db oid, login name);
-            REVOKE ALL ON staging_restore.receipt FROM PUBLIC
-        """)
-        conn.execute(
-            """
-            INSERT INTO staging_restore.receipt SELECT %s,%s,oid,session_user
-            FROM pg_database WHERE datname=current_database()
-            """,
-            (operation, digest),
-        )
-        conn.pgconn.change_password(owner.encode(), app["password"].encode())
-    with psycopg.connect(**app) as conn:
-        receipt = conn.execute("""
-            SELECT operation,digest FROM staging_restore.receipt
-            WHERE db=(SELECT oid FROM pg_database WHERE datname=current_database()) AND login=session_user
-        """).fetchall()
-        require(receipt == [(operation, digest)], "Invalid sanitizer receipt")
-    snapshot.validate(app, full=True)
-    snapshot.check_scene_urls(app, endpoint)
-    deploy.check_staging_tile(app, endpoint, key)
+        receipt = conn.execute(
+            "SELECT to_regclass('staging_restore.receipt')"
+        ).fetchone()[0]
+        if not resuming or not receipt:
+            conn.execute("SET LOCAL sanitize.apply = 'on'")
+            conn.execute(SQL)
+            finish = psycopg.sql.SQL("""
+                UPDATE public.sentinel1_grd SET url = {0} WHERE url IS DISTINCT FROM {0};
+                CREATE SCHEMA staging_restore;
+                REVOKE ALL ON SCHEMA staging_restore FROM PUBLIC;
+                CREATE TABLE staging_restore.receipt(operation text PRIMARY KEY, digest text, db oid, login name)
+            """)
+            conn.execute(finish.format(deploy.scene_url_sql(endpoint)))
+            conn.execute(
+                """INSERT INTO staging_restore.receipt SELECT %s,%s,oid,session_user
+                   FROM pg_database WHERE datname=current_database()""",
+                (operation, digest),
+            )
+    validate(db)
     check()
+    # Only now publish the STAGING database and its permanent password, atomically.
+    with psycopg.connect(**admin) as conn:
+        conn.execute(f'ALTER DATABASE "{SOURCE}" RENAME TO "{live}"')
+        conn.pgconn.change_password(live.encode(), published["password"].encode())
+    verify_receipt(published)
 
 
 def check_policy(account, tag):
@@ -235,17 +241,18 @@ def main(action):
     def locked():
         return any(b["tagValue"] == tag for b in binding("list"))
 
-    require(not locked(), "STAGING is isolated. Investigate the previous run.")
     if action == "guard":
+        require(not locked(), "STAGING is isolated")
         return
     from . import deploy
 
     backup, principal = env["BACKUP"], env["RESTORE_PRINCIPAL"]
     account = env["RESTORE_ACCOUNT"]
+    resume = env.get("RESUME_OPERATION")
     require(
         action == "refresh"
-        and env["GITHUB_RUN_ATTEMPT"] == "1"
-        and env["GITHUB_REF"] == "refs/heads/main"
+        and re.fullmatch("[0-9a-f]{64}", env["APPROVED_SCHEMA_SHA256"])
+        and bool(resume) == locked()
         and re.fullmatch(f"projects/{PROJECT}/backups/[a-zA-Z0-9_-]+", backup)
         and re.fullmatch(r"[\w.+-]+@[\w.-]+", principal)
         and env["RECOVERY_CONFIRMED"] == "true"
@@ -276,43 +283,39 @@ def main(action):
             "STAGING isolation or readiness check failed",
         )
 
-    ready(require_lock=False)
-    binding("create")
-    require(locked(), "Missing STAGING isolation tag")
-    print(
-        "STAGING locked. Waiting for cached connector certificates to expire. Do not restore yet.",
-        flush=True,
-    )
-    time.sleep(65 * 60)
+    if not resume:
+        ready(require_lock=False)
+        binding("create")
+        require(locked(), "Missing STAGING isolation tag")
+        print(
+            "STAGING locked. Waiting 65 minutes for cached certificates. Do not restore yet.",
+            flush=True,
+        )
+        time.sleep(65 * 60)
     ready()
     start = time.time()
-    print(
-        f"Armed for the approved Console restore to {instance} for two hours.",
-        flush=True,
-    )
-    while time.time() < start + WINDOW:
-        operation = matching_restore(instance, start, backup, principal)
-        if operation:
+    if not resume:
+        print(f"Armed. Restore {backup} to {instance} in Cloud Console.", flush=True)
+
+    def approved():
+        return approved_restore(instance, backup, principal, start, resume)
+
+    while time.time() < start + 7200:
+        if operation := approved():
             break
-        time.sleep(20)
+        time.sleep(30)
     else:
-        raise Blocked("No matching restore within two hours")
+        raise Blocked("No approved restore in two hours")
 
     def check():
         ready()
-        verify(instance, start, operation)
+        require(approved() == operation, "Restore changed during cleanup")
 
+    print(f"Verified restore {operation}. Sanitizing STAGING.", flush=True)
+    sanitize(account, operation, endpoint, check)
     check()
-    print(f"Verified {operation}. Sanitizing STAGING.", flush=True)
-    admin = deploy.local(5435, account.removesuffix(".gserviceaccount.com"), "")
-    app = deploy.local(
-        5434, deploy.STAGING_LIVE, env["STAGING_REFRESH_PASSWORD"], deploy.STAGING_LIVE
-    )
-    sanitize(admin, app, operation, endpoint, env["STAGING_REFRESH_TITILER_KEY"], check)
     binding("delete")
-    print(
-        f"Validated {operation} in {time.time() - start:.0f}s. Removed STAGING isolation tag."
-    )
+    print(f"STAGING serves the sanitized copy from {operation}.")
 
 
 if __name__ == "__main__":

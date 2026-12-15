@@ -135,7 +135,9 @@ def history(database, postgresql, tmp_path, monkeypatch, request):
         postgresql.execute("""
             DROP TABLE source_natural;
             ALTER TABLE users ALTER COLUMN "emailConsent" SET DEFAULT false;
-            CREATE TABLE asa_backfill_receipt_20261120_pre2023 (id bigint);
+            CREATE TABLE asa_backfill_receipt_20261120_pre2023 (
+                id bigint PRIMARY KEY, vessel_set boolean NOT NULL, infra_set boolean NOT NULL, dark_set boolean NOT NULL);
+            INSERT INTO asa_backfill_receipt_20261120_pre2023 VALUES (1,true,false,true);
         """)
     postgresql.execute(Path("scripts/branch_db/reader.sql").read_text())
     reader = dict(database, user="cerulean_snapshot_reader")
@@ -471,8 +473,8 @@ def console(monkeypatch):
         STAGING_REFRESH_INSTANCE=target,
         STAGING_RESTORE_TAG=tag,
         RESTORE_ACCOUNT=account,
-        GITHUB_RUN_ATTEMPT="1",
-        GITHUB_REF="refs/heads/main",
+        APPROVED_SCHEMA_SHA256="f" * 64,
+        RESUME_OPERATION="",
         BACKUP=backup,
         RESTORE_PRINCIPAL=principal,
         RECOVERY_CONFIRMED="true",
@@ -484,6 +486,11 @@ def console(monkeypatch):
     now = "2026-12-14T12:00:00Z"
     clock = Mock()
     clock.time.return_value = restore.timestamp(now)
+
+    def sleep(seconds):
+        clock.time.return_value += 7201 if seconds == 30 else 0
+
+    clock.sleep.side_effect = sleep
     monkeypatch.setattr(restore, "time", clock)
     end = dict(timestamp=now, operation=dict(id="op", last=True), protoPayload={})
     start = dict(
@@ -502,7 +509,6 @@ def console(monkeypatch):
         operationType="RESTORE_VOLUME",
         status="DONE",
         insertTime=now,
-        endTime=now,
     )
     bindings = []
     permissions = "connect executeSql executeSqlReadOnly export clone".split()
@@ -533,7 +539,6 @@ def console(monkeypatch):
             settings=settings,
         ),
         "sql operations list": [op],
-        "sql operations describe": op,
     }
 
     def gcloud(command, *args):
@@ -541,6 +546,8 @@ def console(monkeypatch):
             if args[0] == "create":
                 bindings.append({"tagValue": tag})
             if args[0] == "delete":
+                if responses.pop("interrupted", False):
+                    raise SystemExit
                 bindings.pop()
             return bindings
         if command == "logging read":
@@ -577,10 +584,6 @@ def test_restore_stays_locked(console, monkeypatch, fault):
         operations[0]["error"] = {"errors": [{}]}
     if fault == "missing":
         logs.pop(0)
-        restore.time.sleep.side_effect = lambda seconds: setattr(
-            restore.time.time, "return_value", restore.time.time() + seconds
-        )
-        logs[0]["timestamp"] = "2026-12-14T13:05:00Z"
     if fault == "stale":
         operations[0]["insertTime"] = "2026-12-14T11:00:00Z"
     if fault == "concurrent":
@@ -599,7 +602,8 @@ def test_restore_stays_locked(console, monkeypatch, fault):
         ("prod", None),
         ("prod", "rollback"),
         ("fresh", "tile"),
-        ("prod", "second"),
+        ("prod", "release"),
+        ("fresh", "second"),
     ],
     indirect=["history"],
 )
@@ -622,20 +626,9 @@ def test_console_restore(
     snapshot.dump(database, archive, "--exclude-table-data=public.spatial_ref_sys")
     tile = BytesIO()
     Image.linear_gradient("L").save(tile, format="PNG")
-    response = httpx.Response(
-        403 if failure == "tile" else 200,
-        content=tile.getvalue(),
-        request=httpx.Request("GET", STAGING_TILER),
-    )
-
-    def tile_request(*args, **kwargs):
-        if failure == "second":
-            console[1]["sql operations list"].append(
-                dict(name="second", operationType="RESTORE_VOLUME", status="RUNNING")
-            )
-        return response
-
-    monkeypatch.setattr(httpx, "get", tile_request)
+    request = httpx.Request("GET", STAGING_TILER)
+    tiler = Mock(return_value=httpx.Response(403, request=request))
+    monkeypatch.setattr(httpx, "get", tiler)
     with snapshot.scratch_database() as admin:
         with psycopg.connect(**admin, autocommit=True) as conn:
             conn.execute(f"""
@@ -665,72 +658,114 @@ def test_console_restore(
             admin, user=restore.SOURCE, dbname=restore.SOURCE, password="copied"
         )
         snapshot.restore(source, archive)
+
+        # Use the same public-schema review process as the workflow.
+        def approve_schema(db):
+            schema = tmp_path / "approved.dump"
+            snapshot.dump(db, schema, "--schema-only")
+            monkeypatch.setenv("APPROVED_SCHEMA_SHA256", snapshot.ddl_digest(schema))
+
+        approve_schema(source)
+        monkeypatch.setattr(
+            deploy,
+            "local",
+            lambda port, user, password, dbname="postgres": dict(
+                admin,
+                user="recovery" if port == 5435 else user,
+                password=password,
+                dbname=dbname,
+            ),
+        )
+        # Live PROD has no STAGING login, so the sanitizer cannot apply there.
+        with (
+            psycopg.connect(**source) as conn,
+            pytest.raises(psycopg.Error, match="quarantined"),
+        ):
+            conn.execute(restore.SQL)
         db = dict(
             admin,
             user=deploy.STAGING_LIVE,
             dbname=deploy.STAGING_LIVE,
             password="new-password",
         )
-        recovery = dict(admin, user="recovery")
-        monkeypatch.setattr(
-            deploy, "local", lambda port, *args: recovery if port == 5435 else db
-        )
-        with (
-            psycopg.connect(**source) as conn,
-            pytest.raises(psycopg.Error, match="STAGING"),
-        ):
-            conn.execute(restore.SQL)
-        if failure:
-            errors = {
-                "rollback": psycopg.errors.CheckViolation,
-                "tile": httpx.HTTPStatusError,
-                "second": restore.Blocked,
-            }
-            with pytest.raises(errors[failure]):
+        copy = dict(admin, user="cloudsqladmin", dbname=restore.SOURCE)
+        if failure in ("rollback", "tile"):
+            expected = (
+                psycopg.errors.CheckViolation
+                if failure == "rollback"
+                else httpx.HTTPStatusError
+            )
+            with pytest.raises(expected):
                 restore.main("refresh")
             with pytest.raises(restore.Blocked, match="isolated"):
                 restore.main("guard")
-        else:
-            restore.main("refresh")
-            restore.main("guard")
-        with pytest.raises(
-            psycopg.OperationalError, match="password authentication failed"
-        ):
-            psycopg.connect(**dict(db, password="copied"))
-        if failure == "rollback":
-            with pytest.raises(
-                psycopg.OperationalError, match="password authentication failed"
-            ):
-                psycopg.connect(**db)
-            db = dict(db, user="cloudsqladmin")
-        with psycopg.connect(**db, autocommit=True) as conn:
+            for login in (db, dict(db, dbname=restore.SOURCE), source):
+                with pytest.raises(psycopg.OperationalError):
+                    psycopg.connect(**login)
+            monkeypatch.setenv("RESUME_OPERATION", "op")
             if failure == "rollback":
-                assert conn.execute(
-                    "SELECT to_regclass('staging_restore.receipt')"
-                ).fetchone() == (None,)
-                assert conn.execute("SELECT 1 FROM sessions").fetchone()
-                assert conn.execute(
-                    "SELECT 1 FROM tag WHERE short_name='exc'"
-                ).fetchone()
-                conn.execute(f'SET SESSION AUTHORIZATION "{deploy.STAGING_LIVE}"')
-                conn.execute(restore.SQL)
-                assert conn.execute("SELECT 1 FROM sessions").fetchone()
-                conn.execute("ALTER TABLE slick ADD COLUMN unexpected_text text")
-                with pytest.raises(psycopg.Error, match="Unexpected public schema"):
+                with psycopg.connect(**copy, autocommit=True) as conn:
+                    conn.execute(
+                        "ALTER TABLE sentinel1_grd DROP CONSTRAINT late_failure"
+                    )
+                    conn.execute(f'SET SESSION AUTHORIZATION "{deploy.STAGING_LIVE}"')
                     conn.execute(restore.SQL)
-                conn.execute("ALTER TABLE slick DROP COLUMN unexpected_text")
-                conn.execute(
-                    "ALTER TABLE source_to_tag DISABLE TRIGGER source_to_tag_sync_exc_state_delete"
-                )
-                with pytest.raises(psycopg.Error, match="EXC"):
-                    conn.execute(restore.SQL)
-                return
+                    assert conn.execute("SELECT 1 FROM sessions").fetchone()
+                    conn.execute(
+                        "ALTER TABLE source_to_tag DISABLE TRIGGER source_to_tag_sync_exc_state_delete"
+                    )
+                    with pytest.raises(psycopg.Error, match="EXC"):
+                        conn.execute(restore.SQL)
+                    conn.execute(
+                        "ALTER TABLE source_to_tag ENABLE TRIGGER source_to_tag_sync_exc_state_delete"
+                    )
+                approve_schema(copy)
+                with psycopg.connect(**copy) as conn:
+                    conn.execute("ALTER TABLE slick ADD COLUMN unexpected_text text")
+                with pytest.raises(restore.Blocked, match="Unexpected public schema"):
+                    restore.main("refresh")
+                with psycopg.connect(**copy) as conn:
+                    conn.execute("ALTER TABLE slick DROP COLUMN unexpected_text")
+            else:
+                with psycopg.connect(**copy) as conn:
+                    assert conn.execute(
+                        "SELECT operation FROM staging_restore.receipt"
+                    ).fetchall() == [("op",)]
+                monkeypatch.setenv("RESUME_OPERATION", "wrong")
+                with pytest.raises(restore.Blocked):
+                    restore.main("refresh")
+                monkeypatch.setenv("RESUME_OPERATION", "op")
+        tiler.return_value = httpx.Response(
+            200, content=tile.getvalue(), request=request
+        )
+        if failure == "release":
+            console[1]["interrupted"] = True
+            with pytest.raises(SystemExit):
+                restore.main("refresh")
+            with pytest.raises(restore.Blocked, match="isolated"):
+                restore.main("guard")
+            monkeypatch.setenv("RESUME_OPERATION", "op")
+        if failure == "second":
+
+            def second_restore(*args, **kwargs):
+                ops = console[1]["sql operations list"]
+                ops.append(dict(ops[0], name="second", status="RUNNING"))
+                return tiler.return_value
+
+            tiler.side_effect = second_restore
+            with pytest.raises(restore.Blocked, match="Competing"):
+                restore.main("refresh")
+            with pytest.raises(restore.Blocked, match="isolated"):
+                restore.main("guard")
+            return
+        restore.main("refresh")
+        restore.main("guard")
+        with pytest.raises(psycopg.OperationalError, match="authentication failed"):
+            psycopg.connect(**dict(db, password="copied"))
+        with psycopg.connect(**db, autocommit=True) as conn:
             assert conn.execute(
-                "SELECT operation FROM staging_restore.receipt"
-            ).fetchall() == [("op",)]
-            assert not conn.execute(
                 "SELECT rolcanlogin FROM pg_roles WHERE rolname='cerulean_snapshot_reader'"
-            ).fetchone()[0]
+            ).fetchone() == (False,)
             check_copy(conn, postgresql)
             for query in (
                 "SELECT * FROM trigger ORDER BY id",
@@ -748,4 +783,3 @@ def test_console_restore(
             ):
                 assert conn.execute(query).fetchone() is None, query
         assert snapshot.validate(db, full=True)["orchestrator_run"] == 1101
-        snapshot.check_scene_urls(db, STAGING_TILER)

@@ -11,6 +11,8 @@ on:
         description: For refresh, exact approved PROD backup resource
       restore_principal:
         description: For refresh, email of the Console operator
+      resume_operation:
+        description: Only for a failed refresh, the exact restore operation to resume
       recovery_confirmed:
         type: boolean
         description: For refresh, verified recovery point, sizing, client drain and exclusive restore window
@@ -70,6 +72,8 @@ jobs:
       - run: python -m scripts.branch_db.restore refresh
         env:
           BACKUP: ${{ inputs.backup }}
+          RESUME_OPERATION: ${{ inputs.resume_operation }}
+          APPROVED_SCHEMA_SHA256: ${{ vars.APPROVED_SCHEMA_SHA256 }}
           RESTORE_PRINCIPAL: ${{ inputs.restore_principal }}
           RECOVERY_CONFIRMED: ${{ inputs.recovery_confirmed }}
           STAGING_REFRESH_PASSWORD: ${{ secrets.STAGING_REFRESH_PASSWORD }}
