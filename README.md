@@ -253,7 +253,12 @@ deletes the live database or its last-deploy backup.
 
 - Check `pulumi stack output active_database --stack test` against the hosted
   UI's `/api/health`. Compare `pulumi stack output test_db_route --stack test`
-  with `SELECT current_setting('cerulean.test_route');` in DBeaver.
+  with the third field of the database comment in DBeaver.
+
+  ```sql
+  SELECT split_part(shobj_description(oid, 'pg_database'), ':', 3)
+  FROM pg_database WHERE datname = current_database();
+  ```
 - For a failed restore or migration, fix the branch and dispatch again. If a
   rollout stops **after the swap**, the UI may stay paused until recovery.
   A fresh deployment keeps the previous verified backup during the retry.
