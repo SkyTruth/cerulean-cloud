@@ -19,7 +19,7 @@ runs:
           sudo apt-get install -y postgresql-client-18
         fi
         echo '/usr/lib/postgresql/18/bin' >> "$GITHUB_PATH"
-    - if: inputs.operation == 'isolate' || inputs.operation == 'promote'
+    - if: inputs.operation == 'isolate'
       shell: bash
       run: pip install -r requirements.txt
     - if: inputs.operation == 'expire'
@@ -36,15 +36,19 @@ runs:
           isolate|expire)
             stack=test port=5433
             instance="$(pulumi stack output database_instance_name --stack test)" ;;
-          promote|discard|remove-retired)
+          refresh)
             stack=staging port=5434
             instance="$STAGING_REFRESH_INSTANCE" ;;
           *) exit 1 ;;
         esac
         [[ "$instance" =~ ^cerulean-338116:europe-west1:cerulean-cloud-${stack}-database-instance-[a-z0-9-]+$ ]]
-        docker run -d --rm --network host --user "$(id -u):$(id -g)" \
-          -v "$GOOGLE_APPLICATION_CREDENTIALS:/adc.json:ro" \
-          gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.28.2 \
-          --credentials-file=/adc.json --address=127.0.0.1 --port="$port" "$instance"
+        start_sql_proxy() {
+          docker run -d --rm --network host --user "$(id -u):$(id -g)" \
+            -v "$GOOGLE_APPLICATION_CREDENTIALS:/adc.json:ro" \
+            gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.28.2 \
+            --credentials-file=/adc.json --address=127.0.0.1 "$@" "$instance"
+        }
+        start_sql_proxy --port="$port"
+        if [[ "$OPERATION" == refresh ]]; then start_sql_proxy --auto-iam-authn --port=5435; fi
         timeout 60 bash -c 'until pg_isready -q -h 127.0.0.1 -p "$1"; do sleep 1; done' _ "$port"
         if [[ "$stack" == test ]]; then echo "TEST_INSTANCE=$instance" >> "$GITHUB_ENV"; fi
