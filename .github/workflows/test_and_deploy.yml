@@ -7,11 +7,6 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      isolated_database:
-        description: Force reset TEST database for this deployment
-        type: boolean
-        default: false
 
 permissions:
   id-token: write
@@ -136,7 +131,7 @@ jobs:
       TEST_SNAPSHOT_BUCKET: ${{ vars.TEST_SNAPSHOT_BUCKET }}
       TEST_SNAPSHOT_SHA256: ${{ vars.TEST_SNAPSHOT_SHA256 }}
       TEST_BRANCH_DB_SECRET: cerulean-ui-test-branch
-      TEST_UI_SHARED_DB_SECRET: ${{ vars.TEST_UI_SHARED_DB_SECRET }}
+      TEST_BRANCH_DATABASE: ceru_test_${{ github.run_id }}_${{ github.run_attempt }}
     concurrency: test
     needs: [tests]
     if: github.event_name == 'workflow_dispatch'
@@ -144,13 +139,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Select TEST database before deployment
-        env:
-          FORCE_ISOLATION: ${{ inputs.isolated_database }}
-          CONFIGURED: ${{ vars.TEST_SNAPSHOT_BUCKET != '' && vars.TEST_SNAPSHOT_SHA256 != '' }}
+      - name: Validate TEST snapshot settings and migrations
         run: |
+          : "${TEST_SNAPSHOT_BUCKET:?}" "${TEST_SNAPSHOT_SHA256:?}"
           git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
-          python3 -m stack.branch_database
+          git diff --exit-code --name-only --no-renames --diff-filter=a origin/main HEAD -- alembic/versions ||
+            { echo "::error::Sync with main and add a new revision"; exit 1; }
 
       - id: configure-docker
         name: Configure Docker

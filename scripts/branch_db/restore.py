@@ -45,15 +45,15 @@ def restores(instance):
     )
 
 
+def inserted(op):
+    return datetime.fromisoformat(op["insertTime"]).timestamp()
+
+
 def wait_for_restore(instance, backup):
     start = time.time()
     print(f"Waiting for Console restore of {backup} to {instance}.", flush=True)
     while time.time() < start + 7200:
-        recent = [
-            op
-            for op in restores(instance)
-            if datetime.fromisoformat(op["insertTime"]).timestamp() >= start
-        ]
+        recent = [op for op in restores(instance) if inserted(op) >= start]
         require(len(recent) <= 1, "Competing restores")
         if recent and recent[0]["status"] == "DONE":
             op = recent[0]
@@ -76,12 +76,9 @@ def wait_for_restore(instance, backup):
                 )
                 if event.get("first"):
                     body = payload["request"]["body"]
+                    other = {"restoreBackupContext", "backupdrBackup"} & body.keys()
                     require(
-                        body.get("backup") == backup
-                        and not {"restoreBackupContext", "backupdrBackup"}.intersection(
-                            body
-                        ),
-                        "Unapproved backup",
+                        body.get("backup") == backup and not other, "Unapproved backup"
                     )
                     started = True
                 finished |= event.get("last", False)
@@ -128,37 +125,29 @@ def refresh(instance):
 
     def check():
         operations = restores(instance)
-        op = next((o for o in operations if o["name"] == operation), None)
         require(
-            op
+            operations and all(o["status"] == "DONE" for o in operations),
+            "Missing or active restore",
+        )
+        op = max(operations, key=inserted)
+        require(
+            op["name"] == operation
             and op["operationType"] == "RESTORE_VOLUME"
             and op["targetId"] == instance
             and op["targetProject"] == PROJECT
             and not op.get("error")
-            and all(
-                o["status"] == "DONE"
-                and (
-                    o is op
-                    or datetime.fromisoformat(o["insertTime"])
-                    < datetime.fromisoformat(op["insertTime"])
-                )
-                for o in operations
-            ),
+            and all(o is op or inserted(o) < inserted(op) for o in operations),
             "Missing, competing or failed restore",
         )
 
     check()
     print(f"Verifying STAGING copy for restore {operation}.", flush=True)
     with psycopg.connect(**admin, connect_timeout=30) as conn:
-        databases = dict(
-            conn.execute(
-                """
+        names = """
             SELECT datname, shobj_description(oid,'pg_database') FROM pg_database
             WHERE datname IN (%s, %s)
-        """,
-                (SOURCE, live),
-            ).fetchall()
-        )
+        """
+        databases = dict(conn.execute(names, (SOURCE, live)).fetchall())
         require(
             SOURCE in databases and live not in databases,
             "No unambiguous pending PROD copy",
@@ -190,11 +179,7 @@ def refresh(instance):
                 REVOKE CONNECT ON DATABASE "{SOURCE}" FROM PUBLIC
             """)
             # A retry must identify this exact copy before changing any credentials.
-            conn.execute(
-                psycopg.sql.SQL("COMMENT ON DATABASE {} IS {}").format(
-                    psycopg.sql.Identifier(SOURCE), marker
-                )
-            )
+            deploy.mark(conn, SOURCE, marker)
         if READER in roles:
             conn.execute(f"ALTER ROLE {READER} NOLOGIN PASSWORD NULL")
         conn.pgconn.change_password(live.encode(), db["password"].encode())
@@ -209,12 +194,10 @@ def refresh(instance):
         )
     with psycopg.connect(**db) as conn:
         check()
-        if (
-            not resume
-            or not conn.execute(
-                "SELECT to_regclass('staging_restore.receipt')"
-            ).fetchone()[0]
-        ):
+        receipt = conn.execute(
+            "SELECT to_regclass('staging_restore.receipt')"
+        ).fetchone()[0]
+        if not resume or not receipt:
             conn.execute("SET LOCAL sanitize.apply = 'on'")
             conn.execute(SQL)
             finish = psycopg.sql.SQL("""
@@ -240,7 +223,7 @@ def refresh(instance):
     check()
     # Publish the STAGING database and permanent password together, only after validation.
     with psycopg.connect(**admin) as conn:
-        conn.execute(f'COMMENT ON DATABASE "{SOURCE}" IS NULL')
+        deploy.mark(conn, SOURCE, None)
         conn.execute(f'ALTER DATABASE "{SOURCE}" RENAME TO "{live}"')
         conn.pgconn.change_password(
             live.encode(), env["STAGING_REFRESH_PASSWORD"].encode()

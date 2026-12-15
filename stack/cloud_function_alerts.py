@@ -121,7 +121,7 @@ job = gcp.cloudscheduler.Job(
     description="Run test daily",
     schedule="0 8 * * *",  # 8 AM
     time_zone="America/New_York",
-    paused=bool(database.branch_database) if stack == "test" else None,
+    paused=True if stack == "test" else None,
     http_target=http_target,
     opts=pulumi.ResourceOptions(replace_on_changes=["schedule"]),
 )
@@ -140,7 +140,7 @@ asa_batch_check = gcp.cloudscheduler.Job(
     description="Alert in Slack when the ASA daily batch failed",
     schedule="45 9 * * *",
     time_zone="Etc/UTC",
-    paused=bool(database.branch_database) if stack == "test" else None,
+    paused=True if stack == "test" else None,
     http_target=gcp.cloudscheduler.JobHttpTargetArgs(
         http_method="POST",
         uri=fxn.service_config.uri,
