@@ -14,6 +14,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 
 from scripts.branch_db import deploy, restore, snapshot
+from scripts.schema_fixtures import aoi_fixture
 
 BASE = "9c73b5c1d2e4"  # Last revision before mandatory column labels.
 BRANCH = "ceru_test_123_1"
@@ -32,14 +33,7 @@ def database(postgresql, monkeypatch):
     monkeypatch.setenv(
         "DB_URL", "postgresql://{user}@{host}:{port}/{dbname}".format(**db)
     )
-    geojson = """{"type":"FeatureCollection","features":[{"type":"Feature",
-      "properties":{"GEONAME":"Test","MRGID":123,"SOVEREIGN1":"Testland","SOVEREIGN2":null,
-        "NAME":"Test","WDPAID":1,"DESIG":"test","DESIG_TYPE":"test","STATUS_YR":2020,
-        "MANG_AUTH":"test","PARENT_ISO":"TST"},
-      "geometry":{"type":"Polygon","coordinates":[[[-1,-1],[-1,1],[1,1],[1,-1],[-1,-1]]]}}]}"""
-    monkeypatch.setattr(
-        httpx, "get", Mock(return_value=httpx.Response(200, text=geojson))
-    )
+    monkeypatch.setattr(httpx, "get", aoi_fixture)
     return db
 
 

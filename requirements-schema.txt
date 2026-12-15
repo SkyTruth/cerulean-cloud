@@ -1,0 +1,16 @@
+# Local schema generation with Python 3.11 and native PostgreSQL/PostGIS tools.
+alembic
+alembic_utils
+geojson
+google-cloud-storage
+httpx==0.22.*
+numpy<2
+psycopg[binary]>=3,<4
+psycopg2-binary
+shapely==2.0.1
+# Pin the tools that determine the generated Python source.
+GeoAlchemy2==0.20.0
+SQLAlchemy==2.0.57
+inflect==7.5.0
+sqlacodegen==4.0.4
+ruff==0.9.6
