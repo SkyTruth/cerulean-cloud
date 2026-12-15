@@ -1,15 +1,5 @@
--- Run with psql -X in a fresh session. Preview by default. Apply only on
--- an isolated, socket-only copy with -v apply=true -v tile_endpoint=...
-\set ON_ERROR_STOP on
-\set VERBOSITY terse
-\if :{?apply}
-BEGIN;
-CREATE TEMP TABLE sanitize_request ON COMMIT DROP AS
-    SELECT :'apply'::boolean AS confirmed, :'tile_endpoint'::text AS tile_endpoint;
-\else
-BEGIN READ ONLY;
-\endif
-
+-- Read-only preview in a fresh session. The protected restore workflow
+-- supplies a transaction-local request only after verifying the restore.
 DO $sanitize$
 DECLARE
     apply_changes boolean;
@@ -41,10 +31,9 @@ BEGIN
 
     apply_changes := to_regclass('pg_temp.sanitize_request') IS NOT NULL;
     IF apply_changes THEN
-        SELECT confirmed, tile_endpoint INTO STRICT apply_changes, endpoint
+        SELECT tile_endpoint INTO STRICT endpoint
             FROM pg_temp.sanitize_request;
-        IF apply_changes IS NOT TRUE OR endpoint IS NULL OR inet_server_addr() IS NOT NULL
-           OR current_setting('listen_addresses') <> '' OR
+        IF endpoint IS NULL OR
            endpoint !~ '^https://[a-z0-9]+[.]execute-api[.]eu-central-1[.]amazonaws[.]com$' THEN
             RAISE EXCEPTION 'Invalid sanitizer request';
         END IF;
@@ -196,4 +185,3 @@ BEGIN
     RAISE NOTICE 'Sanitizer checks passed. Independent validation required.';
 END
 $sanitize$;
-COMMIT;

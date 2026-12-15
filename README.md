@@ -331,21 +331,46 @@ to accounts and sessions. Disable the login after use, including on failure.
 
 </details>
 
-**STAGING sanitizer rehearsal.** Use [the SQL script](scripts/branch_db/sanitize_staging.sql)
-only on a disposable PostgreSQL copy with TCP disabled. No live restore is authorized.
-Before a live trial, prove client isolation and administrative access after restore,
-confirm target sizing and a recovery backup, and reconcile copied logins and grants.
+**Automatic sanitization after a Console restore** (disabled by default).
+Before restoring, dispatch **Database maintenance → refresh** on reviewed main.
+Supply the exact verified PROD backup (`projects/cerulean-338116/backups/UID`) and
+Console operator email. Confirm an independent recovery point, target capacity,
+drained clients and exclusive restore access. Keep outbound delivery suppressed.
+Wait for **Armed** in the approved run (65 minutes for cached connector certificates).
+Restore that backup to the printed STAGING instance in Console within the two-hour
+window. This is the last operator step. The same run checks the audit records and
+operation, repairs the copied roles and database, runs [the sanitizer](scripts/branch_db/sanitize_staging.sql)
+and verifies its receipt, data and a tile before lifting the block. It leaves
+service settings unchanged. An ordinary disaster recovery restore never starts a run.
 
-1. Point `PGHOST` at the private socket directory. Set `PGDATABASE` and `PGUSER` to
-   `cerulean-cloud-staging-database`. Preview with `psql -X -f scripts/branch_db/sanitize_staging.sql`.
-2. Review the counts and the STAGING `titiler_sentinel_url` output. Set
-   `STAGING_REFRESH_TITILER_URL` to that endpoint without credentials. Apply once with
-   `psql -X -v apply=true -v tile_endpoint="$STAGING_REFRESH_TITILER_URL" -f scripts/branch_db/sanitize_staging.sql`.
-3. Keep the copy isolated. Check staff access, private data removal, preserved trigger
-   logs and imagery. On failure, investigate before retrying. Review schema changes
-   against Alembic and both test fixtures before updating the column hashes.
+**Before enabling**, prove the following with synthetic data in an authorized disposable
+trial. The current smaller STAGING tier is ineligible. No live restore is authorized.
 
-**STAGING refresh.** First restrict access to the old raw copy and backups, review access logs
+- Use the protected environment and credentials below. Require PostgreSQL 18, at least
+  the source CPU, RAM and storage, connector enforcement, connector-compatible clients
+  and IAM database authentication. Verify the backup has the expected database, owner,
+  and recovery IAM login with rights to rename the database, change ownership and manage
+  the copied owner, reader and postgres credentials. Review grants and membership.
+  Restrict `STAGING_RESTORE_ACCOUNT` to this workflow, STAGING connection and IAM login,
+  audit/operation and policy reads, and binding one dedicated tag to STAGING. Prove
+  it cannot access PROD or initiate restores.
+- Set repository variables `STAGING_REFRESH_INSTANCE` and `STAGING_RESTORE_TAG`
+  (`tagValues/ID`) consistently across both environments. Give deploy and maintenance
+  identities tag listing access. The project deny policy `staging-restore` must have one
+  rule matching `resource.matchTagId('tagKeys/ID', 'tagValues/ID')` denying Cloud SQL
+  connect, executeSql, executeSqlReadOnly, export and clone to everyone except the
+  recovery account. Verify that the tag and denial survive restore, including UI,
+  tagged revisions, workers and direct clients. Check staff login and public access
+  after cleanup. Only then set protected `STAGING_RESTORE_VERIFIED` to the connection name.
+
+On failure or cancellation, keep the tag and backups restricted. The tag blocks
+deploys and maintenance independently of the runner. Check the operation and
+`staging_restore.receipt` before any intervention. Validate a committed result or
+recover from the independent backup under isolation. Never replay a run. Remove the
+tag manually only after verified recovery. Review schema changes against both fixtures
+before changing the sanitizer's Alembic revision or column hashes.
+
+**STAGING candidate refresh.** First restrict access to the old raw copy and backups, review access logs
 and rotate any exposed credentials. Main pushes still migrate live STAGING. Use **Database
 maintenance** on protected main with a separate, reviewer-gated `staging-refresh` environment.
 Set its variables `STAGING_REFRESH_INSTANCE` (STAGING connection name),
@@ -354,7 +379,7 @@ to that environment and workflow on main, with Cloud SQL Client only on STAGING.
 STAGING owner's `STAGING_REFRESH_PASSWORD` there. Verify CREATEDB, PostGIS and rename rights.
 Set the environment variable `STAGING_REFRESH_TITILER_URL` to the exact output of
 `pulumi stack output titiler_sentinel_url --stack staging`. Store the STAGING tiler's
-key as the environment secret `STAGING_REFRESH_TITILER_KEY`. Only promotion uses this
+key as the environment secret `STAGING_REFRESH_TITILER_KEY`. Promotion and Console refresh use this
 key. Use a fresh dispatch on current main for each operation, including retries.
 Maintenance and **Deploy [STAGING]** share a queue. A new job can replace a pending
 job. Before dispatching maintenance, let queued and running STAGING deploys finish.

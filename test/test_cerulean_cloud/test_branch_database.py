@@ -1,7 +1,6 @@
 """Exercise the real PostGIS schema, dump, migration and cleanup on local databases."""
 
 import shutil
-import subprocess
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
@@ -15,7 +14,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from PIL import Image
 
-from scripts.branch_db import deploy, snapshot
+from scripts.branch_db import deploy, restore, snapshot
 from stack import branch_database
 
 BASE = "9c73b5c1d2e4"  # Last revision before mandatory column labels.
@@ -596,59 +595,278 @@ def test_publication_guards(tmp_path, monkeypatch, capsys):
         snapshot.download(bucket, path, approved)
 
 
-@pytest.mark.parametrize("history", ["fresh", "prod"], indirect=True)
-def test_sanitize_staging(history, database, postgresql, tmp_path):
-    script = Path(snapshot.__file__).with_name("sanitize_staging.sql")
+@pytest.fixture
+def console(monkeypatch):
+    instance = "cerulean-cloud-staging-database-instance-123"
+    target = f"{restore.PROJECT}:{restore.REGION}:{instance}"
+    account = "recovery@cerulean-338116.iam.gserviceaccount.com"
+    backup = "projects/cerulean-338116/backups/approved"
+    principal = "operator@example.com"
+    tag = "tagValues/42"
+    for key, value in dict(
+        STAGING_REFRESH_INSTANCE=target,
+        STAGING_RESTORE_TAG=tag,
+        RESTORE_ACCOUNT=account,
+        GITHUB_RUN_ATTEMPT="1",
+        GITHUB_REF="refs/heads/main",
+        BACKUP=backup,
+        RESTORE_PRINCIPAL=principal,
+        RECOVERY_CONFIRMED="true",
+        STAGING_REFRESH_TITILER_URL=STAGING_TILER,
+        STAGING_REFRESH_TITILER_KEY="test",
+        STAGING_REFRESH_PASSWORD="new-password",
+    ).items():
+        monkeypatch.setenv(key, value)
+    now = "2026-12-14T12:00:00Z"
+    clock = Mock()
+    clock.time.return_value = restore.timestamp(now)
+    monkeypatch.setattr(restore, "time", clock)
+    end = dict(timestamp=now, operation=dict(id="op", last=True), protoPayload={})
+    start = dict(
+        timestamp=now,
+        operation=dict(id="op", first=True),
+        protoPayload={
+            "authenticationInfo": {"principalEmail": principal},
+            "request": {"body": {"backup": backup}},
+        },
+    )
+    logs = [end, start, start]
+    op = dict(
+        targetProject=restore.PROJECT,
+        targetId=instance,
+        name="op",
+        operationType="RESTORE_VOLUME",
+        status="DONE",
+        insertTime=now,
+        endTime=now,
+    )
+    bindings = []
+    permissions = "connect executeSql executeSqlReadOnly export clone".split()
+    rule = dict(
+        deniedPrincipals=["principalSet://goog/public:all"],
+        exceptionPrincipals=[
+            f"principal://iam.googleapis.com/projects/-/serviceAccounts/{account}"
+        ],
+        denialCondition=dict(
+            expression="resource.matchTagId('tagKeys/1', 'tagValues/42')"
+        ),
+        deniedPermissions=[
+            f"cloudsql.googleapis.com/instances.{p}" for p in permissions
+        ],
+    )
+    settings = dict(
+        tier="db-custom-32-49152",
+        connectorEnforcement="REQUIRED",
+        databaseFlags=[dict(name="cloudsql.iam_authentication", value="on")],
+    )
+    responses = {
+        "iam policies get": {"rules": [{"denyRule": rule}]},
+        "resource-manager tags values describe": {"parent": "tagKeys/1"},
+        "sql instances describe": dict(
+            connectionName=target,
+            state="RUNNABLE",
+            databaseVersion="POSTGRES_18",
+            settings=settings,
+        ),
+        "sql operations list": [op],
+        "sql operations describe": op,
+    }
+
+    def gcloud(command, *args):
+        if command == "resource-manager tags bindings":
+            if args[0] == "create":
+                bindings.append({"tagValue": tag})
+            if args[0] == "delete":
+                bindings.pop()
+            return bindings
+        if command == "logging read":
+            assert bindings and instance in args[0]
+            return logs
+        return responses[command]
+
+    monkeypatch.setattr(restore, "gcloud", gcloud)
+    return logs, responses
+
+
+def test_restore_requires_isolation(console):
+    _, responses = console
+    responses["iam policies get"]["rules"][0]["denyRule"]["deniedPermissions"] = []
+    with pytest.raises(restore.Blocked, match="access barrier"):
+        restore.main("refresh")
+    restore.main("guard")
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["backup", "operator", "duplicate", "failed", "missing", "stale", "concurrent"],
+)
+def test_restore_stays_locked(console, monkeypatch, fault):
+    logs, responses = console
+    operations = responses["sql operations list"]
+    if fault == "backup":
+        logs[1]["protoPayload"]["request"]["body"]["backup"] += "-recovery"
+    if fault == "operator":
+        monkeypatch.setenv("RESTORE_PRINCIPAL", "another@example.com")
+    if fault == "duplicate":
+        logs[0]["operation"]["id"] = "other"
+    if fault == "failed":
+        operations[0]["error"] = {"errors": [{}]}
+    if fault == "missing":
+        logs.pop(0)
+        restore.time.sleep.side_effect = lambda seconds: setattr(
+            restore.time.time, "return_value", restore.time.time() + seconds
+        )
+        logs[0]["timestamp"] = "2026-12-14T13:05:00Z"
+    if fault == "stale":
+        operations[0]["insertTime"] = "2026-12-14T11:00:00Z"
+    if fault == "concurrent":
+        operations.append(dict(operations[0], name="other", status="RUNNING"))
+    monkeypatch.setattr(restore, "sanitize", Mock(side_effect=AssertionError))
+    with pytest.raises(restore.Blocked):
+        restore.main("refresh")
+    with pytest.raises(restore.Blocked, match="isolated"):
+        restore.main("guard")
+
+
+@pytest.mark.parametrize(
+    "history, failure",
+    [
+        ("fresh", None),
+        ("prod", None),
+        ("prod", "rollback"),
+        ("fresh", "tile"),
+        ("prod", "second"),
+    ],
+    indirect=["history"],
+)
+def test_console_restore(
+    console, history, failure, database, postgresql, tmp_path, monkeypatch
+):
     archive = tmp_path / "staging.dump"
     postgresql.execute("""
         INSERT INTO accounts ("userId","providerId","accountId","accessToken")
             VALUES (11,'provider','staff','secret');
         UPDATE aoi_i18n SET status='draft' WHERE name='unlinked';
         UPDATE cls_i18n SET updated_by=9876;
+        UPDATE slick SET active=true;
+        ALTER TABLE slick DROP COLUMN unexpected_text;
     """)
+    if failure == "rollback":
+        postgresql.execute(
+            "ALTER TABLE sentinel1_grd ADD CONSTRAINT late_failure CHECK (url='private')"
+        )
     snapshot.dump(database, archive, "--exclude-table-data=public.spatial_ref_sys")
+    tile = BytesIO()
+    Image.linear_gradient("L").save(tile, format="PNG")
+    response = httpx.Response(
+        403 if failure == "tile" else 200,
+        content=tile.getvalue(),
+        request=httpx.Request("GET", STAGING_TILER),
+    )
+
+    def tile_request(*args, **kwargs):
+        if failure == "second":
+            console[1]["sql operations list"].append(
+                dict(name="second", operationType="RESTORE_VOLUME", status="RUNNING")
+            )
+        return response
+
+    monkeypatch.setattr(httpx, "get", tile_request)
     with snapshot.scratch_database() as admin:
         with psycopg.connect(**admin, autocommit=True) as conn:
-            conn.execute('CREATE ROLE "cerulean-cloud-staging-database" LOGIN')
+            conn.execute(f"""
+                CREATE ROLE cloudsqladmin LOGIN SUPERUSER;
+                CREATE ROLE recovery LOGIN CREATEDB CREATEROLE;
+                CREATE ROLE cerulean_snapshot_reader LOGIN;
+                CREATE ROLE "{restore.SOURCE}" LOGIN PASSWORD 'copied';
+                GRANT "{restore.SOURCE}", cerulean_snapshot_reader TO recovery WITH ADMIN OPTION
+            """)
             conn.execute(
-                'CREATE DATABASE "cerulean-cloud-staging-database" OWNER "cerulean-cloud-staging-database" TEMPLATE postgres'
+                f'CREATE DATABASE "{restore.SOURCE}" OWNER "{restore.SOURCE}" TEMPLATE postgres'
             )
-        db = dict(admin, user=deploy.STAGING_LIVE, dbname=deploy.STAGING_LIVE)
-        snapshot.restore(db, archive)
-
-        def run(target, endpoint=None, *, error=None):
-            args = (
-                ["-v", "apply=true", "-v", f"tile_endpoint={endpoint}"]
-                if endpoint
-                else []
+            # Require real password authentication for both application names.
+            hba = Path(conn.execute("SHOW hba_file").fetchone()[0])
+            hba.write_text(
+                f'local all "{restore.SOURCE}","{deploy.STAGING_LIVE}" scram-sha-256\n'
+                + hba.read_text()
             )
-            cmd = ("psql", "-X", "-d", target["dbname"], *args, "-f", str(script))
-            if error is None:
-                return snapshot.pg(target, *cmd)
-            with pytest.raises(subprocess.CalledProcessError) as exc:
-                snapshot.pg(target, *cmd)
-            assert error in exc.value.stderr
-
-        run(dict(db, dbname="postgres"), STAGING_TILER, error=b"STAGING")
-        run(dict(db, user="postgres"), STAGING_TILER, error=b"STAGING")
+            conn.execute("SELECT pg_reload_conf()")
+        with psycopg.connect(**dict(admin, user="cloudsqladmin")) as conn:
+            conn.execute("ALTER ROLE postgres RENAME TO original_admin")
+            conn.execute("ALTER ROLE original_admin NOLOGIN")
+            conn.execute(
+                "CREATE ROLE postgres LOGIN; GRANT postgres TO recovery WITH ADMIN OPTION"
+            )
+        source = dict(
+            admin, user=restore.SOURCE, dbname=restore.SOURCE, password="copied"
+        )
+        snapshot.restore(source, archive)
+        db = dict(
+            admin,
+            user=deploy.STAGING_LIVE,
+            dbname=deploy.STAGING_LIVE,
+            password="new-password",
+        )
+        recovery = dict(admin, user="recovery")
+        monkeypatch.setattr(
+            deploy, "local", lambda port, *args: recovery if port == 5435 else db
+        )
+        with (
+            psycopg.connect(**source) as conn,
+            pytest.raises(psycopg.Error, match="STAGING"),
+        ):
+            conn.execute(restore.SQL)
+        if failure:
+            errors = {
+                "rollback": psycopg.errors.CheckViolation,
+                "tile": httpx.HTTPStatusError,
+                "second": restore.Blocked,
+            }
+            with pytest.raises(errors[failure]):
+                restore.main("refresh")
+            with pytest.raises(restore.Blocked, match="isolated"):
+                restore.main("guard")
+        else:
+            restore.main("refresh")
+            restore.main("guard")
+        with pytest.raises(
+            psycopg.OperationalError, match="password authentication failed"
+        ):
+            psycopg.connect(**dict(db, password="copied"))
+        if failure == "rollback":
+            with pytest.raises(
+                psycopg.OperationalError, match="password authentication failed"
+            ):
+                psycopg.connect(**db)
+            db = dict(db, user="cloudsqladmin")
         with psycopg.connect(**db, autocommit=True) as conn:
-            run(db, STAGING_TILER, error=b"Unexpected public schema")
-            conn.execute("ALTER TABLE slick DROP COLUMN unexpected_text")
-            run(db)
-            assert conn.execute("SELECT 1 FROM sessions").fetchone()
-            run(db, "https://invalid", error=b"Invalid sanitizer request")
-            trigger = "source_to_tag_sync_exc_state_delete"
-            conn.execute(f"ALTER TABLE source_to_tag DISABLE TRIGGER {trigger}")
-            run(db, STAGING_TILER, error=b"EXC")
-            conn.execute(f"ALTER TABLE source_to_tag ENABLE TRIGGER {trigger}")
-            conn.execute(
-                "ALTER TABLE sentinel1_grd ADD CONSTRAINT late_failure CHECK (url='private')"
-            )
-            run(db, STAGING_TILER, error=b"late_failure")
-            assert conn.execute("SELECT 1 FROM sessions").fetchone()
-            assert conn.execute("SELECT 1 FROM tag WHERE short_name='exc'").fetchone()
-            conn.execute("ALTER TABLE sentinel1_grd DROP CONSTRAINT late_failure")
-            run(db, STAGING_TILER)
+            if failure == "rollback":
+                assert conn.execute(
+                    "SELECT to_regclass('staging_restore.receipt')"
+                ).fetchone() == (None,)
+                assert conn.execute("SELECT 1 FROM sessions").fetchone()
+                assert conn.execute(
+                    "SELECT 1 FROM tag WHERE short_name='exc'"
+                ).fetchone()
+                conn.execute(f'SET SESSION AUTHORIZATION "{deploy.STAGING_LIVE}"')
+                conn.execute(restore.SQL)
+                assert conn.execute("SELECT 1 FROM sessions").fetchone()
+                conn.execute("ALTER TABLE slick ADD COLUMN unexpected_text text")
+                with pytest.raises(psycopg.Error, match="Unexpected public schema"):
+                    conn.execute(restore.SQL)
+                conn.execute("ALTER TABLE slick DROP COLUMN unexpected_text")
+                conn.execute(
+                    "ALTER TABLE source_to_tag DISABLE TRIGGER source_to_tag_sync_exc_state_delete"
+                )
+                with pytest.raises(psycopg.Error, match="EXC"):
+                    conn.execute(restore.SQL)
+                return
+            assert conn.execute(
+                "SELECT operation FROM staging_restore.receipt"
+            ).fetchall() == [("op",)]
+            assert not conn.execute(
+                "SELECT rolcanlogin FROM pg_roles WHERE rolname='cerulean_snapshot_reader'"
+            ).fetchone()[0]
             check_copy(conn, postgresql)
             for query in (
                 "SELECT * FROM trigger ORDER BY id",
