@@ -1,6 +1,5 @@
-"""Prepare isolated databases, upgrade before cutover, and retire only known copies."""
+"""Publish sanitized snapshots and deploy the stable TEST database."""
 
-import json
 import os
 import re
 import subprocess
@@ -13,13 +12,13 @@ from pathlib import Path
 import psycopg
 from psycopg import connect, sql
 
-from stack.branch_database import BRANCH_NAME, BRANCH_ROLE, check_target
-from . import snapshot
+from stack.branch_database import BACKUP, BRANCH_ROLE, LIVE, NEXT, ROUTE, check_target
+from . import cutover, snapshot
+from .cutover import mark
 from .sample import scene_url_sql
 
 STAGING_LIVE = "cerulean-cloud-staging-database"
-MARKER = "cerulean-branch-v1"
-TEST_ADMIN = "cerulean-cloud-test-database"
+TEST_ADMIN = LIVE
 
 
 def local(port, user, password, dbname="postgres"):
@@ -68,101 +67,51 @@ def upgrade(db, expected):
                 raise ValueError(f"Migration emptied {table}")
         cur.execute("SELECT 1 FROM public.slick_plus LIMIT 1")
         cur.execute("SELECT 1 FROM public.source_plus LIMIT 1")
+    return head
 
 
-def mark(conn, name, label):
-    if name == TEST_ADMIN or BRANCH_NAME.fullmatch(name):
-        label = f"{MARKER}:{label}:{int(time.time())}"
-    conn.execute(
-        sql.SQL("COMMENT ON DATABASE {} IS {}").format(sql.Identifier(name), label)
-    )
-
-
-def drop_idle(conn, name):
-    if name != TEST_ADMIN and not BRANCH_NAME.fullmatch(name):
-        raise ValueError("Invalid TEST database")
-    target = sql.Identifier(name)
-    try:
-        conn.execute(sql.SQL("DROP DATABASE {}").format(target))
-    except psycopg.errors.ObjectInUse:
-        conn.execute(
-            sql.SQL("ALTER DATABASE {} ALLOW_CONNECTIONS false").format(target)
-        )
-        print(f"Waiting for connections to drain from {name}")
-
-
-def maintain(conn, serving, retire=False):
-    if not retire and serving == "shared":  # Before the first disposable rollout.
-        return
-    if not BRANCH_NAME.fullmatch(serving):
-        raise ValueError("Unknown TEST routing")
-    rows = conn.execute("""
-        SELECT datname, shobj_description(oid,'pg_database') FROM pg_database
-        WHERE NOT datistemplate AND (datdba=current_user::regrole
-            OR (datname=current_user AND pg_has_role(datdba,'USAGE')))
-    """)
-    databases = dict(rows)
-    if retire and not (databases.get(serving) or "").startswith(f"{MARKER}:protected:"):
-        raise ValueError("Expected a protected TEST database")
-    for name, comment in databases.items():
-        if name == serving or (name != TEST_ADMIN and not BRANCH_NAME.fullmatch(name)):
-            continue
-        match = re.fullmatch(
-            rf"{MARKER}:(preparing|protected|retired):(\d+)", comment or ""
-        )
-        if not match:
-            continue
-        state, timestamp = match.groups()
-        if state == "protected":
-            if not retire:
-                continue
-            mark(conn, name, "retired")
-        if state == "preparing" and int(timestamp) >= time.time() - 6 * 3600:
-            continue
-        drop_idle(conn, name)
-
-
-def isolate(conn, admin, name, password, archive):
-    check_target("test", name, password)
-    role = conn.execute("""
-        SELECT 1 FROM pg_roles r WHERE rolname='cerulean_test_branch' AND rolcanlogin
-        AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
-        AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member=r.oid)
-    """)
-    if not role.fetchone():
-        raise ValueError("Provision a restricted TEST login without role memberships")
+def isolate(conn, admin, route, password, archive):
+    check_target("test", NEXT, password)
+    if not ROUTE.fullmatch(route):
+        raise ValueError("Invalid TEST deployment ID")
     started = time.monotonic()
     counts = snapshot.download(
         snapshot.bucket(), archive, os.environ["TEST_SNAPSHOT_SHA256"]
     )
-    db_id = sql.Identifier(name)
-    conn.execute(sql.SQL("CREATE DATABASE {} TEMPLATE template0").format(db_id))
+    cutover.discard_candidate(conn)
+    db_id = sql.Identifier(NEXT)
+    conn.execute(
+        sql.SQL("CREATE DATABASE {} TEMPLATE template0 ALLOW_CONNECTIONS false").format(
+            db_id
+        )
+    )
     try:
-        mark(conn, name, "preparing")
+        mark(conn, NEXT, f"{cutover.MARKER}:preparing:{route}:{int(time.time())}")
         conn.execute(
             sql.SQL("""
             REVOKE ALL ON DATABASE {0} FROM PUBLIC;
-            GRANT CONNECT, TEMP ON DATABASE {0} TO cerulean_test_branch
+            GRANT CONNECT, TEMP ON DATABASE {0} TO cerulean_test_branch;
+            ALTER DATABASE {0} ALLOW_CONNECTIONS true
         """).format(db_id)
         )
-        with connect(**dict(admin, dbname=name)) as owner:
+        with connect(**dict(admin, dbname=NEXT)) as owner:
             owner.execute(
                 "CREATE EXTENSION postgis; GRANT CREATE ON SCHEMA public TO cerulean_test_branch"
             )
-        db = dict(admin, dbname=name, user=BRANCH_ROLE, password=password)
+        db = dict(admin, dbname=NEXT, user=BRANCH_ROLE, password=password)
         restoring = time.monotonic()
         snapshot.restore(db, archive)
         elapsed = time.monotonic() - restoring
         print(f"Restored {archive.stat().st_size} bytes in {elapsed:.2f}s", counts)
         snapshot.measure(db)
-        upgrade(db, counts)
+        head = upgrade(db, counts)
+        conn.execute(sql.SQL("ALTER DATABASE {} ALLOW_CONNECTIONS false").format(db_id))
     except Exception:
-        mark(conn, name, "retired")
-        drop_idle(conn, name)
+        cutover.discard_candidate(conn)
         raise
-    # A partial Pulumi rollout can have clients using both databases.
-    mark(conn, name, "protected")
+    mark(conn, NEXT, f"{cutover.MARKER}:ready:{route}:{head}")
     print(f"TEST preparation: {time.monotonic() - started:.1f}s")
+    return head
 
 
 def pulumi(*args):
@@ -171,16 +120,64 @@ def pulumi(*args):
     ).strip()
 
 
-def detach_legacy_database(conn):
-    # Otherwise the first Pulumi update would drop the live DB before UI health.
-    resources = json.loads(pulumi("stack", "export"))["deployment"]["resources"]
-    for resource in resources:
+def promote(conn, admin, archive):
+    from alembic.script import ScriptDirectory
+
+    route = os.environ["TEST_DB_ROUTE"]
+    password = os.environ.pop("TEST_BRANCH_PASSWORD")
+    rollback = os.environ.get("TEST_ROLLBACK", "")
+    if not ROUTE.fullmatch(route):
+        raise ValueError("Invalid TEST deployment ID")
+    role = conn.execute("""
+        SELECT 1 FROM pg_roles r WHERE rolname='cerulean_test_branch' AND rolcanlogin
+        AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
+        AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member=r.oid)
+    """)
+    if not role.fetchone():
+        raise ValueError("Provision a restricted TEST login without role memberships")
+    serving = pulumi("stack", "output", "active_database")
+    login = dict(admin, user=BRANCH_ROLE, password=password)
+    _, state, previous, _, backup = cutover.current(conn, login, serving)
+    if (
+        state == "live"
+        and serving == LIVE
+        and pulumi("stack", "output", "test_db_route") != previous
+    ):
+        raise ValueError("Pulumi disagrees with the live TEST deployment")
+    if rollback:
+        head = ScriptDirectory("alembic").get_current_head()
         if (
-            resource["type"] == "gcp:sql/database:Database"
-            and resource["outputs"]["name"] == TEST_ADMIN
+            os.environ["GITHUB_RUN_ATTEMPT"] != "1"
+            or not backup
+            or backup.deployment("backup")[1:] != (rollback, head)
         ):
-            mark(conn, TEST_ADMIN, "protected")
-            pulumi("state", "delete", resource["urn"], "--yes")
+            raise ValueError(
+                "Dispatch a fresh rollback with the backup ID and matching Alembic head"
+            )
+        cutover.discard_candidate(conn)
+    else:
+        head = isolate(conn, admin, route, password, archive)
+
+    # The UI uses the same login as desktop clients. Stop accepting requests
+    # until its new revision has the new session and cache namespace.
+    with connect(**login, autocommit=True) as branch:
+        try:
+            cutover.scale_ui("0")
+            cutover.switch(conn, branch, login, serving, route, head, rollback)
+        except Exception:
+            if state == "live" and cutover.current(conn, login, serving)[2] == previous:
+                cutover.scale_ui("auto")
+            raise
+    _, backup_id, revision = cutover.inventory(conn)[BACKUP].deployment("backup")
+    message = (
+        f"Switched TEST to `{route}`. The offline backup has rollback ID "
+        f"`{backup_id}` and Alembic revision `{revision}`. "
+        "Use this ID in `rollback_test` on a branch with the matching revision to restore it."
+    )
+    print(message)
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a") as report:
+            print(message, file=report)
 
 
 def run(action, work):
@@ -208,15 +205,23 @@ def run(action, work):
         raise ValueError("Unexpected TEST instance")
     admin = local(5433, TEST_ADMIN, pulumi("config", "get", "db:db-password"))
     with connect(**admin, autocommit=True) as conn:
-        if action == "isolate":
-            password = env.pop("TEST_BRANCH_PASSWORD")
-            isolate(conn, admin, env["TEST_BRANCH_DATABASE"], password, archive)
-            return detach_legacy_database(conn)
-        serving = pulumi("stack", "output", "active_database")
-        if action == "retire" and serving != env["TEST_BRANCH_DATABASE"]:
-            raise ValueError("Unexpected TEST routing")
-        if action in ("retire", "expire"):
-            return maintain(conn, serving, retire=action == "retire")
+        if not conn.execute(
+            "SELECT pg_try_advisory_lock(hashtext('cerulean-test-cutover'))"
+        ).fetchone()[0]:
+            raise ValueError("Another TEST database operation is running")
+        if action == "promote":
+            return promote(conn, admin, archive)
+        if action == "finish":
+            route = env["TEST_DB_ROUTE"]
+            if (
+                pulumi("stack", "output", "active_database") != LIVE
+                or pulumi("stack", "output", "test_db_route") != route
+            ):
+                raise ValueError("Unexpected TEST routing")
+            return cutover.finish(conn, route)
+        if action == "expire":
+            cutover.discard_candidate(conn, expired_only=True)
+            return cutover.cleanup(conn, pulumi("stack", "output", "active_database"))
         raise ValueError("Unknown operation")
 
 

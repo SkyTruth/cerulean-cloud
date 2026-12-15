@@ -56,7 +56,7 @@ runs:
       shell: bash
       run: python -m scripts.branch_db.restore guard
 
-    - name: Read isolated TEST login from Secret Manager
+    - name: Read restricted TEST login from Secret Manager
       if: inputs.environment == 'test'
       id: branch-login
       shell: bash
@@ -64,7 +64,7 @@ runs:
         set -euo pipefail
         password=$(gcloud secrets versions access latest --project=cerulean-338116 --secret="$TEST_BRANCH_DB_SECRET" |
           jq -Rser 'capture("\\Acerulean_test_branch:(?<password>[A-Za-z0-9_-]{32,128})\\z").password') ||
-          { echo "::error::Missing or invalid isolated TEST login"; exit 1; }
+          { echo "::error::Missing or invalid restricted TEST login"; exit 1; }
         echo "::add-mask::$password"
         echo "password=$password" >> "$GITHUB_OUTPUT"
 
@@ -95,6 +95,19 @@ runs:
         command: up
         stack-name: ${{ inputs.environment }}
 
+    - name: Package shared database code for Cloud Functions
+      shell: bash
+      run: |
+        for function in asa historical_run scene_relevancy; do
+          target="cerulean_cloud/cloud_function_${function}/cerulean_cloud"
+          mkdir -p "$target"
+          cp cerulean_cloud/db_route.py cerulean_cloud/__init__.py "$target/"
+        done
+        cp cerulean_cloud/database_client.py cerulean_cloud/cloud_function_asa/cerulean_cloud/database_client.py
+        cp cerulean_cloud/database_schema.py cerulean_cloud/cloud_function_asa/cerulean_cloud/database_schema.py
+        cp cerulean_cloud/structured_logger.py  cerulean_cloud/cloud_function_asa/cerulean_cloud/structured_logger.py
+        cp cerulean_cloud/centerlines.py  cerulean_cloud/cloud_function_asa/cerulean_cloud/centerlines.py
+
     - name: Connect to existing TEST instance
       if: inputs.environment == 'test'
       uses: ./.github/actions/branch_db_tools
@@ -102,24 +115,13 @@ runs:
       env:
         PULUMI_CONFIG_PASSPHRASE: ${{ inputs.pulumi-stack-passphrase }}
 
-    - name: Restore, migrate and validate isolated TEST before switching services
+    - name: Prepare TEST and switch the stable database name
       if: inputs.environment == 'test'
       shell: bash
       env:
         PULUMI_CONFIG_PASSPHRASE: ${{ inputs.pulumi-stack-passphrase }}
         TEST_BRANCH_PASSWORD: ${{ steps.branch-login.outputs.password }}
-      run: python -m scripts.branch_db.deploy isolate
-
-    # Copy shared database_client.py files
-    - name: Copy Shared File
-      shell: bash
-      run: |
-        mkdir -p cerulean_cloud/cloud_function_asa/cerulean_cloud/
-        cp cerulean_cloud/database_client.py cerulean_cloud/cloud_function_asa/cerulean_cloud/database_client.py
-        cp cerulean_cloud/database_schema.py cerulean_cloud/cloud_function_asa/cerulean_cloud/database_schema.py
-        cp cerulean_cloud/structured_logger.py  cerulean_cloud/cloud_function_asa/cerulean_cloud/structured_logger.py
-        cp cerulean_cloud/centerlines.py  cerulean_cloud/cloud_function_asa/cerulean_cloud/centerlines.py
-        cp cerulean_cloud/__init__.py cerulean_cloud/cloud_function_asa/cerulean_cloud/__init__.py
+      run: python -m scripts.branch_db.deploy promote
 
     - name: Deploy Infrastructure
       uses: pulumi/actions@v5
@@ -149,6 +151,29 @@ runs:
         DB_URL: ${{ steps.pulumi.outputs.database_url_alembic }}
       run: |
         pip install -r requirements.txt && alembic upgrade head
+
+    - name: Route and verify the TEST UI
+      if: inputs.environment == 'test'
+      shell: bash
+      env:
+        CLOUDSDK_CORE_PROJECT: cerulean-338116
+        DATABASE: ${{ steps.pulumi.outputs.active_database }}
+        DEPLOYED_ROUTE: ${{ steps.pulumi.outputs.test_db_route }}
+      run: |
+        set -euo pipefail
+        [[ "$DATABASE" == cerulean-cloud-test-database && "$DEPLOYED_ROUTE" == "${TEST_DB_ROUTE:?}" ]] || { echo "Unexpected TEST database"; exit 1; }
+        revision=$(gcloud run services update cerulean-ui-test --region=us-east4 --quiet \
+          --update-env-vars="DB_NAME=$DATABASE,DB_SECRET_NAME=$TEST_BRANCH_DB_SECRET,TEST_DB_ROUTE=$TEST_DB_ROUTE" \
+          --format='json(status,spec.template.spec.containers)' |
+          jq -er --arg route "$TEST_DB_ROUTE" --arg db "$DATABASE" '
+            (.spec.template.spec.containers[0].env | map({key:.name,value:.value}) | from_entries) as $env
+            | select($env.TEST_DB_ROUTE == $route and $env.DB_NAME == $db) | .status.latestCreatedRevisionName')
+        gcloud run services update cerulean-ui-test --region=us-east4 --quiet --scaling=auto --format='json(status)' |
+          jq -e --arg rev "${revision:?}" '.status | .latestReadyRevisionName == $rev and
+            any(.traffic[]; .revisionName == $rev and .percent == 100)' >/dev/null
+        curl -fsS --retry 5 --retry-delay 5 --max-time 30 https://test.cerulean.skytruth.org/api/health |
+          jq -se --arg rev "${revision:?}" --arg db "$DATABASE" \
+            '.[0] | (.status == "ok" and .revision == $rev and .database == $db) or error("TEST UI routing mismatch")'
 
     - name: Enable L4 inference
       if: inputs.infer-gpus != '0'
@@ -214,28 +239,10 @@ runs:
         diff = ids ^ {f"public.{t}" for t in STAFF_TABLES}
         sys.exit(f"Unexpected staff catalog: {diff}" if diff else 0)'
 
-    - name: Route and verify the TEST UI
-      if: inputs.environment == 'test'
-      shell: bash
-      env:
-        CLOUDSDK_CORE_PROJECT: cerulean-338116
-        DATABASE: ${{ steps.pulumi.outputs.active_database }}
-      run: |
-        set -euo pipefail
-        [[ "$DATABASE" == "${TEST_BRANCH_DATABASE:?}" ]] || { echo "Unexpected TEST database"; exit 1; }
-        revision=$(gcloud run services update cerulean-ui-test --region=us-east4 --quiet \
-          --update-env-vars="DB_NAME=$DATABASE,DB_SECRET_NAME=$TEST_BRANCH_DB_SECRET,TEST_DB_ROUTE=${GITHUB_RUN_ID}_${GITHUB_RUN_ATTEMPT}" \
-          --format='json(status)' |
-          jq -er '.status | .latestCreatedRevisionName as $r | select(.latestReadyRevisionName == $r)
-            | .traffic[] | select(.revisionName == $r and .percent == 100) | $r')
-        curl -fsS --max-time 30 https://test.cerulean.skytruth.org/api/health |
-          jq -se --arg rev "${revision:?}" --arg db "$DATABASE" \
-            '.[0] | (.status == "ok" and .revision == $rev and .database == $db) or error("TEST UI routing mismatch")'
-
-    - name: Retire previously served TEST databases after successful rollout
+    - name: Confirm TEST and release superseded backups
       if: inputs.environment == 'test'
       shell: bash
       env:
         PULUMI_CONFIG_PASSPHRASE: ${{ inputs.pulumi-stack-passphrase }}
         TEST_INSTANCE: ${{ steps.pulumi.outputs.database_instance_name }}
-      run: python -m scripts.branch_db.deploy retire
+      run: python -m scripts.branch_db.deploy finish

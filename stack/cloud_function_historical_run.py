@@ -48,6 +48,7 @@ queue = cloudtasks.Queue(
 
 function_name = construct_name("cf-historical-run")
 config_values = {
+    **database.route_env,
     "DB_URL": database.sql_instance_url_with_ip,
     "GCPPROJECT": gcp_config.require("project"),
     "GCPREGION": gcp_config.require("region"),

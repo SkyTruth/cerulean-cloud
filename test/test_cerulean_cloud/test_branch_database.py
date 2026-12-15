@@ -1,10 +1,9 @@
 """Exercise the real PostGIS schema, dump, migration and cleanup on local databases."""
 
-import json
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import httpx
 import psycopg
@@ -13,7 +12,8 @@ from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 
-from scripts.branch_db import deploy, restore, snapshot
+from scripts.branch_db import cutover, deploy, restore, snapshot
+from stack.branch_database import BACKUP, LIVE, NEXT
 
 BASE = "9c73b5c1d2e4"  # Last revision before mandatory column labels.
 BRANCH = "ceru_test_123_1"
@@ -259,12 +259,13 @@ def published_sample(postgresql, history, tmp_path, monkeypatch):
 def test_isolation(database, postgresql, published_sample):
     admin = postgresql
     archive, counts, _ = published_sample
-    deploy.isolate(admin, database, BRANCH, "x" * 32, archive)
+    deploy.isolate(admin, database, "123_1", "x" * 32, archive)
+    admin.execute(f'ALTER DATABASE "{NEXT}" ALLOW_CONNECTIONS true')
     assert admin.execute("SELECT active,notes FROM slick WHERE id=1").fetchone() == (
         False,
         "private",
     )
-    branch = dict(database, dbname=BRANCH, user=deploy.BRANCH_ROLE, password="x" * 32)
+    branch = dict(database, dbname=NEXT, user=deploy.BRANCH_ROLE, password="x" * 32)
     with psycopg.connect(**branch, autocommit=True) as db:
         check_copy(db, admin)
         assert db.execute("SELECT url FROM sentinel1_grd").fetchone() == (TILE_URL,)
@@ -301,65 +302,164 @@ def test_isolation(database, postgresql, published_sample):
             ).fetchone()
             == next_id
         )
-    admin.execute(f"DROP DATABASE {BRANCH}")
+    admin.execute(f'DROP DATABASE "{NEXT}"')
 
 
 @pytest.mark.parametrize("history", ["prod"], indirect=True)
-def test_disposable_rollouts(database, postgresql, published_sample):
+def test_stable_rollouts(database, postgresql, published_sample, monkeypatch):
     archive, _, blob = published_sample
     admin = postgresql
-    admin.execute("CREATE ROLE legacy_owner")
-    admin.execute('CREATE ROLE "cerulean-cloud-test-database" IN ROLE legacy_owner')
-    admin.execute('CREATE DATABASE "cerulean-cloud-test-database" OWNER legacy_owner')
-    legacy = dict(
-        type="gcp:sql/database:Database",
-        urn="legacy",
-        outputs={"name": deploy.TEST_ADMIN},
-    )
+    login = dict(database, user=deploy.BRANCH_ROLE, password="x" * 32)
+    ui = Mock()
+    monkeypatch.setattr(cutover, "scale_ui", ui)
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+    summary = archive.with_name("step_summary")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    stack = {"active_database": BRANCH, "titiler_sentinel_url": TILER}
+    deploy.pulumi.side_effect = lambda *args: stack[args[-1]]
 
-    def databases():
-        return {row[0] for row in admin.execute("SELECT datname FROM pg_database")}
+    def promote(route, rollback=""):
+        monkeypatch.setenv("TEST_BRANCH_PASSWORD", login["password"])
+        monkeypatch.setenv("TEST_DB_ROUTE", route)
+        monkeypatch.setenv("TEST_ROLLBACK", rollback)
+        deploy.promote(admin, database, archive)
 
-    deploy.isolate(admin, database, BRANCH, "x" * 32, archive)
-    # The TEST admin inherits ownership of the legacy database.
-    admin.execute(f'ALTER DATABASE {BRANCH} OWNER TO "cerulean-cloud-test-database"')
-    admin.execute('SET ROLE "cerulean-cloud-test-database"')
-    deploy.pulumi.return_value = json.dumps({"deployment": {"resources": [legacy]}})
-    deploy.detach_legacy_database(admin)
-    deploy.pulumi.assert_called_with("state", "delete", "legacy", "--yes")
-    # No retirement on failed UI health, even if Pulumi already switched.
-    deploy.maintain(admin, BRANCH)
-    assert {deploy.TEST_ADMIN, BRANCH} <= databases()
-    deploy.maintain(admin, BRANCH, retire=True)
-    assert deploy.TEST_ADMIN not in databases()
-    admin.execute("RESET ROLE")
-    admin.execute(f"ALTER DATABASE {BRANCH} OWNER TO CURRENT_USER")
-    admin.execute('DROP ROLE "cerulean-cloud-test-database", legacy_owner')
+    def finish(route):
+        stack.update(active_database=LIVE, test_db_route=route)
+        cutover.finish(admin, route)
 
-    deploy.pulumi.return_value = TILER
-    with psycopg.connect(**dict(database, dbname=BRANCH), autocommit=True) as old:
-        old.execute("CREATE TABLE test_only(id int)")
+    def contents():
+        with psycopg.connect(**dict(login, dbname=LIVE)) as db:
+            return db.execute("""
+                SELECT current_setting('cerulean.test_route'), to_regclass('test_only')
+            """).fetchone()
+
+    admin.execute(f"CREATE DATABASE {BRANCH}")
+    cutover.mark(admin, BRANCH, "cerulean-branch-v1:protected:1")
+    with psycopg.connect(**dict(database, dbname=BRANCH)) as db:
+        db.execute("""
+            CREATE TABLE alembic_version(version_num text);
+            INSERT INTO alembic_version VALUES ('feature');
+            GRANT SELECT ON alembic_version TO cerulean_test_branch;
+        """)
+    with psycopg.connect(**dict(login, dbname=BRANCH), autocommit=True) as old:
         manifest = blob.metadata["counts"]
         blob.metadata["counts"] = '{"orchestrator_run": 1}'
         with pytest.raises(ValueError, match="manifest"):
-            deploy.isolate(admin, database, "ceru_test_124_1", "x" * 32, archive)
-        assert "ceru_test_124_1" not in databases()
-        old.execute("SELECT * FROM test_only")
+            promote("124_1")
+        ui.assert_not_called()
+        assert NEXT not in cutover.inventory(admin)
+        old.execute("SELECT 1")
         blob.metadata["counts"] = manifest
-        for name in ("ceru_test_124_2", "ceru_test_125_1"):
-            deploy.isolate(admin, database, name, "x" * 32, archive)
-            deploy.maintain(admin, name, retire=True)
-        old.execute("SELECT * FROM test_only")
-        assert admin.execute(
-            "SELECT datallowconn FROM pg_database WHERE datname=%s", (BRANCH,)
-        ).fetchone() == (False,)
-        assert "ceru_test_124_2" not in databases()
-    deploy.maintain(admin, name)
-    assert BRANCH not in databases()
-    with psycopg.connect(**dict(database, dbname=name)) as new:
-        assert new.execute("SELECT to_regclass('test_only')").fetchone() == (None,)
-        assert snapshot.revision(new.cursor()) == "feature"
-    admin.execute(f"DROP DATABASE {name}")
+        promote("124_2")
+        with pytest.raises(psycopg.OperationalError):
+            old.execute("SELECT 1")
+    assert contents() == ("124_2", None)
+    assert "rollback ID `123_1`" in summary.read_text()
+    assert BRANCH not in cutover.inventory(admin)
+    with pytest.raises(psycopg.OperationalError):
+        psycopg.connect(**dict(login, dbname=BACKUP))
+    finish("124_2")
+    with psycopg.connect(**dict(login, dbname=LIVE), autocommit=True) as desktop:
+        desktop.execute("CREATE TABLE test_only(id int)")
+        promote("125_1")
+        with pytest.raises(psycopg.OperationalError):
+            desktop.execute("SELECT 1")
+    assert contents() == ("125_1", None)
+    # No health confirmation. Cleanup and a failed confirmation cannot release either copy.
+    cutover.cleanup(admin, LIVE)
+    with pytest.raises(ValueError, match="Unexpected TEST"):
+        cutover.finish(admin, "124_2")
+    assert cutover.RETIRED + "123_1" in cutover.inventory(admin)
+    assert cutover.inventory(admin)[BACKUP].deployment("backup")[1] == "124_2"
+    promote("125_2")
+    finish("125_2")
+    assert not any(n.startswith(cutover.RETIRED) for n in cutover.inventory(admin))
+    assert cutover.inventory(admin)[BACKUP].deployment("backup")[1] == "124_2"
+    # A rollback dispatch uses the stored data and gets fresh sessions and task IDs.
+    ui.reset_mock()
+    with pytest.raises(ValueError, match="backup ID"):
+        promote("126_1", "123_1")
+    with monkeypatch.context() as m:
+        m.setattr(ScriptDirectory, "get_current_head", lambda self: "different")
+        with pytest.raises(ValueError, match="matching Alembic head"):
+            promote("126_1", "124_2")
+    ui.assert_not_called()
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+    with pytest.raises(ValueError, match="fresh rollback"):
+        promote("126_2", "124_2")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+    # Never terminate an unrelated login, even when it blocks a rollback.
+    admin.execute("CREATE ROLE test_observer LOGIN")
+    admin.execute(f'GRANT CONNECT ON DATABASE "{LIVE}" TO test_observer')
+    with psycopg.connect(
+        **dict(database, dbname=LIVE, user="test_observer")
+    ) as observer:
+        with pytest.raises(psycopg.errors.ObjectInUse):
+            promote("126_1", "124_2")
+        observer.execute("SELECT 1")
+    admin.execute(f'REVOKE CONNECT ON DATABASE "{LIVE}" FROM test_observer')
+    admin.execute("DROP ROLE test_observer")
+    assert ui.call_args_list == [call("0"), call("auto")]
+    ui.reset_mock()
+    # Force a failure after BOTH renames. The original names, flags and
+    # deployment tags must survive, and the paused UI must come back.
+    before = cutover.inventory(admin)
+    with monkeypatch.context() as m:
+
+        def fail_after_rename(conn, name, label):
+            if name == LIVE:
+                raise RuntimeError("late failure")
+            deploy.mark(conn, name, label)
+
+        m.setattr(cutover, "mark", fail_after_rename)
+        with pytest.raises(RuntimeError, match="late failure"):
+            promote("126_1", "124_2")
+    assert ui.call_args_list == [call("0"), call("auto")]
+    assert cutover.inventory(admin) == before
+    assert contents() == ("125_2", None)
+    promote("127_1", "124_2")
+    finish("127_1")
+    assert contents() == ("127_1", "test_only")
+    assert cutover.inventory(admin)[BACKUP].deployment("backup")[1] == "125_2"
+    admin.execute(f'DROP DATABASE "{LIVE}"')
+    admin.execute(f'DROP DATABASE "{BACKUP}"')
+
+
+@pytest.mark.asyncio
+async def test_old_backend_cannot_reconnect(database, postgresql, monkeypatch):
+    from cerulean_cloud.cloud_function_historical_run import main as historical
+    from cerulean_cloud.cloud_function_scene_relevancy import main as scene
+    from cerulean_cloud.database_client import get_engine
+
+    name = psycopg.sql.Identifier(database["dbname"])
+    postgresql.autocommit = True
+    postgresql.execute(
+        psycopg.sql.SQL("ALTER DATABASE {} SET cerulean.test_route TO '10_1'").format(
+            name
+        )
+    )
+    monkeypatch.setenv("TEST_DB_ROUTE", "10_1")
+    engine = get_engine(
+        "postgresql+asyncpg://{user}@{host}:{port}/{dbname}".format(**database)
+    )
+    async with engine.connect() as connection:
+        assert (await connection.exec_driver_sql("SELECT 1")).scalar() == 1
+    await engine.dispose()
+    postgresql.execute(
+        psycopg.sql.SQL("ALTER DATABASE {} SET cerulean.test_route TO '11_1'").format(
+            name
+        )
+    )
+    with pytest.raises(RuntimeError, match="Obsolete TEST"):
+        async with engine.connect():
+            pytest.fail("old service acquired a new connection")
+    await engine.dispose()
+    for insert in (historical.add_trigger_row, scene.add_trigger_row):
+        with pytest.raises(RuntimeError, match="Obsolete TEST"):
+            await insert()
+    with pytest.raises(RuntimeError, match="Obsolete TEST"):
+        await historical.get_processed_scene_ids(["example"])
 
 
 def test_target_guards(monkeypatch):
@@ -371,8 +471,11 @@ def test_target_guards(monkeypatch):
         with pytest.raises(ValueError, match="migration target"):
             deploy.upgrade(deploy.local(5434, login, "fixture", target), {})
     for stack, name in [
-        ("prod20240903", BRANCH),
-        ("staging", BRANCH),
+        ("prod20240903", NEXT),
+        ("staging", NEXT),
+        ("test", LIVE),
+        ("test", BACKUP),
+        ("test", BRANCH),
         ("test", "shared"),
         ("test", BRANCH + ";"),
         ("test", "ceru_test_1_0"),
@@ -387,23 +490,22 @@ def test_target_guards(monkeypatch):
         deploy.run("expire", Path("."))
 
 
-def test_cleanup_only_expires_abandoned_attempts():
-    admin = Mock()
-    deploy.maintain(admin, "shared")
-    with pytest.raises(ValueError, match="routing"):
-        deploy.maintain(admin, "shared", retire=True)
-    admin.execute.assert_not_called()
-    admin.execute.return_value = [
-        (deploy.TEST_ADMIN, None),
-        ("ceru_test_1_1", None),
-        ("ceru_test_2_1", "cerulean-branch-v1:protected:1"),
-        (BRANCH, "cerulean-branch-v1:preparing:1"),
-    ]
-    with pytest.raises(ValueError, match="protected"):
-        deploy.maintain(admin, "ceru_test_1_1", retire=True)
-    admin.reset_mock()
-    deploy.maintain(admin, "ceru_test_2_1")
-    assert admin.execute.call_count == 2 and BRANCH in repr(admin.execute.call_args)
+def test_cleanup_only_expires_abandoned_attempts(postgresql):
+    admin = postgresql
+    admin.autocommit = True
+    for name in [BRANCH, NEXT, "ceru_test_2_1"]:
+        admin.execute(f'CREATE DATABASE "{name}"')
+    cutover.mark(admin, BRANCH, "cerulean-branch-v1:preparing:1")
+    cutover.mark(admin, "ceru_test_2_1", "cerulean-branch-v1:protected:1")
+    with pytest.raises(ValueError, match="marker"):
+        cutover.discard_candidate(admin)
+    cutover.mark(admin, NEXT, f"{cutover.MARKER}:preparing:1_1:1")
+    cutover.discard_candidate(admin, expired_only=True)
+    cutover.cleanup(admin, "ceru_test_2_1")
+    databases = cutover.inventory(admin)
+    assert BRANCH not in databases and NEXT not in databases
+    assert "ceru_test_2_1" in databases
+    admin.execute("DROP DATABASE ceru_test_2_1")
 
 
 def test_publication_guards(tmp_path, monkeypatch, capsys):

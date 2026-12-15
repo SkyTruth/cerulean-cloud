@@ -61,18 +61,22 @@ def make_cloud_function_logs_url(
 async def add_trigger_row(n_scenes=1, n_filtered_scenes=1, logs_url=""):
     """get a row"""
     conn = await asyncpg.connect(os.getenv("DB_URL"))
-    row = await conn.fetchrow("SELECT * FROM trigger")
+    try:
+        if os.getenv("TEST_DB_ROUTE"):
+            from cerulean_cloud.db_route import check_test_route
 
-    row = await conn.fetchrow(
-        """
-        INSERT INTO trigger(scene_count, filtered_scene_count, trigger_logs, trigger_type) VALUES($1, $2, $3, $4) RETURNING id
-    """,
-        n_scenes,
-        n_filtered_scenes,
-        logs_url,
-        "SNS_TOPIC",
-    )
-    return row
+            await check_test_route(conn)
+        return await conn.fetchrow(
+            """
+            INSERT INTO trigger(scene_count, filtered_scene_count, trigger_logs, trigger_type) VALUES($1, $2, $3, $4) RETURNING id
+            """,
+            n_scenes,
+            n_filtered_scenes,
+            logs_url,
+            "SNS_TOPIC",
+        )
+    finally:
+        await conn.close()
 
 
 def verify_api_key(request):

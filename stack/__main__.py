@@ -25,6 +25,7 @@ if cloud_run_tipg.staff_service is not None:
     )
 if pulumi.get_stack() == "test":
     pulumi.export("active_database", database.selected_database)
+    pulumi.export("test_db_route", database.test_route)
 pulumi.export("database_url", database.sql_instance_url)
 pulumi.export("database_instance_name", database.instance.connection_name)
 pulumi.export("database_url_alembic", database.sql_instance_url_alembic)
