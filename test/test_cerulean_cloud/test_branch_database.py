@@ -353,135 +353,9 @@ def test_shared_reset(database, postgresql, published_sample):
     postgresql.execute('DROP ROLE "cerulean-cloud-test-database"')
 
 
-@pytest.mark.parametrize(
-    "history,fail_after_swap", [("fresh", True), ("prod", False)], indirect=["history"]
-)
-def test_staging(database, postgresql, history, fail_after_swap, monkeypatch):
-    reader, schema, approved = history
-    monkeypatch.setenv("STAGING_REFRESH_TITILER_URL", STAGING_TILER)
-    monkeypatch.setattr(
-        deploy, "pulumi", Mock(side_effect=AssertionError("TEST stack access"))
-    )
-    postgresql.execute('CREATE ROLE "cerulean-cloud-staging-database" LOGIN SUPERUSER')
-    admin = dict(database, user=deploy.STAGING_LIVE, dbname="postgres")
-
-    def run(action, digest=approved, key="fixture"):
-        with psycopg.connect(**admin, autocommit=True) as conn:
-            if action == "promote":
-                # Simulate autovacuum during the swap while retaining real client sessions.
-                conn.execute("""
-                    CREATE TEMP VIEW pg_stat_activity AS
-                    SELECT datname, backend_type FROM pg_catalog.pg_stat_activity
-                    UNION ALL SELECT 'ceru_staging_candidate', 'autovacuum worker'
-                """)
-            deploy.staging(conn, admin, action, schema, reader, digest, tiler_key=key)
-
-    postgresql.execute(
-        'CREATE DATABASE "cerulean-cloud-staging-database" OWNER "cerulean-cloud-staging-database"'
-    )
-    live = dict(admin, dbname=deploy.STAGING_LIVE)
-    candidate = dict(admin, dbname=deploy.STAGING_CANDIDATE)
-    with pytest.raises(ValueError, match="Review public DDL"):
-        run("prepare", "wrong")
-    postgresql.execute("CREATE DATABASE ceru_staging_candidate")
-    with pytest.raises(ValueError, match="validated"):
-        run("discard")
-    deploy.mark(postgresql, deploy.STAGING_CANDIDATE, deploy.STAGING_BUILDING)
-    run("discard")
-    run("prepare")
-    counts = snapshot.validate(candidate, full=True)
-    with pytest.raises(ValueError, match="sanitization"):
-        snapshot.validate(candidate)
-    triggers = "SELECT * FROM trigger ORDER BY id"
-    original_triggers = postgresql.execute(triggers).fetchall()
-    with psycopg.connect(**candidate) as data:
-        assert data.execute(triggers).fetchall() == original_triggers
-        assert data.execute("SELECT url FROM sentinel1_grd").fetchone() == (
-            TILE_URL.replace(TILER, STAGING_TILER),
-        )
-        assert data.execute('SELECT count("emailConsent") FROM users').fetchone() == (
-            0,
-        )
-    assert counts["orchestrator_run"] == 1101 and counts["source"] == 5
-    assert counts["aoi"] == 4 and counts["aoi_chunks"] == counts["slick_to_aoi"] == 3
-    with pytest.raises(psycopg.errors.DuplicateDatabase):
-        run("prepare")
-    with pytest.raises(ValueError, match="offline predecessor"):
-        run("remove-retired")
-    with psycopg.connect(**live, autocommit=True) as db:
-        db.execute(
-            "CREATE TABLE alembic_version(version_num text); INSERT INTO alembic_version VALUES ('old')"
-        )
-        with pytest.raises(ValueError, match="Deploy main"):
-            run("promote")
-        db.execute("UPDATE alembic_version SET version_num='feature'")
-        with pytest.raises(ValueError, match="TiTiler key"):
-            run("promote", key="")
-        with psycopg.connect(**candidate, autocommit=True) as data:
-            data.execute("UPDATE users SET name='private'")
-            with pytest.raises(ValueError, match="sanitization"):
-                run("promote")
-            data.execute("UPDATE users SET name=NULL")
-            data.execute("UPDATE sentinel1_grd SET url=%s", (TILE_URL,))
-            with pytest.raises(ValueError, match="STAGING scene URL"):
-                run("promote")
-            data.execute(
-                "UPDATE sentinel1_grd SET url=%s",
-                (TILE_URL.replace(TILER, STAGING_TILER),),
-            )
-        request = httpx.Request("GET", STAGING_TILER)
-
-        def tile_response(image):
-            tile = BytesIO()
-            image.save(tile, format="JPEG")
-            return httpx.Response(200, content=tile.getvalue(), request=request)
-
-        success = tile_response(Image.linear_gradient("L"))
-        failure = httpx.Response(403, request=request)
-        httpx.get.return_value = failure
-        with pytest.raises(httpx.HTTPStatusError):
-            run("promote")
-        httpx.get.return_value = tile_response(Image.new("L", (256, 256)))
-        with pytest.raises(ValueError, match="Blank STAGING"):
-            run("promote")
-        httpx.get.return_value = success
-        with pytest.raises(ValueError, match="Drain STAGING"):
-            run("promote")
-        assert db.execute("SELECT to_regclass('slick')").fetchone() == (None,)
-    httpx.get.reset_mock()
-    if fail_after_swap:
-        httpx.get.side_effect = [success, failure]
-        with pytest.raises(RuntimeError, match="swap committed"):
-            run("promote")
-    else:
-        run("promote")
-    assert httpx.get.call_count == 2
-    for call in httpx.get.call_args_list:
-        assert call.args[0].startswith(STAGING_TILER + "/tiles/WebMercatorQuad/11/")
-        assert "scene_id=scene&bands=vv" in call.args[0]
-        assert call.kwargs["headers"]["Authorization"] == "Bearer fixture"
-        assert not call.kwargs["follow_redirects"]
-    assert snapshot.validate(live, full=True) == dict(counts, revision="feature")
-    with psycopg.connect(**live) as db:
-        check_copy(db, postgresql)
-        assert db.execute(triggers).fetchall() == original_triggers
-        assert db.execute(
-            "SELECT count(*) FROM aoi_i18n WHERE name='unlinked'"
-        ).fetchone() == (1,)
-    assert not postgresql.execute(
-        "SELECT datallowconn FROM pg_database WHERE datname=%s",
-        (deploy.STAGING_RETIRED,),
-    ).fetchone()[0]
-    with pytest.raises(ValueError, match="offline STAGING"):
-        run("prepare")
-    run("remove-retired")
-    postgresql.execute('DROP DATABASE "cerulean-cloud-staging-database"')
-    postgresql.execute('DROP ROLE "cerulean-cloud-staging-database"')
-
-
 def test_selection_and_target_guards(monkeypatch):
     for login, target in [
-        (deploy.SHARED, deploy.STAGING_CANDIDATE),
+        (deploy.SHARED, deploy.STAGING_LIVE),
         (deploy.STAGING_LIVE, deploy.TEST_CANDIDATE),
         (deploy.STAGING_LIVE, deploy.STAGING_LIVE),
     ]:
@@ -517,17 +391,8 @@ def test_selection_and_target_guards(monkeypatch):
         monkeypatch.setenv("GITHUB_REF", f"refs/heads/{ref}")
         monkeypatch.setenv("GITHUB_EVENT_NAME", event)
         monkeypatch.setenv("GITHUB_RUN_ATTEMPT", attempt)
-        for action in ("shared", "promote", "discard", "remove-retired"):
-            with pytest.raises(ValueError, match="on main"):
-                deploy.run(action, Path("."))
-
-    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
-    monkeypatch.setenv(
-        "STAGING_REFRESH_INSTANCE",
-        "cerulean-338116:europe-west1:cerulean-cloud-test-database-instance-x",
-    )
-    with pytest.raises(ValueError, match="Unexpected STAGING"):
-        deploy.run("promote", Path("."))
+        with pytest.raises(ValueError, match="on main"):
+            deploy.run("shared", Path("."))
 
 
 def test_cleanup_only_expires_abandoned_attempts():
@@ -544,9 +409,8 @@ def test_cleanup_only_expires_abandoned_attempts():
 
 def test_publication_guards(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    for action in ("snapshot", "prepare"):
-        with pytest.raises(SystemExit, match="privately"):
-            deploy.run(action, tmp_path)
+    with pytest.raises(SystemExit, match="privately"):
+        deploy.run("snapshot", tmp_path)
     path = tmp_path / "test.dump"
     path.write_bytes(b"data")
     approved = snapshot.checksum(path)

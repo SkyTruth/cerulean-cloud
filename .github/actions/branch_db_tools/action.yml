@@ -19,7 +19,7 @@ runs:
           sudo apt-get install -y postgresql-client-18
         fi
         echo '/usr/lib/postgresql/18/bin' >> "$GITHUB_PATH"
-    - if: inputs.operation == 'isolate' || inputs.operation == 'shared' || inputs.operation == 'promote'
+    - if: inputs.operation == 'isolate' || inputs.operation == 'shared'
       shell: bash
       run: pip install -r requirements.txt
     - if: inputs.operation == 'expire' || inputs.operation == 'shared'
@@ -36,7 +36,7 @@ runs:
           isolate|expire|shared)
             stack=test port=5433
             instance="$(pulumi stack output database_instance_name --stack test)" ;;
-          promote|discard|remove-retired|refresh)
+          refresh)
             stack=staging port=5434
             instance="$STAGING_REFRESH_INSTANCE" ;;
           *) exit 1 ;;

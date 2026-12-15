@@ -49,8 +49,8 @@ def ddl_digest(path):
     return hashlib.sha256(ddl).hexdigest()
 
 
-def copy_rows(src, dst, staging_endpoint):
-    for table, query in projections(src, staging_endpoint):
+def copy_rows(src, dst):
+    for table, query in projections(src):
         # Derive COPY columns from the explicit SQL projection, never the table.
         fields = src.execute(query + " LIMIT 0").description
         columns = sql.SQL(",").join(sql.Identifier(c.name) for c in fields)
@@ -133,12 +133,12 @@ def check_scene_urls(db, endpoint):
             raise ValueError("Unexpected STAGING scene URL")
 
 
-def measure(db, *, full=False):
+def measure(db):
     with connect(**db) as conn:
         conn.execute("ANALYZE")
         size = conn.execute("SELECT pg_database_size(current_database())").fetchone()[0]
         print(f"{db['dbname']}: {size} database bytes")
-        if not full and size > MAX_DATABASE_BYTES:
+        if size > MAX_DATABASE_BYTES:
             raise ValueError("TEST database exceeds size budget")
 
 
@@ -168,14 +168,12 @@ def scratch_database():
             subprocess.run([*ctl, "-m", "fast", "stop"], check=True)
 
 
-def build(prod, db, schema, approved, *, staging_endpoint=None):
-    full = staging_endpoint is not None
+def build(prod, db, schema, approved):
     with connect(**prod) as source, source.cursor() as src:
         src.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         src.execute("SET LOCAL search_path=pg_catalog,public")
         src.execute("SET LOCAL lock_timeout='5s'")
-        timeout = "2h" if full else "120s"
-        src.execute(f"SET LOCAL statement_timeout='{timeout}'")
+        src.execute("SET LOCAL statement_timeout='120s'")
         version = revision(src)
         token = src.execute("SELECT pg_export_snapshot()").fetchone()[0]
         dump(prod, schema, "--schema-only", "--snapshot", token)
@@ -186,16 +184,12 @@ def build(prod, db, schema, approved, *, staging_endpoint=None):
             )
         restore(db, schema, "--section=pre-data")
         with connect(**db) as target, target.cursor() as dst:
-            copy_rows(src, dst, staging_endpoint)
+            copy_rows(src, dst)
     # Install triggers and constraints only after loading historical associations.
     restore(db, schema, "--section=post-data")
-    measure(db, full=full)
-    counts = validate(db, full=full)
-    if full:
-        check_scene_urls(db, staging_endpoint)
-    if counts["revision"] != version or (
-        not full and counts["orchestrator_run"] > RUN_LIMIT
-    ):
+    measure(db)
+    counts = validate(db)
+    if counts["revision"] != version or counts["orchestrator_run"] > RUN_LIMIT:
         raise ValueError("Unexpected baseline revision or run count")
     print(counts)
     return counts
