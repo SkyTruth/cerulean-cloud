@@ -144,7 +144,7 @@ app.dependency_overrides[filter_query] = _collection_filter
 
 
 async def _collection_access(request: Request):
-    """Scope the restricted role to v2, including tiles and single items."""
+    """Apply v2 connection settings to collections, tiles and single items."""
     if not request.path_params.get("collectionId", "").startswith("api."):
         yield
         return
@@ -170,20 +170,14 @@ async def _collection_access(request: Request):
 
 async def _setup_connection(conn):
     if _curated_request.get():
-        # SET ROLE does not apply login defaults. Let the planner start at a
-        # specific source instead of computing every slick before the join.
+        # Let the planner start at a specific source instead of computing
+        # every slick before the join.
         await conn.execute("""
-            SET ROLE cerulean_api_reader;
             SET default_transaction_read_only = on;
             SET statement_timeout = '10s';
             SET from_collapse_limit = 20;
             SET join_collapse_limit = 20;
         """)
-
-
-async def _reset_connection(conn):
-    # PostgreSQL's RESET ALL omits the role. Restore it in the same round trip.
-    await conn.execute("RESET ROLE; " + conn.get_reset_query())
 
 
 # Register endpoints.
@@ -235,7 +229,6 @@ async def _initialize_db(app: FastAPI):
         settings=postgres_settings,
         schemas=db_settings.schemas,
         setup=_setup_connection,
-        reset=_reset_connection,
     )
     await register_collection_catalog(app, db_settings=db_settings)
 

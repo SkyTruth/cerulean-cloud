@@ -45,12 +45,15 @@ def restore_scene_urls(conn, endpoint):
     ).rowcount
 
 
-def upgrade(db, expected):
+def upgrade(db, expected, *, test_admin=None):
     from alembic.script import ScriptDirectory
 
     if db["user"] == BRANCH_ROLE:
         check_target("test", db["dbname"], db["password"])
-    elif (db["user"], db["dbname"]) != (STAGING_LIVE, STAGING_CANDIDATE):
+    elif test_admin is not None or (db["user"], db["dbname"]) != (
+        STAGING_LIVE,
+        STAGING_CANDIDATE,
+    ):
         raise ValueError("Unexpected migration target")
     staging_candidate = db["dbname"] == STAGING_CANDIDATE
     if (
@@ -64,11 +67,28 @@ def upgrade(db, expected):
     if not head or expected["revision"] not in revisions:
         raise ValueError("Unknown snapshot revision or ambiguous Alembic head")
     url = "postgresql://{user}@{host}:{port}/{dbname}".format(**db)
-    subprocess.run(
-        [sys.executable, "-m", "alembic", "upgrade", "head"],
-        check=True,
-        env=dict(os.environ, DB_URL=url, PGPASSWORD=db["password"]),
-    )
+    # Creating a schema needs CREATE on the database. The shared runtime login
+    # only needs that privilege on this new TEST database while Alembic runs.
+    if test_admin is not None:
+        target = sql.Identifier(db["dbname"])
+        test_admin.execute(
+            sql.SQL("GRANT CREATE ON DATABASE {} TO cerulean_test_branch").format(
+                target
+            )
+        )
+    try:
+        subprocess.run(
+            [sys.executable, "-m", "alembic", "upgrade", "head"],
+            check=True,
+            env=dict(os.environ, DB_URL=url, PGPASSWORD=db["password"]),
+        )
+    finally:
+        if test_admin is not None:
+            test_admin.execute(
+                sql.SQL(
+                    "REVOKE CREATE ON DATABASE {} FROM cerulean_test_branch"
+                ).format(target)
+            )
     endpoint = (
         None if staging_candidate else pulumi("stack", "output", "titiler_sentinel_url")
     )
@@ -169,7 +189,7 @@ def isolate(conn, admin, name, password, archive):
         elapsed = time.monotonic() - restoring
         print(f"Restored {archive.stat().st_size} bytes in {elapsed:.2f}s", counts)
         snapshot.measure(db)
-        upgrade(db, counts)
+        upgrade(db, counts, test_admin=conn)
     except Exception:
         mark(conn, name, "retired")
         drop_idle(conn, name)

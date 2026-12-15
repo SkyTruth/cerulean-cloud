@@ -105,8 +105,6 @@ def upgrade() -> None:
           AND (score.max_source_score > 0 OR
               (score.max_source_score IS NULL AND s.geometric_slick_potential > 0.8))
           AND COALESCE(review.cls, s.cls) NOT IN (
-              -- Keep recursion local to this predicate. The invoker-rights
-              -- get_slick_subclses function would require a base-table grant.
               WITH RECURSIVE excluded AS (
                   SELECT id FROM public.cls WHERE short_name = 'NOT_OIL'
                   UNION
@@ -137,11 +135,6 @@ def upgrade() -> None:
             SELECT 1 FROM api.source_associations a
             WHERE a.source_type = 'INFRA' AND a.source_ext_id = s.ext_id
         );
-
-        CREATE ROLE cerulean_api_reader NOLOGIN;
-        GRANT cerulean_api_reader TO CURRENT_USER;
-        GRANT USAGE ON SCHEMA api TO cerulean_api_reader;
-        GRANT SELECT ON ALL TABLES IN SCHEMA api TO cerulean_api_reader;
 
         COMMENT ON VIEW api.classification_catalog IS 'Human review classes and their parent classes.';
         COMMENT ON COLUMN api.classification_catalog.id IS 'Class code used by classification.';
@@ -214,7 +207,6 @@ def downgrade() -> None:
         DROP VIEW api.source_catalog, api.source_associations, api.curated_slicks,
                   api_private.candidates, api.source_type_catalog, api.classification_catalog;
         DROP SCHEMA api_private, api;
-        DROP ROLE cerulean_api_reader;
         DROP INDEX public.idx_api_source_type, public.idx_api_score,
                    public.idx_api_time, public.idx_api_review;
     """)

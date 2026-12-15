@@ -150,8 +150,7 @@ async def test_curated_collections(postgresql, monkeypatch):
             CREATE TABLE previous_curated AS SELECT * FROM api.curated_slicks;
             CREATE VIEW api.check_access AS SELECT current_user::text AS id,
                 current_setting('transaction_read_only') AS read_only,
-                has_table_privilege('public.slick', 'SELECT') AS raw_access;
-            GRANT SELECT ON api.check_access TO cerulean_api_reader;
+                current_setting('statement_timeout') AS timeout;
         """)
     postgresql.commit()
     command.upgrade(config, "ca73c419f852")
@@ -207,10 +206,15 @@ async def test_curated_collections(postgresql, monkeypatch):
     ):
         result = await client.get("api.check_access/items")
         assert result.json()["features"][0]["properties"] == {
-            "id": "cerulean_api_reader",
+            "id": info.user,
             "read_only": "on",
-            "raw_access": False,
+            "timeout": "10s",
         }
+        # The same connection must be ready for v1 after the v2 request.
+        async with handler.app.state.pool.acquire() as conn:
+            assert await conn.fetchval("SHOW transaction_read_only") == "off"
+            assert await conn.fetchval("SHOW statement_timeout") == "0"
+        assert (await client.get("public.slick/items")).status_code == 404
         expected = json.loads(
             (
                 Path(__file__).resolve().parents[2]

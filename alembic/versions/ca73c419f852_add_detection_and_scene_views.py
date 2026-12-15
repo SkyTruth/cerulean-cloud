@@ -195,7 +195,6 @@ def upgrade() -> None:
             ORDER BY inference_start_time DESC, id DESC LIMIT 1
         ) r ON true;
 
-        GRANT SELECT ON api.raw_detections, api.scene_inventory TO cerulean_api_reader;
         COMMENT ON VIEW api.raw_detections IS
             'All retained detection records, including inactive rows and false positives. Use curated_slicks for investigations.';
         COMMENT ON COLUMN api.raw_detections.exclusion_reason IS

@@ -300,6 +300,46 @@ def test_isolation(database, postgresql, published_sample):
     admin.execute(f"DROP DATABASE {BRANCH}")
 
 
+def test_disposable_schema_permissions(
+    database, postgresql, published_sample, monkeypatch
+):
+    archive, _, _ = published_sample
+    # Exercise the actual branch revisions instead of the fixture's synthetic migration.
+    monkeypatch.chdir(Path(__file__).resolve().parents[2])
+    deploy.isolate(postgresql, database, BRANCH, "x" * 32, archive)
+    branch = dict(database, dbname=BRANCH, user=deploy.BRANCH_ROLE, password="x" * 32)
+    with psycopg.connect(**branch) as db:
+        assert (
+            snapshot.revision(db.cursor())
+            == ScriptDirectory("alembic").get_current_head()
+        )
+        db.execute("SELECT * FROM api.source_associations LIMIT 1")
+        db.execute("SELECT * FROM api.scene_inventory LIMIT 1")
+        assert not db.execute(
+            "SELECT has_database_privilege(current_database(), 'CREATE')"
+        ).fetchone()[0]
+    deploy.drop_idle(postgresql, BRANCH)
+
+    # Simulate a failed migration with a connection delaying database cleanup.
+    def can_create():
+        return postgresql.execute(
+            "SELECT has_database_privilege(%s, %s, 'CREATE')",
+            (deploy.BRANCH_ROLE, BRANCH),
+        ).fetchone()[0]
+
+    def fail_migration(*args, **kwargs):
+        assert can_create()
+        raise RuntimeError("migration failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(deploy, "subprocess", Mock(run=fail_migration))
+        patch.setattr(deploy, "drop_idle", Mock())
+        with pytest.raises(RuntimeError, match="migration failed"):
+            deploy.isolate(postgresql, database, BRANCH, "x" * 32, archive)
+        assert not can_create()
+    deploy.drop_idle(postgresql, BRANCH)
+
+
 @pytest.mark.parametrize("history", ["prod"], indirect=True)
 def test_disposable_rollouts(database, postgresql, published_sample):
     archive, _, blob = published_sample
