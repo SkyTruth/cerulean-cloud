@@ -346,8 +346,13 @@ validates the receipt, data, scene URLs and an imagery tile. It then renames the
 database and sets the STAGING password together. It checks the receipt as the STAGING
 login before releasing isolation. A restore outside an approved run starts nothing.
 
+STAGING keeps job history but redacts commands and removes request geometry and error
+text. Verified, unbanned staff keep their existing roles. Other retained accounts get
+`user`. Staff profiles are cleared, so sign-in may require onboarding again.
+
 **Before enabling**, prove the following on a disposable Cloud SQL instance with
-synthetic data. The current STAGING tier is too small. No live restore is authorized.
+synthetic data. The configured STAGING tier fails the workflow's size check.
+No live restore is authorized.
 
 - Restrict the reviewer-protected `staging-refresh` environment to main. Set
   `STAGING_REFRESH_WIF_PROVIDER`, `STAGING_RESTORE_ACCOUNT` and `STAGING_REFRESH_TITILER_URL`

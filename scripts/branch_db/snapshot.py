@@ -16,7 +16,7 @@ from psycopg import connect, sql
 from .sample import PUBLIC_AOI_TYPES, ROLE, RUN_LIMIT, STAFF, projections, scene_url_sql
 
 CORE = ("orchestrator_run", "sentinel1_grd", "slick", "slick_to_source", "source")
-EMPTY = "sessions accounts verifications historical_run aoi_user filter subscription".split()
+EMPTY = "sessions accounts verifications aoi_user filter subscription".split()
 MAX_ARCHIVE_BYTES, MAX_DATABASE_BYTES = 1024**3, 4 * 1024**3
 PREFIX = "cerulean/v4"
 KEY = re.compile(rf"{PREFIX}/\d{{8}}T\d{{6}}Z-\w+\.dump")
@@ -92,19 +92,28 @@ def validate(db, *, full=False):
             "aoi",
             "aoi_chunks",
             "slick_to_aoi",
+            "historical_run",
             *EMPTY,
         ):
             count = cur.execute(f'SELECT count(*) FROM public."{table}"').fetchone()[0]
             if (table in CORE and not count) or (table in EMPTY and count):
                 raise ValueError(f"Unexpected row count for {table}")
             result[table] = count
-        cur.execute(f"""
-            SELECT EXISTS (SELECT FROM users WHERE NOT ({STAFF})
-                OR role IS DISTINCT FROM ({ROLE})
+        if full:
+            invalid_profile = """
+                num_nonnulls("firstName","lastName",organization,"organizationType",location) > 0
+                OR (("emailVerified" IS NOT TRUE OR banned IS TRUE) AND role IS DISTINCT FROM 'user')"""
+        else:
+            invalid_profile = f"""
+                role IS DISTINCT FROM ({ROLE})
                 OR ("firstName","lastName",organization,"organizationType",location) IS DISTINCT FROM
-                   ('Test','Staff','SkyTruth','["environmentalOrganization"]'::jsonb,'USA')
+                   ('Test','Staff','SkyTruth','["environmentalOrganization"]'::jsonb,'USA')"""
+        cur.execute(f"""
+            SELECT EXISTS (SELECT FROM users WHERE NOT ({STAFF}) OR ({invalid_profile})
                 OR name IS NOT NULL OR image IS NOT NULL OR "emailConsent" IS NOT NULL
                 OR "banReason" IS NOT NULL OR "banExpires" IS NOT NULL)
+            OR EXISTS (SELECT FROM historical_run WHERE {not full}
+                OR cli_command IS DISTINCT FROM 'redacted' OR geometry IS NOT NULL OR submission_error IS NOT NULL)
             OR EXISTS (SELECT FROM aoi WHERE type NOT IN ({PUBLIC_AOI_TYPES}))
             OR EXISTS (SELECT FROM aoi_i18n WHERE status <> 'published' OR updated_by IS NOT NULL)
             OR ({not full} AND EXISTS (

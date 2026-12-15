@@ -95,6 +95,9 @@ def history(database, postgresql, tmp_path, monkeypatch, request):
             SELECT now(),now(),'private',geometry,1,1,id FROM sentinel1_grd CROSS JOIN generate_series(1,1101);
         INSERT INTO slick (slick_timestamp,geometry,active,orchestrator_run,inference_idx,cls,notes)
             VALUES (now(),'MULTIPOLYGON(((0 0,1 0,1 1,0 0)))',false,1,1,1,'private');
+        INSERT INTO historical_run (trigger,cli_command,date_start,date_end,geometry,dry_run,
+            queued_task_count,submission_start_time,git_hash,submission_success,submission_error)
+            SELECT 1,'private','2020-01-01','2020-01-02',geometry,true,7,now(),'abc',false,'private' FROM slick;
         INSERT INTO hitl_request (slick,"user",escalation) VALUES (1,9876,'private');
         INSERT INTO hitl_request (slick,"user",escalation) VALUES (1,11,'private');
         INSERT INTO hitl_slick (slick,"user",cls,is_duplicate) VALUES (1,11,1,true),(1,9876,1,false);
@@ -161,10 +164,10 @@ def upgrade():
     return reader, schema, snapshot.ddl_digest(schema)
 
 
-def check_copy(db, original):
+def check_copy(db, original, *, staging=False):
     assert db.execute("SELECT id,email,role FROM users ORDER BY id").fetchall() == [
-        (11, "reviewer@skytruth.org", "admin"),
-        (12, "no-reviews@SkyTruth.org", "admin"),
+        (11, "reviewer@skytruth.org", "skytruth" if staging else "admin"),
+        (12, "no-reviews@SkyTruth.org", "user" if staging else "admin"),
         (13, "banned@skytruth.org", "user"),
         (14, "unverified@skytruth.org", "user"),
     ]
@@ -232,6 +235,7 @@ def published_sample(postgresql, history, tmp_path, monkeypatch):
         assert counts["aoi"] == counts["aoi_chunks"] == 3
         assert counts["slick_to_aoi"] == 3 * counts["slick"]
         assert counts["source"] == 4
+        assert counts["historical_run"] == 0
         snapshot.dump(scratch, archive, "--exclude-table-data=public.spatial_ref_sys")
     assert not Path(scratch["host"]).exists()
     bucket = Mock()
@@ -614,6 +618,7 @@ def test_console_restore(
     postgresql.execute("""
         INSERT INTO accounts ("userId","providerId","accountId","accessToken")
             VALUES (11,'provider','staff','secret');
+        UPDATE users SET "firstName"='private', location='private' WHERE id=11;
         UPDATE aoi_i18n SET status='draft' WHERE name='unlinked';
         UPDATE cls_i18n SET updated_by=9876;
         UPDATE slick SET active=true;
@@ -766,9 +771,13 @@ def test_console_restore(
             assert conn.execute(
                 "SELECT rolcanlogin FROM pg_roles WHERE rolname='cerulean_snapshot_reader'"
             ).fetchone() == (False,)
-            check_copy(conn, postgresql)
+            check_copy(conn, postgresql, staging=True)
+            assert conn.execute(
+                "SELECT cli_command,geometry,submission_error FROM historical_run"
+            ).fetchall() == [("redacted", None, None)]
             for query in (
                 "SELECT * FROM trigger ORDER BY id",
+                "SELECT id,trigger,date_start,date_end,dry_run,queued_task_count,submission_start_time,git_hash,submission_success FROM historical_run",
                 "SELECT id,source,active,hitl_verification,geometry FROM slick_to_source ORDER BY id",
                 "SELECT id,geometry,cls,hitl_cls,active FROM slick ORDER BY id",
             ):

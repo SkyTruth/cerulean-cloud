@@ -40,7 +40,8 @@ BEGIN
         RETURN;
     END IF;
 
-    TRUNCATE sessions, accounts, verifications, subscription, filter, historical_run;
+    TRUNCATE sessions, accounts, verifications, subscription, filter;
+    UPDATE historical_run SET cli_command = 'redacted', geometry = NULL, submission_error = NULL;
 
     DELETE FROM hitl_request WHERE "user" <> ALL(staff_ids);
     DELETE FROM hitl_slick WHERE "user" <> ALL(staff_ids);
@@ -51,9 +52,6 @@ BEGIN
            hitl_user = CASE WHEN hitl_user = ANY(staff_ids) THEN hitl_user END
      WHERE hitl_notes IS NOT NULL OR hitl_user <> ALL(staff_ids);
 
-    DELETE FROM slick_to_aoi WHERE aoi = ANY(private_aois);
-    DELETE FROM aoi_chunks WHERE id = ANY(private_aois);
-    DELETE FROM aoi_i18n WHERE aoi_id = ANY(private_aois);
     DELETE FROM aoi_eez WHERE aoi_id = ANY(private_aois);
     DELETE FROM aoi_iho WHERE aoi_id = ANY(private_aois);
     DELETE FROM aoi_mpa WHERE aoi_id = ANY(private_aois);
@@ -65,7 +63,6 @@ BEGIN
         ALTER TABLE source_to_tag DISABLE TRIGGER source_to_tag_sync_exc_state_delete;
         DELETE FROM source_to_tag WHERE tag = ANY(private_tags);
         ALTER TABLE source_to_tag ENABLE TRIGGER source_to_tag_sync_exc_state_delete;
-        DELETE FROM tag_i18n WHERE tag_id = ANY(private_tags);
         DELETE FROM tag WHERE id = ANY(private_tags);
     END IF;
     UPDATE tag SET owner = NULL WHERE owner IS NOT NULL;
@@ -79,10 +76,9 @@ BEGIN
 
     DELETE FROM users WHERE id <> ALL(staff_ids);
     UPDATE users SET
-        role = CASE WHEN "emailVerified" AND banned IS NOT TRUE THEN 'admin' ELSE 'user' END,
+        role = CASE WHEN "emailVerified" AND banned IS NOT TRUE THEN role ELSE 'user' END,
         name = NULL, image = NULL, "emailConsent" = NULL, "banReason" = NULL, "banExpires" = NULL,
-        "firstName" = 'Test', "lastName" = 'Staff', organization = 'SkyTruth',
-        "organizationType" = '["environmentalOrganization"]'::jsonb, location = 'USA',
+        "firstName" = NULL, "lastName" = NULL, organization = NULL, "organizationType" = NULL, location = NULL,
         "createdAt" = DEFAULT, "updatedAt" = DEFAULT;
 
     UPDATE aoi_type SET source_url = NULL WHERE source_url NOT IN (
