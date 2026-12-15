@@ -56,9 +56,9 @@ cd docs/agent-skills && zip -r -X /tmp/cerulean-investigation.zip cerulean-inves
 
 ### Check a deployment
 
-The draft explorer starts with offline sample data. Its header selects TEST,
-STAGING or PROD for live requests and copyable URLs. Switching environments
-does not send a request. Choose **Live API** and **Send** when ready.
+The draft explorer opens request examples in **Live API** mode on TEST.
+Use the header to select TEST, STAGING or PROD for requests and copyable URLs.
+Only **Send** makes a live request. Choose **Sample data** for offline examples.
 
 ```bash
 checker=docs/agent-skills/cerulean-investigation-maintenance/check_contract.py
@@ -69,7 +69,7 @@ python3 "$checker" --environment production
 
 The checker defaults to production for existing callers. TEST selects a linked
 detection from the first 100 public matches on that service so a sanitized
-sample can use its own dates and replacement IDs. STAGING and production
+sample can use its own dates and IDs. STAGING and production
 use the fixed regional check. An empty sample or missing collection fails
 the check. There is no fallback to another environment.
 

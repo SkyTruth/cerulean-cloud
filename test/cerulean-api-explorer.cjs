@@ -122,8 +122,21 @@ async function check(browser) {
         assert.match(url, /\/collections\/api\./)
     }
   }
+  async function expectLive(lab, target = "TEST") {
+    await waitForRun(lab, "ready")
+    assert.equal(await ui(lab, "modes").locator('[aria-pressed="true"]').innerText(), "Live API")
+    assert.equal(await ui(lab, "status").innerText(), target + " · ready")
+    assert.equal(await ui(lab, "urlBar").isVisible(), false)
+  }
+  const useSample = (lab) => ui(lab, "modes").getByText("Sample data").click()
   await page.goto("https://explorer.test/v2")
   const quick = page.locator("#quickstart .lab")
+  assert.equal(await page.inputValue("#environment"), "test")
+  assert.equal(await page.innerText("#baseUrl"), testOrigin)
+  await expectLive(quick)
+  assert.match(await ui(quick, "code").inputValue(), /source_count > 0/)
+  assert.equal(requests.length, 0)
+  await useSample(quick)
   await waitForRun(quick)
   const warning = "DRAFT, DO NOT USE"
   assert((await page.title()).startsWith(warning))
@@ -297,8 +310,16 @@ return data`)
   for (const lab of await page.locator("article .lab").all()) {
     await lab.scrollIntoViewIfNeeded()
     const keys = (await lab.getAttribute("data-examples")).split(" ")
+    let sample = keys[0] === "area"
     for (const [i, key] of keys.entries()) {
       if (keys.length > 1) await ui(lab, "choices").locator("button").nth(i).click()
+      if (key === "inventory" || key === "screen") {
+        assert(await ui(lab, "modes").isHidden())
+      } else if (!sample) {
+        await expectLive(lab)
+        await useSample(lab)
+        sample = true
+      }
       await inspect(lab, key)
       seen.add(key)
     }
@@ -410,18 +431,23 @@ return data`)
 
   await page.emulateMedia({ colorScheme: "dark" })
   await page.goto("https://explorer.test/#example-batch")
-  await page.waitForSelector('#scenes .lab[data-active="batch"][data-state="complete"]')
+  await expectLive(page.locator('#scenes .lab[data-active="batch"]'))
   await checkTarget("#scenes .lab")
   assert.equal(await page.locator("article .lab").count(), 12)
   if (await page.locator("#enable").count()) {
     await page.click("#retired summary")
     await page.click("#enable")
     const legacy = page.locator("#retired .lab")
+    await expectLive(legacy)
+    await useSample(legacy)
     for (const key of (await legacy.getAttribute("data-examples")).split(" ")) {
       await legacy.locator("select").selectOption(key)
       await inspect(legacy, key)
     }
   }
+  assert.equal(requests.length, 0)
+  await useSample(quick)
+  await waitForRun(quick)
   for (const width of [320, 375, 655, 656, 728, 960, 1440, 1600]) {
     await page.setViewportSize({ width, height: 800 })
     assert.equal(await logo.count(), 1, "one visible Cerulean logo at " + width)
@@ -503,11 +529,12 @@ return data`)
   assert.equal(new URL(await ui(quick, "url").innerText()).origin, productionOrigin)
   assert.equal(new URL(page.url()).searchParams.get("env"), "production")
   await page.goto("https://explorer.test/?env=staging#example-batch")
-  await waitForRun(quick)
+  await expectLive(quick, "STAGING")
+  await expectLive(page.locator('#scenes .lab[data-active="batch"]'), "STAGING")
   assert.equal(await page.inputValue("#environment"), "staging")
-  assert.equal(new URL(await ui(quick, "url").innerText()).origin, stagingOrigin)
+  assert.equal(await page.innerText("#baseUrl"), stagingOrigin)
   await page.goto("https://explorer.test/?env=https://other.test/#quickstart")
-  await waitForRun(quick)
+  await expectLive(quick)
   assert.equal(await page.inputValue("#environment"), "test")
   assert.equal(requests.length, 2)
   assert.deepEqual(errors, [])

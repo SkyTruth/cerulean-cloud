@@ -2137,16 +2137,17 @@
           <section id="quickstart">
             <h2>Make your first request</h2>
             <p>
-              Explore a week of fictional Sentinel-1 detections near Sicily. Click a slick to see its
-              details, then select its ID to zoom in. Drag to pan or use + and − to zoom. Edit the dates
-              or coordinates and press <strong>Send</strong> to try another search. No API key is required.
+              Press <strong>Send</strong> to query the <strong>Live API</strong>. The guide defaults to
+              <strong>TEST</strong> and requests up to ten recent detections with candidate sources.
+              Click a slick to see its details, then select its ID to zoom in. No API key is required.
             </p>
             <div class="lab" data-examples="area">
               <label class="boxes" hidden><input type="checkbox" />Fast boxes</label>
             </div>
             <h3>Read the response</h3>
             <p>
-              The sample shows six full slick outlines with <code>"bbox-only": false</code>.
+              Choose <strong>Sample data</strong> to follow the offline example near Sicily.
+              It shows six fictional slick outlines with <code>"bbox-only": false</code>.
               Select <strong>Fast boxes</strong> to set it to <code>true</code> and compare the lighter
               bounding rectangles. The sample updates immediately. In live mode, press <strong>Send</strong>
               to run the new request. Switch back to full outlines for spatial analysis.
@@ -2164,23 +2165,21 @@
             <aside>
               <svg class="icon"><use href="#i-info" /></svg>
               <div>
-                <strong>Moving to live data</strong>
+                <strong>Choosing a live environment</strong>
                 <p>
-                  Choose TEST, STAGING or PROD in the header. Then switch an example to <b>Live API</b>
-                  and press Send. Changing environments clears live results and preserves your edits.
-                  Copy the page URL to share the selected environment and section. Shared links
-                  start offline and omit your edits and results.
+                  Use the header to switch between TEST, STAGING and PROD. Changing environments
+                  clears live results and preserves your edits. Shared links open the selected
+                  environment and section without your edits or results. Live requests wait for <b>Send</b>.
                 </p>
                 <p>
-                  The quickstart keeps separate sample and live edits. Live TEST starts with ten recent
-                  detections with candidate sources from any region. Use their IDs and dates in later
-                  examples. This selection overrepresents matched detections. Remove the
-                  <code>source_count</code> filter to include unmatched slicks.
+                  The quickstart keeps separate sample and live edits. Use the IDs and dates returned
+                  by TEST in later examples. The quickstart selects matched detections from any region.
+                  Remove the <code>source_count</code> filter to include unmatched slicks.
                 </p>
                 <p>
-                  On isolated TEST, source IDs like <code>sample-12</code> replace real identifiers.
-                  Infrastructure points use slick centers and citations may be missing. Treat these as
-                  test fixtures. Real scene IDs and footprints can remain in the sample.
+                  TEST uses a limited snapshot of production data. Source IDs, infrastructure locations
+                  and scene footprints can be real. Use <b>Sample data</b> for fictional records.
+                  A missing result in TEST says nothing about coverage in production.
                 </p>
               </div>
             </aside>
@@ -2916,7 +2915,7 @@
         <div class="choices" data-ui="choices" role="group" aria-label="Examples"></div>
         <span class="example-label" data-ui="label"></span>
         <div class="switch" data-ui="modes" role="group" aria-label="Data source">
-          <button class="on">Sample data</button><button>Live API</button>
+          <button>Sample data</button><button>Live API</button>
         </div>
       </div>
       <p data-ui="intro" class="intro"></p>
@@ -4169,7 +4168,6 @@ return {type:"FeatureCollection", features}`,
           .join(" ")
         $("retired").append(group)
         createStudio(group)
-        group.start()
         group.scrollIntoView()
       }
       document.querySelector("main").append($("retired"))
@@ -4545,7 +4543,7 @@ console.log(data.numberMatched)`,
         const id = items[0].key
         root.classList.toggle("maps", items.some((item) => item.view === 0))
         let active = items[0],
-          live = false,
+          live = true,
           job = null,
           result = null,
           run = null,
@@ -5020,7 +5018,8 @@ ${run.code}
         }
         function save(name, content, type = "application/json") {
           const link = document.createElement("a")
-          link.download = (live ? run.environment : "sample") + "-" + run.example + "." + name
+          const source = active.local ? "local" : live ? run.environment : "sample"
+          link.download = source + "-" + run.example + "." + name
           link.href = URL.createObjectURL(new Blob([content], { type }))
           link.click()
           setTimeout(() => URL.revokeObjectURL(link.href), 1000)
@@ -5088,7 +5087,7 @@ ${run.code}
           if (reset) drafts.delete(draftKey(key))
           const test = environment.value === "test"
           $("target").textContent = "Send runs this code against " + environment.value.toUpperCase() + ". " +
-            (test ? "TEST may have limited dates and replacement source IDs. Use the live quickstart to find records."
+            (test ? "TEST contains a limited snapshot. Use the quickstart to find dates and IDs for these examples."
                   : "This deployment may not include v2 yet.")
           $("code").value = drafts.get(draftKey(key)) ?? (live && test && key === "area" ? testQuickstart : active.code)
           $("code").setAttribute("aria-label", "Edit JavaScript for " + active.title)
@@ -5141,27 +5140,9 @@ ${run.code}
           if (root.dataset.active !== key) show(key)
         }
         items.forEach((item) => studios.set(item.key, { root, activate }))
-        // Keep ordinary reading offline and start only the sample calculations near the viewport.
-        root.start = () => activate(items[0].key)
-        if (id === "area") root.start()
-        else {
-          $("code").value = active.code
-          $("note").textContent = active.note
-          $("intro").textContent = active.intro
-          $("label").textContent = items.length === 1 ? active.title : ""
-          lazy.observe(root)
-        }
+        // Initialize every editor without sending live requests on page load.
+        activate(items[0].key)
       }
-      const lazy = new IntersectionObserver(
-        (entries) => {
-          for (const { target, isIntersecting } of entries)
-            if (isIntersecting) {
-              lazy.unobserve(target)
-              if (!target.dataset.active) target.start()
-            }
-        },
-        { rootMargin: "400px" },
-      )
       document.querySelectorAll(".lab").forEach(createStudio)
       function openExample(key) {
         const studio = studios.get(key)
