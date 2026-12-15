@@ -1,3 +1,4 @@
+-r requirements-schema.txt
 pytest
 pre-commit
 black

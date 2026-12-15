@@ -1,0 +1,6 @@
+# Keep reflected types, relationship names and Python formatting stable.
+sqlacodegen==4.0.4
+SQLAlchemy==2.0.57
+GeoAlchemy2==0.20.0
+inflect==7.5.0
+ruff==0.9.6

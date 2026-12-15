@@ -244,3 +244,26 @@ runs:
       run: |
         pip install 'psycopg[binary]>=3,<4'
         python -m scripts.branch_db.deploy retire
+
+    - name: Generate schema and ORM from the live database
+      shell: bash
+      env:
+        DB_URL: ${{ steps.pulumi.outputs.database_url_alembic }}
+        DEPLOY_ENV: ${{ inputs.environment }}
+      run: |
+        set -euo pipefail
+        if [[ ! -x /usr/lib/postgresql/18/bin/pg_dump ]]; then
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-18
+        fi
+        export PATH="/usr/lib/postgresql/18/bin:$PATH"
+        python -m pip install -r requirements-schema.txt
+        python -m scripts.generate_schema "$RUNNER_TEMP/database-schema" "$DEPLOY_ENV"
+
+    - name: Publish database schema and ORM
+      uses: actions/upload-artifact@v7
+      with:
+        name: database-schema-${{ inputs.environment }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/database-schema/
+        if-no-files-found: error
+        retention-days: 30

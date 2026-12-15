@@ -593,3 +593,23 @@ def test_publication_guards(tmp_path, monkeypatch, capsys):
     blob.metadata["sha256"] = snapshot.checksum(path)
     with pytest.raises(ValueError, match="approve"):
         snapshot.download(bucket, path, approved)
+
+
+def test_schema_artifact(database, tmp_path, monkeypatch):
+    from scripts.generate_schema import generate
+    from scripts.schema_assets import FILES
+
+    command.upgrade(Config("alembic.ini"), "head")
+    monkeypatch.setenv("GITHUB_REF_NAME", "feature/schema")
+    monkeypatch.setenv("GITHUB_SHA", "1234")
+    first, second = tmp_path / "first", tmp_path / "second"
+    for output in (first, second):
+        generate(output, "test")
+    for name in (*FILES, "manifest.json"):
+        assert (first / name).read_bytes() == (second / name).read_bytes()
+    sql = (first / "database_schema.sql").read_text()
+    assert "CREATE VIEW public.slick_plus" in sql
+    assert "CREATE FUNCTION public.slick_before_trigger_func" in sql
+    assert "CREATE TRIGGER" in sql
+    assert "COPY public." not in sql
+    assert "class Slick(" in (first / "database_schema.py").read_text()
