@@ -80,13 +80,6 @@ runs:
       run: |
         pip install -r requirements-pulumi.txt
 
-    # The caller holds concurrency: staging through the final deploy step.
-    # Only the protected preflight in that same group can create the lock.
-    - name: Check durable STAGING restore lock
-      if: inputs.environment == 'staging' && env.STAGING_RESTORE_BUCKET != ''
-      shell: bash
-      run: python -m scripts.staging_restore.operator guard
-
     - name: Build Container Images
       uses: pulumi/actions@v5
       id: pulumi-images

@@ -167,8 +167,6 @@ jobs:
 
   deploy-staging:
     name: Deploy [STAGING]
-    env:
-      STAGING_RESTORE_BUCKET: ${{ vars.STAGING_RESTORE_BUCKET }}
     runs-on: ubuntu-latest
     environment: staging
     concurrency: staging

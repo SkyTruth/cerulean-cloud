@@ -34,8 +34,3 @@ pulumi.export("historical_run_queue", cloud_function_historical_run.queue.name)
 pulumi.export("alerts_uri", cloud_function_alerts.fxn.service_config.uri)
 pulumi.export("asa_url", cloud_function_asa.fxn.url)
 pulumi.export("sns_topic_subscription", sns_subscription.sentinel1_sqs_target.arn)
-
-if pulumi.get_stack() == "staging":
-    import staging_restore
-
-    staging_restore.install(database.instance.connection_name)

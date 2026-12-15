@@ -1,7 +1,14 @@
--- PostgreSQL 18. In a fresh STAGING session this only previews aggregate counts.
--- For manual review wrap this file in BEGIN READ ONLY and ROLLBACK. The disposable
--- worker supplies a transaction-local typed request, never edits this source.
--- Trigger logs remain staff-only. This does not isolate clients or repair roles.
+-- Run with psql -X in a fresh session. Preview by default. Apply only on
+-- an isolated, socket-only copy with -v apply=true -v tile_endpoint=...
+\set ON_ERROR_STOP on
+\set VERBOSITY terse
+\if :{?apply}
+BEGIN;
+CREATE TEMP TABLE sanitize_request ON COMMIT DROP AS
+    SELECT :'apply'::boolean AS confirmed, :'tile_endpoint'::text AS tile_endpoint;
+\else
+BEGIN READ ONLY;
+\endif
 
 DO $sanitize$
 DECLARE
@@ -14,7 +21,7 @@ DECLARE
     private_aois bigint[];
     private_tags bigint[];
     translation_table text;
-    changed bigint;
+    layout text;
 BEGIN
     IF current_database() <> target OR current_user <> target OR session_user <> target THEN
         RAISE EXCEPTION 'Refusing to run outside the named STAGING database and STAGING login';
@@ -26,7 +33,7 @@ BEGIN
     END IF;
     IF EXISTS (
         SELECT FROM pg_namespace
-        WHERE nspname NOT IN ('pg_catalog','pg_toast','information_schema','public','staging_restore')
+        WHERE nspname NOT IN ('pg_catalog','pg_toast','information_schema','public')
           AND nspname !~ '^pg_(toast_)?temp_[0-9]+$'
     ) THEN
         RAISE EXCEPTION 'Unexpected database schema';
@@ -42,9 +49,7 @@ BEGIN
             RAISE EXCEPTION 'Invalid sanitizer request';
         END IF;
         tile_prefix := endpoint || '/tiles/WebMercatorQuad/{z}/{x}/{y}?scene_id=';
-    END IF;
 
-    IF apply_changes THEN
         -- Block concurrent writes while deriving the keep lists and sanitizing.
         LOCK TABLE trigger, users, accounts, sessions, verifications, subscription, filter,
             historical_run, hitl_request, hitl_slick, slick, slick_to_source,
@@ -55,69 +60,17 @@ BEGIN
             IN SHARE ROW EXCLUSIVE MODE;
     END IF;
 
-    -- Reviewed public tables at 9c73b5c1d2e4. A revision alone cannot detect
-    -- out-of-band PII columns. Never silently skip a new table or column.
-    IF EXISTS (
-        WITH reviewed(tbl, cols) AS (
-            VALUES
-                ('accounts', 'accessToken accessTokenExpiresAt accountId createdAt id idToken password providerId refreshToken refreshTokenExpiresAt scope updatedAt userId'),
-                ('alembic_version', 'version_num'),
-                ('aoi', 'geometry id name type'),
-                ('aoi_chunks', 'geometry id'),
-                ('aoi_eez', 'aoi_id mrgid sovereigns'),
-                ('aoi_i18n', 'aoi_id created_at locale name quality source_checksum status updated_at updated_by'),
-                ('aoi_iho', 'aoi_id mrgid'),
-                ('aoi_mpa', 'aoi_id desig desig_type mang_auth parent_iso status_yr wdpaid'),
-                ('aoi_type', 'citation id long_name short_name source_url table_name update_time'),
-                ('aoi_type_i18n', 'aoi_type_id citation created_at locale long_name quality source_checksum status updated_at updated_by'),
-                ('aoi_user', 'aoi_id create_time user'),
-                ('asa_backfill_receipt_20261120_pre2023', 'id'),
-                ('cls', 'description id long_name short_name supercls'),
-                ('cls_i18n', 'cls_id created_at description locale long_name quality source_checksum status updated_at updated_by'),
-                ('filter', 'create_time id name update_time url'),
-                ('frequency', 'id long_name short_name'),
-                ('frequency_i18n', 'created_at frequency_id locale long_name quality source_checksum status updated_at updated_by'),
-                ('historical_run', 'cli_command date_end date_start dry_run eodag_count geometry git_hash git_tag id queued_task_count submission_end_time submission_error submission_start_time submission_success trigger'),
-                ('hitl_request', 'date_notified date_requested escalation id slick user'),
-                ('hitl_slick', 'cls confidence id is_duplicate slick update_time user'),
-                ('layer', 'citation end_time id json long_name notes short_name source_url start_time update_time'),
-                ('layer_i18n', 'citation created_at layer_id locale long_name notes quality source_checksum status updated_at updated_by'),
-                ('model', 'backbone_size cls_map epochs file_path id instance_f1 layers name pixel_f1 scale thresholds tile_width_m tile_width_px type update_time zoom_level'),
-                ('orchestrator_run', 'asa_batch_queued_at asa_dark_time asa_infra_time asa_natural_time asa_vessel_time base_tiles geometry git_hash git_tag id inference_end_time inference_run_logs inference_start_time model offset_tiles scale sea_ice_date sentinel1_grd success trigger zoom'),
-                ('permission', 'id long_name short_name'),
-                ('permission_i18n', 'created_at locale long_name permission_id quality source_checksum status updated_at updated_by'),
-                ('sentinel1_grd', 'absolute_orbit_number end_time geometry id mode polarization scene_id scihub_ingestion_time start_time url'),
-                ('sessions', 'createdAt expiresAt id impersonatedBy ipAddress token updatedAt userAgent userId'),
-                ('slick', 'active area aspect_ratio_factor centerlines centroid centroid_3857 cls create_time fill_factor geom_3857 geom_3857_simplified geometric_slick_potential geometry geometry_count hitl_cls id inference_idx largest_area length machine_confidence median_area notes orchestrator_run perimeter polsby_popper precursor_slicks slick_timestamp'),
-                ('slick_to_aoi', 'aoi slick'),
-                ('slick_to_source', 'active coincidence_score collated_score create_time geojson_fc geometry git_hash git_tag hitl_confidence hitl_notes hitl_time hitl_user hitl_verification id rank slick source'),
-                ('source', 'ext_id id type'),
-                ('source_dark', 'detection_probability geometry length_m scene_id source_id'),
-                ('source_infra', 'ext_name first_detection geometry last_detection last_known_status mmsi operator orig_yr source_id sovereign'),
-                ('source_natural', 'geometry source_id'),
-                ('source_to_tag', 'create_time source_ext_id source_type tag'),
-                ('source_type', 'citation ext_id_name id long_name short_name table_name'),
-                ('source_type_i18n', 'citation created_at locale long_name quality source_checksum source_type_id status updated_at updated_by'),
-                ('source_vessel', 'ext_name ext_shiptype flag source_id'),
-                ('spatial_ref_sys', 'auth_name auth_srid proj4text srid srtext'),
-                ('subscription', 'active create_time filter frequency id update_time user'),
-                ('supported_locale', 'code english_name fallback_code is_active is_default native_name notes sort_order text_direction'),
-                ('tag', 'citation description id long_name owner public read_perm short_name source_profile write_perm'),
-                ('tag_i18n', 'citation created_at description locale long_name quality source_checksum status tag_id updated_at updated_by'),
-                ('trigger', 'filtered_scene_count id scene_count trigger_logs trigger_time trigger_type'),
-                ('users', 'banExpires banReason banned createdAt email emailConsent emailVerified firstName id image lastName location name organization organizationType role updatedAt'),
-                ('verifications', 'createdAt expiresAt id identifier updatedAt value')
-        ), actual AS (
-            SELECT c.relname::text AS tbl,
-                   array_agg(a.attname::text ORDER BY a.attname COLLATE "C") AS cols
-            FROM pg_class c JOIN pg_attribute a ON c.oid = a.attrelid
-            WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r','p','m','f')
-              AND a.attnum > 0 AND NOT a.attisdropped
-            GROUP BY c.relname
-        )
-        SELECT FROM actual FULL JOIN reviewed USING (tbl)
-        WHERE actual.cols IS DISTINCT FROM string_to_array(reviewed.cols, ' ') AND NOT
-          (actual.tbl IS NULL AND reviewed.tbl IN ('source_natural','asa_backfill_receipt_20261120_pre2023'))
+    -- Pin the public table/column inventory too. A new private column can
+    -- appear without an Alembic revision. Review the DDL before changing either hash.
+    SELECT encode(sha256(convert_to(jsonb_agg(ARRAY[c.relname, a.attname]
+               ORDER BY c.relname COLLATE "C", a.attname COLLATE "C")::text, 'UTF8')), 'hex')
+      INTO layout
+      FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
+     WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r','p','m','f')
+       AND a.attnum > 0 AND NOT a.attisdropped;
+    IF layout IS NULL OR layout NOT IN (
+        '652f90945fb969a488fe09f1b742c0d36bcfccfc574accef7bed04550fa71798', -- fresh
+        'ae702a93b818a9ae9fbe06d8895cd024ac25c33ee7e76ae03c1f225949c97eee'  -- PROD fixture
     ) THEN
         RAISE EXCEPTION 'Unexpected public schema. Review tables and columns.';
     END IF;
@@ -144,26 +97,13 @@ BEGIN
     );
     private_tags := ARRAY(SELECT id FROM tag WHERE public IS NOT TRUE);
 
-    RAISE NOTICE 'Keep % staff, including % verified unbanned admins. Remove % other users.',
-        cardinality(staff_ids),
-        (SELECT count(*) FROM users WHERE id = ANY(staff_ids) AND "emailVerified" AND banned IS NOT TRUE),
-        (SELECT count(*) FROM users WHERE id <> ALL(staff_ids));
-    RAISE NOTICE 'Clear % accounts, % sessions, % verification records, % subscriptions, % filters and % historical job records.',
-        (SELECT count(*) FROM accounts), (SELECT count(*) FROM sessions),
-        (SELECT count(*) FROM verifications), (SELECT count(*) FROM subscription),
-        (SELECT count(*) FROM filter), (SELECT count(*) FROM historical_run);
-    RAISE NOTICE 'Remove % private or non-reference AOIs, % private tags, % nonstaff reviews and % nonstaff requests.',
-        cardinality(private_aois), cardinality(private_tags),
-        (SELECT count(*) FROM hitl_slick WHERE "user" <> ALL(staff_ids)),
-        (SELECT count(*) FROM hitl_request WHERE "user" <> ALL(staff_ids));
     IF EXISTS (SELECT FROM sentinel1_grd WHERE scene_id IS NULL OR scene_id !~ '^[A-Za-z0-9_]+$') THEN
-        RAISE EXCEPTION 'Unexpected scene IDs. Review before rebuilding imagery URLs.';
+        RAISE EXCEPTION 'Unexpected scene IDs';
     END IF;
-    RAISE NOTICE 'Rewrite % scene URLs and redact % inference logs. Trigger rows stay unchanged.',
-        (SELECT count(*) FROM sentinel1_grd),
-        (SELECT count(*) FROM orchestrator_run WHERE inference_run_logs IS DISTINCT FROM 'redacted');
     IF NOT apply_changes THEN
-        RAISE NOTICE 'PREVIEW ONLY. No rows changed.';
+        RAISE NOTICE 'PREVIEW ONLY. Keep % staff. Remove % users, % sessions, % private AOIs and % private tags.',
+            cardinality(staff_ids), (SELECT count(*) FROM users WHERE id <> ALL(staff_ids)),
+            (SELECT count(*) FROM sessions), cardinality(private_aois), cardinality(private_tags);
         RETURN;
     END IF;
 
@@ -178,14 +118,10 @@ BEGIN
     DELETE FROM hitl_slick WHERE "user" <> ALL(staff_ids);
     UPDATE hitl_request SET escalation = NULL WHERE escalation IS NOT NULL;
     UPDATE slick SET notes = NULL WHERE notes IS NOT NULL;
-    GET DIAGNOSTICS changed = ROW_COUNT;
-    RAISE NOTICE 'Removed notes from % slicks.', changed;
     UPDATE slick_to_source
        SET hitl_notes = NULL,
            hitl_user = CASE WHEN hitl_user = ANY(staff_ids) THEN hitl_user END
      WHERE hitl_notes IS NOT NULL OR hitl_user <> ALL(staff_ids);
-    GET DIAGNOSTICS changed = ROW_COUNT;
-    RAISE NOTICE 'Scrubbed % source reviews. Verification outcomes retained.', changed;
 
     IF cardinality(private_aois) > 0 THEN
         DELETE FROM slick_to_aoi WHERE aoi = ANY(private_aois);
@@ -260,3 +196,4 @@ BEGIN
     RAISE NOTICE 'Sanitizer checks passed. Independent validation required.';
 END
 $sanitize$;
+COMMIT;

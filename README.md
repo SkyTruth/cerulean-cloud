@@ -331,12 +331,19 @@ to accounts and sessions. Disable the login after use, including on failure.
 
 </details>
 
-<a id="staging-refresh"></a>
+**STAGING sanitizer rehearsal.** Use [the SQL script](scripts/branch_db/sanitize_staging.sql)
+only on a disposable PostgreSQL copy with TCP disabled. No live restore is authorized.
+Before a live trial, prove client isolation and administrative access after restore,
+confirm target sizing and a recovery backup, and reconcile copied logins and grants.
 
-**Whole-instance restores are blocked.** See the [STAGING restore rehearsal and
-operator checklist](docs/staging-restore-runbook.md). The optional preflight holds
-a deployment lock for observation only. It never authorizes a restore. Do not run
-local candidate preparation or any manual deployment while that lock is held.
+1. Point `PGHOST` at the private socket directory. Set `PGDATABASE` and `PGUSER` to
+   `cerulean-cloud-staging-database`. Preview with `psql -X -f scripts/branch_db/sanitize_staging.sql`.
+2. Review the counts and the STAGING `titiler_sentinel_url` output. Set
+   `STAGING_REFRESH_TITILER_URL` to that endpoint without credentials. Apply once with
+   `psql -X -v apply=true -v tile_endpoint="$STAGING_REFRESH_TITILER_URL" -f scripts/branch_db/sanitize_staging.sql`.
+3. Keep the copy isolated. Check staff access, private data removal, preserved trigger
+   logs and imagery. On failure, investigate before retrying. Review schema changes
+   against Alembic and both test fixtures before updating the column hashes.
 
 **STAGING refresh.** First restrict access to the old raw copy and backups, review access logs
 and rotate any exposed credentials. Main pushes still migrate live STAGING. Use **Database
