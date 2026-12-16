@@ -56,6 +56,7 @@ def _assert_tipg_revision_uses_image_digest(patch, digest):
                 connection_name="test-project:europe-west1:database"
             ),
             sql_instance_url="postgresql://test",
+            route_env={"TEST_DB_ROUTE": "123_1"},
         ),
     )
     patch.setitem(
@@ -79,7 +80,9 @@ def _assert_tipg_revision_uses_image_digest(patch, digest):
         def settings_for(template):
             assert template["spec"]["containers"][0]["image"] == pinned_image
             envs = template["spec"]["containers"][0]["envs"]
-            return {env["name"]: env["value"] for env in envs}
+            settings = {env["name"]: env["value"] for env in envs}
+            assert settings["TEST_DB_ROUTE"] == "123_1"
+            return settings
 
         def check_template(template):
             settings = settings_for(template)

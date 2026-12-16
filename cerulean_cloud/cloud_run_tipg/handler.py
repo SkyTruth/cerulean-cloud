@@ -41,6 +41,8 @@ from cerulean_cloud.cloud_run_tipg.agent_docs import (
     router as agent_docs_router,
 )
 
+from cerulean_cloud.db_route import check_test_route
+
 settings = APISettings()
 db_settings = DatabaseSettings()
 # Missing allowlists expose no collections. TiPG otherwise discovers everything.
@@ -169,6 +171,7 @@ async def _collection_access(request: Request):
 
 
 async def _setup_connection(conn):
+    await check_test_route(conn)
     if _curated_request.get():
         # Let the planner start at a specific source instead of computing
         # every slick before the join.

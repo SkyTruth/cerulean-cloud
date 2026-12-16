@@ -8,7 +8,7 @@ import cloud_run_images
 import pulumi
 import pulumi_gcp as gcp
 from cloud_run_infer import noauth_iam_policy_data
-from database import instance, sql_instance_url
+from database import instance, route_env, sql_instance_url
 from tipg_staff_access import STAFF_TABLES, staff_invoker_members
 from utils import construct_name
 
@@ -57,6 +57,12 @@ default = gcp.cloudrun.Service(
                     # Pin the revision to content: updating :latest alone creates no diff.
                     image=cloud_run_images.cloud_run_tipg_image.repo_digest,
                     envs=[
+                        *[
+                            gcp.cloudrun.ServiceTemplateSpecContainerEnvArgs(
+                                name=name, value=value
+                            )
+                            for name, value in route_env.items()
+                        ],
                         gcp.cloudrun.ServiceTemplateSpecContainerEnvArgs(
                             name="UVICORN_PORT",
                             value="8080",
@@ -218,6 +224,7 @@ staff_service = None
 if staff_config.get_bool("enabled"):
     staff_name = construct_name("cr-tipg-staff")
     staff_envs = {
+        **route_env,
         "UVICORN_PORT": "8080",
         "DATABASE_URL": sql_instance_url,
         "DB_MAX_CONN_SIZE": "4",
