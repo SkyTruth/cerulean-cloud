@@ -5,6 +5,7 @@ import os
 import re
 import sys
 from collections import Counter
+from contextlib import nullcontext
 from pathlib import Path
 
 import httpx
@@ -284,22 +285,80 @@ def test_normalize_dump_preserves_body():
         schema.normalize_dump(raw.split(end)[0])
 
 
-def test_repeat_generation_is_identical(exports, tmp_path, monkeypatch):
+@pytest.mark.parametrize("existing", [True, False])
+def test_repeat_generation_is_identical(exports, tmp_path, monkeypatch, existing):
     monkeypatch.setattr(schema, "OUTPUT", tmp_path)
     monkeypatch.setenv("DB_URL", "unused")
     monkeypatch.setenv("PGHOSTADDR", "invalid")
-    (tmp_path / schema.ORM).write_text("previous")
-    schema.generate()
+    if existing:
+        (tmp_path / schema.ORM).write_text("previous")
+    schema.main([])
     assert os.environ["DB_URL"] == "unused"
     assert os.environ["PGHOSTADDR"] == "invalid"
     for name in (schema.ORM, schema.SQL):
         assert (tmp_path / name).read_bytes() == (exports / name).read_bytes()
 
 
-@pytest.mark.parametrize("failure", ["expression", "dump", "replace"])
+@pytest.mark.parametrize("previous", [None, b"stale ORM"])
+def test_check_and_pre_commit_only_sync_python(
+    engine, exports, tmp_path, monkeypatch, previous
+):
+    monkeypatch.setattr(schema, "OUTPUT", tmp_path)
+    monkeypatch.setattr(
+        schema, "migrated_database", lambda: nullcontext(str(engine.url))
+    )
+    monkeypatch.setattr(schema, "export_schema", lambda *_: pytest.fail("SQL export"))
+    which = schema.shutil.which
+    monkeypatch.setattr(
+        schema.shutil, "which", lambda tool: None if tool == "pg_dump" else which(tool)
+    )
+    orm = tmp_path / schema.ORM
+    sql = tmp_path / schema.SQL
+    sql.write_bytes(b"local SQL")
+    if previous is not None:
+        orm.write_bytes(previous)
+
+    with pytest.raises(SystemExit, match="python scripts/generate_schema.py"):
+        schema.main(["--check"])
+    assert (orm.read_bytes() if orm.exists() else None) == previous
+
+    with pytest.raises(SystemExit, match="Review and stage"):
+        schema.main(["--pre-commit"])
+    assert orm.read_bytes() == (exports / schema.ORM).read_bytes()
+    modified = orm.stat().st_mtime_ns
+    schema.main(["--check"])
+    schema.main(["--pre-commit"])
+    assert orm.stat().st_mtime_ns == modified
+    assert sql.read_bytes() == b"local SQL"
+
+
+def test_orm_modes_are_exclusive():
+    with pytest.raises(SystemExit) as error:
+        schema.main(["--check", "--pre-commit"])
+    assert error.value.code == 2
+
+
+@pytest.mark.parametrize("mode", ["--check", "--pre-commit"])
+def test_orm_sync_rejects_different_postgres_major(conn, tmp_path, monkeypatch, mode):
+    monkeypatch.setattr(schema, "OUTPUT", tmp_path)
+    monkeypatch.setattr(
+        schema, "migrated_database", lambda: nullcontext(str(conn.engine.url))
+    )
+    major = conn.dialect.server_version_info[0]
+    monkeypatch.setattr(schema, "ORM_POSTGRES_MAJOR", major + 1)
+    with pytest.raises(SystemExit, match=f"PostgreSQL {major + 1}, found {major}"):
+        schema.main([mode])
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    "failure", ["expression", "dump", "replace", "replace_missing"]
+)
 def test_failure_cleans_up_and_preserves_previous_pair(tmp_path, monkeypatch, failure):
     monkeypatch.setattr(schema, "OUTPUT", tmp_path)
     previous = {schema.ORM: "previous Python", schema.SQL: "previous SQL"}
+    if failure == "replace_missing":
+        del previous[schema.ORM]
     for name, value in previous.items():
         (tmp_path / name).write_text(value)
 
@@ -315,7 +374,7 @@ def test_failure_cleans_up_and_preserves_previous_pair(tmp_path, monkeypatch, fa
     def fail_replace(path, destination):
         assert not sockets[0].exists()
         if destination == tmp_path / schema.SQL:
-            assert (tmp_path / schema.ORM).read_text() != previous[schema.ORM]
+            assert (tmp_path / schema.ORM).read_text() != previous.get(schema.ORM)
             raise OSError("second replacement")
         return replace(path, destination)
 
@@ -325,7 +384,7 @@ def test_failure_cleans_up_and_preserves_previous_pair(tmp_path, monkeypatch, fa
         )
 
     monkeypatch.setattr(schema, "export_schema", track_export)
-    if failure == "replace":
+    if failure in ("replace", "replace_missing"):
         monkeypatch.setattr(Path, "replace", fail_replace)
         error, message = OSError, "second replacement"
     elif failure == "dump":

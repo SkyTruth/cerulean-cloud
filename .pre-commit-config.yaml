@@ -6,3 +6,18 @@ repos:
         args: ["--fix"]
         language_version: python
       - id: ruff-format
+  - repo: local
+    hooks:
+      - id: cerulean-schema
+        name: Regenerate the Cerulean ORM
+        entry: python scripts/generate_schema.py --pre-commit
+        language: system
+        pass_filenames: false
+        files: |
+          (?x)^(
+            alembic/.*|alembic\.ini|
+            scripts/(generate_schema|schema_fixtures|branch_db/snapshot)\.py|
+            requirements-schema\.txt|
+            docs/(aoi_name_translations|vocabulary_translations_es_fr_pt_id)\.csv|
+            cerulean_cloud/database_schema\.py
+          )$

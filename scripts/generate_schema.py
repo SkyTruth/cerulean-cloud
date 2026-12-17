@@ -1,7 +1,7 @@
 """Run python scripts/generate_schema.py from the checkout to refresh both assets.
 
-Install requirements-schema.txt and put initdb, pg_ctl and pg_dump from the
-same PostgreSQL installation on PATH. That installation must include PostGIS.
+Install requirements-schema.txt and put initdb and pg_ctl from PostgreSQL 18
+with PostGIS on PATH. The full export also needs the matching pg_dump.
 """
 
 import argparse
@@ -14,24 +14,33 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from alembic import command
-from alembic.config import Config
-from geoalchemy2 import Geography, Geometry
-from sqlacodegen.generators import DeclarativeGenerator
-from sqlalchemy import URL, Column, MetaData, create_engine, inspect
-from sqlalchemy.sql.elements import ClauseElement, TextClause
+try:
+    from alembic import command
+    from alembic.config import Config
+    from geoalchemy2 import Geography, Geometry
+    from sqlacodegen.generators import DeclarativeGenerator
+    from sqlalchemy import URL, Column, MetaData, create_engine, inspect
+    from sqlalchemy.sql.elements import ClauseElement, TextClause
 
-if __package__:
-    from .branch_db.snapshot import scratch_database
-    from .schema_fixtures import aoi_fixture
-else:
-    from branch_db.snapshot import scratch_database
-    from schema_fixtures import aoi_fixture
+    if __package__:
+        from .branch_db.snapshot import scratch_database
+        from .schema_fixtures import aoi_fixture
+    else:
+        from branch_db.snapshot import scratch_database
+        from schema_fixtures import aoi_fixture
+except ModuleNotFoundError as exc:
+    if __name__ != "__main__":
+        raise
+    raise SystemExit(
+        f"{exc}. Activate the schema environment and run "
+        "python -m pip install -r requirements-schema.txt."
+    ) from exc
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "cerulean_cloud"
 ORM = "database_schema.py"
 SQL = "database_schema.sql"
+ORM_POSTGRES_MAJOR = 18
 
 
 @contextmanager
@@ -186,16 +195,27 @@ def render_schema(conn):
     )
 
 
-def export_schema(url, folder):
+def export_orm(url, folder, *, required_major=None):
     orm = folder / ORM
     engine = create_engine(url)
     try:
         with engine.connect() as conn:
+            # pg_get_viewdef and pg_get_functiondef can change between majors.
+            major = conn.dialect.server_version_info[0]
+            if required_major is not None and major != required_major:
+                raise SystemExit(
+                    f"ORM verification needs PostgreSQL {required_major}, found {major}. "
+                    "Check initdb and pg_ctl on PATH."
+                )
             orm.write_text(render_schema(conn))
     finally:
         engine.dispose()
     subprocess.run(["ruff", "format", "--isolated", str(orm)], check=True)
     compile(orm.read_text(), ORM, "exec")
+
+
+def export_schema(url, folder):
+    export_orm(url, folder)
     sql = subprocess.check_output(
         ["pg_dump", "--schema-only", "--no-owner", "--no-privileges", url],
         text=True,
@@ -203,28 +223,68 @@ def export_schema(url, folder):
     (folder / SQL).write_text(normalize_dump(sql))
 
 
-def generate():
-    for tool in ("initdb", "pg_ctl", "pg_dump", "ruff"):
+def generate(*, check=False, pre_commit=False):
+    orm_only = check or pre_commit
+    tools = ["initdb", "pg_ctl", "ruff"]
+    if not orm_only:
+        tools.append("pg_dump")
+    for tool in tools:
         if not shutil.which(tool):
             raise SystemExit(f"Missing {tool} on PATH. See --help for prerequisites.")
 
-    with TemporaryDirectory(dir=OUTPUT) as tmp:
+    orm = OUTPUT / ORM
+    with TemporaryDirectory(dir=None if check else OUTPUT) as tmp:
         folder = Path(tmp)
         with migrated_database() as url:
-            export_schema(url, folder)
+            if orm_only:
+                export_orm(url, folder, required_major=ORM_POSTGRES_MAJOR)
+            else:
+                export_schema(url, folder)
+
+        if orm_only:
+            if orm.is_file() and orm.read_bytes() == (folder / ORM).read_bytes():
+                print(f"{orm} is up to date.")
+                return
+            if check:
+                raise SystemExit(
+                    f"{orm} is missing or stale. Run python scripts/generate_schema.py "
+                    "and commit the regenerated Python file."
+                )
+            (folder / ORM).replace(orm)
+            raise SystemExit(f"Updated {orm}. Review and stage it, then commit again.")
 
         # Publish only after both exports and database cleanup succeed.
         backup = folder / "previous.py"
-        shutil.copy2(OUTPUT / ORM, backup)
-        (folder / ORM).replace(OUTPUT / ORM)
+        if orm.exists():
+            shutil.copy2(orm, backup)
+        (folder / ORM).replace(orm)
         try:
             (folder / SQL).replace(OUTPUT / SQL)
         except OSError:
-            backup.replace(OUTPUT / ORM)
+            if backup.exists():
+                backup.replace(orm)
+            else:
+                orm.unlink()
             raise
-    print(f"Updated {OUTPUT / ORM} and local SQL export {OUTPUT / SQL}.")
+    print(f"Updated {orm} and local SQL export {OUTPUT / SQL}.")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--check",
+        action="store_true",
+        help="Fail if the ORM is stale. Write neither export.",
+    )
+    mode.add_argument(
+        "--pre-commit",
+        action="store_true",
+        help="Refresh only the ORM and stop the commit if it changed.",
+    )
+    args = parser.parse_args(argv)
+    generate(check=args.check, pre_commit=args.pre_commit)
 
 
 if __name__ == "__main__":
-    argparse.ArgumentParser(description=__doc__).parse_args()
-    generate()
+    main()

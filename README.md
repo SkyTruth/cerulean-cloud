@@ -95,7 +95,7 @@ source /path/to/virtualenvwrapper.sh # this path can vary depending on your inst
 
 Then you'll be able to run:
 ```sh
-mkvirtualenv cerulean-cloud --python=$(which python3.8)
+mkvirtualenv cerulean-cloud --python=$(which python3.11)
 pip install -r requirements.txt
 pip install -r requirements-test.txt
 # Additional requirements files
@@ -103,7 +103,7 @@ pip install -r cerulean_cloud/cloud_run_infer/requirements.txt
 pip install -r cerulean_cloud/cloud_run_orchestrator/requirements.txt
 pip install -r cerulean_cloud/cloud_run_tipg/requirements.txt
 pip install -r cerulean_cloud/titiler_sentinel/requirements.txt
-# Setup pre-commit
+# For schema changes, also follow "Regenerating the database schema" below.
 pre-commit install
 ```
 
@@ -429,18 +429,38 @@ During the deployment process with GitHub Actions, migrations will be automatica
 
 ### Regenerating the database schema
 
-Alembic migrations define the schema. After changing them, regenerate the models
-locally and review the diff in `cerulean_cloud/database_schema.py` alongside the
-migration. Deployment runs Alembic and leaves the Python file as committed.
+Alembic migrations define the schema. Review the diff in
+`cerulean_cloud/database_schema.py` alongside each migration. Deployment runs
+Alembic and leaves the Python file as committed.
 
 From the repository root, use Python 3.11 in an isolated environment. Put
-`initdb`, `pg_ctl` and `pg_dump` from one PostgreSQL installation with PostGIS
-on `PATH`. For reproducible diffs, use PostgreSQL 18.6 and PostGIS 3.6.4.
+`initdb`, `pg_ctl` and `pg_dump` from one PostgreSQL 18 installation with PostGIS
+3.6 on `PATH`. PostgreSQL versions can render the SQL comments differently.
+The local reference versions are PostgreSQL 18.6 and PostGIS 3.6.4.
 
 ```sh
 python -m pip install -r requirements-schema.txt
 python scripts/generate_schema.py
 ```
+
+Install the Git hooks once with `pre-commit install` (pre-commit is in
+`requirements-test.txt`). Keep the schema environment active when committing.
+Changes to Alembic, the generator and its fixtures, its requirements, either
+translation CSV or the ORM trigger a local rebuild of the Python file. If the
+file changes, the hook stops the commit. Review the diff, stage the regenerated
+file and retry. Stage any existing ORM changes before committing so that
+pre-commit's temporary stash cannot conflict with the regenerated file. The
+hook leaves the local SQL dump alone. Run the command above to refresh both
+exports.
+
+CI runs `python scripts/generate_schema.py --check` on every test run, even
+when the local hook was skipped. It compares the committed Python file byte
+for byte with a fresh export from Alembic head. A missing or stale file fails
+the check before deployment. You can run the same check locally without
+changing either export. The hook and check require PostgreSQL 18. CI uses
+Ubuntu 26.04's packages, including patch updates. If an update changes the SQL
+rendering, reproduce the diff with the CI versions and review it before
+committing a refreshed model.
 
 Run only reviewed migrations. The generator creates a disposable cluster on a
 private Unix socket, upgrades it to head once and exports both files before
