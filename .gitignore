@@ -101,9 +101,6 @@ celerybeat.pid
 # SageMath parsed files
 *.sage.py
 
-# Local schema-only export
-/cerulean_cloud/database_schema.sql
-
 # Environments
 /.conda/
 .env

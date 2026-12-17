@@ -68,7 +68,7 @@ jobs:
           test -x "$pg_bindir/pg_dump" && test -x "$pg_bindir/pg_restore"
           echo "$pg_bindir" >> "$GITHUB_PATH"
 
-      - name: Check the committed ORM against Alembic head
+      - name: Check the committed Python and SQL schemas against Alembic head
         run: python scripts/generate_schema.py --check
 
       - name: Run pytest
@@ -76,7 +76,7 @@ jobs:
 
       - name: Run pre-commit
         env:
-          # The read-only check above already regenerated the ORM.
+          # The read-only check above already regenerated both schema files.
           SKIP: cerulean-schema
         run: pre-commit run --all-files
 

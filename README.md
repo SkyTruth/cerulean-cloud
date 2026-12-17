@@ -429,13 +429,14 @@ During the deployment process with GitHub Actions, migrations will be automatica
 
 ### Regenerating the database schema
 
-Alembic migrations define the schema. Review the diff in
-`cerulean_cloud/database_schema.py` alongside each migration. Deployment runs
-Alembic and leaves the Python file as committed.
+Alembic migrations define the schema. Review and commit changes to both
+`cerulean_cloud/database_schema.py` and `cerulean_cloud/database_schema.sql`
+alongside each migration. Deployment runs Alembic and leaves both files as
+committed.
 
 From the repository root, use Python 3.11 in an isolated environment. Put
 `initdb`, `pg_ctl` and `pg_dump` from one PostgreSQL 18 installation with PostGIS
-3.6 on `PATH`. PostgreSQL versions can render the SQL comments differently.
+3.6 on `PATH`. PostgreSQL versions can render the SQL dump differently.
 The local reference versions are PostgreSQL 18.6 and PostGIS 3.6.4.
 
 ```sh
@@ -444,23 +445,22 @@ python scripts/generate_schema.py
 ```
 
 Install the Git hooks once with `pre-commit install` (pre-commit is in
-`requirements-test.txt`). Keep the schema environment active when committing.
-Changes to Alembic, the generator and its fixtures, its requirements, either
-translation CSV or the ORM trigger a local rebuild of the Python file. If the
-file changes, the hook stops the commit. Review the diff, stage the regenerated
-file and retry. Stage any existing ORM changes before committing so that
-pre-commit's temporary stash cannot conflict with the regenerated file. The
-hook leaves the local SQL dump alone. Run the command above to refresh both
-exports.
+`requirements-test.txt`). Keep the schema environment active when committing
+revisions. Only staged changes under `alembic/versions/` trigger regeneration,
+including additions, edits, deletions and moves into or out of that directory.
+The hook rewrites both files from one database. If either file's contents
+change, it stops the commit for review. Stage the changed files and retry.
+The hook never stages files. A revision that changes only data can pass
+without a generated diff.
 
-CI runs `python scripts/generate_schema.py --check` on every test run, even
-when the local hook was skipped. It compares the committed Python file byte
-for byte with a fresh export from Alembic head. A missing or stale file fails
-the check before deployment. You can run the same check locally without
-changing either export. The hook and check require PostgreSQL 18. CI uses
-Ubuntu 26.04's packages, including patch updates. If an update changes the SQL
-rendering, reproduce the diff with the CI versions and review it before
-committing a refreshed model.
+CI runs `python scripts/generate_schema.py --check` on every test run. It
+compares both committed files byte for byte with fresh exports from Alembic
+head and fails if either is missing or stale. The check writes neither file.
+If changes outside the revision directory affect the schema, such as edits
+to the generator or Alembic configuration, run the generation command above
+manually. CI uses Ubuntu 26.04's packages, including patch updates. If an
+update changes SQL rendering, reproduce the diff with the CI versions and
+review it before committing refreshed exports.
 
 Run only reviewed migrations. The generator creates a disposable cluster on a
 private Unix socket, upgrades it to head once and exports both files before
@@ -470,10 +470,9 @@ read `docs/vocabulary_translations_es_fr_pt_id.csv` and
 `docs/aoi_name_translations.csv`. Expect warnings for optional tags and AOIs
 missing from the fixtures. Investigate changes to those warnings.
 
-Commit the generated Python with schema changes. The schema-only
-`cerulean_cloud/database_schema.sql` is a local, ignored export for inspection.
-The Python module includes explicit PostgreSQL indexes and comments with the
-active application SQL. Use Alembic for DDL. `Base.metadata` contains only
+Use the schema-only SQL dump to inspect the active functions, triggers and
+view definitions. The Python module contains the queryable models and explicit
+PostgreSQL indexes. Use Alembic for DDL. `Base.metadata` contains only
 tables, so test fixtures can call `create_all()` without creating tables under
 view names.
 `view_metadata` holds the five reflected views, including the two Core-only

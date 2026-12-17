@@ -242,36 +242,21 @@ def test_mixed_index_round_trip(conn):
     assert_index_matches(conn, index, expected)
 
 
-def test_sql_and_comment_appendix(conn, exports):
+def test_application_definitions_live_only_in_sql(exports):
     dump = (exports / schema.SQL).read_text()
     assert "CREATE TABLE public.alembic_version" in dump
     assert "COPY public." not in dump
     assert "\\restrict " not in dump
     assert "\\unrestrict " not in dump
-    labels = []
-    for name, kind in re.findall(
-        r"^-- Name: (.+); Type: (FUNCTION|TRIGGER|VIEW); Schema: public;", dump, re.M
-    ):
-        if kind == "TRIGGER":
-            relation, trigger = name.split()
-            name = f"{trigger} ON {relation}"
-        labels.append(f"{kind} {name.replace(', ', ',')}")
-    assert Counter(label.split()[0] for label in labels) == {
+    assert Counter(re.findall(r"^CREATE (FUNCTION|TRIGGER|VIEW) ", dump, re.M)) == {
         "FUNCTION": 10,
         "TRIGGER": 4,
         "VIEW": 3,
     }
 
     source = (exports / schema.ORM).read_text()
-    header = "# Application SQL from PostgreSQL for reference only.\n"
-    appendix = source.split(header)[1]
-    assert all(not line or line.startswith("#") for line in appendix.splitlines())
-    assert re.findall(r"^# ((?:FUNCTION|TRIGGER|VIEW) .+)$", appendix, re.M) == sorted(
-        labels
-    )
-    for label, body in conn.exec_driver_sql(schema.DEFINITIONS):
-        commented = "\n".join(("# " + line).rstrip() for line in body.splitlines())
-        assert f"# {label}\n{commented}\n" in appendix
+    assert "# Application SQL" not in source
+    assert not re.search(r"^# (FUNCTION|TRIGGER|VIEW) ", source, re.M)
 
 
 def test_normalize_dump_preserves_body():
@@ -299,53 +284,60 @@ def test_repeat_generation_is_identical(exports, tmp_path, monkeypatch, existing
         assert (tmp_path / name).read_bytes() == (exports / name).read_bytes()
 
 
-@pytest.mark.parametrize("previous", [None, b"stale ORM"])
-def test_check_and_pre_commit_only_sync_python(
-    engine, exports, tmp_path, monkeypatch, previous
+@pytest.mark.parametrize("name", [schema.ORM, schema.SQL])
+@pytest.mark.parametrize("previous", [None, b"stale"])
+def test_check_and_pre_commit_sync_both_files(
+    engine, exports, tmp_path, monkeypatch, name, previous
 ):
     monkeypatch.setattr(schema, "OUTPUT", tmp_path)
     monkeypatch.setattr(
         schema, "migrated_database", lambda: nullcontext(str(engine.url))
     )
-    monkeypatch.setattr(schema, "export_schema", lambda *_: pytest.fail("SQL export"))
-    which = schema.shutil.which
-    monkeypatch.setattr(
-        schema.shutil, "which", lambda tool: None if tool == "pg_dump" else which(tool)
-    )
-    orm = tmp_path / schema.ORM
-    sql = tmp_path / schema.SQL
-    sql.write_bytes(b"local SQL")
+    expected = {
+        file: (exports / file).read_bytes() for file in (schema.ORM, schema.SQL)
+    }
+    for file, content in expected.items():
+        if file != name:
+            (tmp_path / file).write_bytes(content)
     if previous is not None:
-        orm.write_bytes(previous)
+        (tmp_path / name).write_bytes(previous)
 
-    with pytest.raises(SystemExit, match="python scripts/generate_schema.py"):
+    def snapshot():
+        return {p.name: (p.read_bytes(), p.stat().st_ino) for p in tmp_path.iterdir()}
+
+    before = snapshot()
+    with pytest.raises(SystemExit, match=name):
         schema.main(["--check"])
-    assert (orm.read_bytes() if orm.exists() else None) == previous
+    assert snapshot() == before
 
     with pytest.raises(SystemExit, match="Review and stage"):
         schema.main(["--pre-commit"])
-    assert orm.read_bytes() == (exports / schema.ORM).read_bytes()
-    modified = orm.stat().st_mtime_ns
+    after = snapshot()
+    assert {file: data for file, (data, _) in after.items()} == expected
+    # Even a SQL-only change refreshes both files from the same database.
+    assert all(after[file][1] != inode for file, (_, inode) in before.items())
     schema.main(["--check"])
+    assert snapshot() == after
     schema.main(["--pre-commit"])
-    assert orm.stat().st_mtime_ns == modified
-    assert sql.read_bytes() == b"local SQL"
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == expected
 
 
-def test_orm_modes_are_exclusive():
+def test_schema_modes_are_exclusive():
     with pytest.raises(SystemExit) as error:
         schema.main(["--check", "--pre-commit"])
     assert error.value.code == 2
 
 
 @pytest.mark.parametrize("mode", ["--check", "--pre-commit"])
-def test_orm_sync_rejects_different_postgres_major(conn, tmp_path, monkeypatch, mode):
+def test_schema_sync_rejects_different_postgres_major(
+    conn, tmp_path, monkeypatch, mode
+):
     monkeypatch.setattr(schema, "OUTPUT", tmp_path)
     monkeypatch.setattr(
         schema, "migrated_database", lambda: nullcontext(str(conn.engine.url))
     )
     major = conn.dialect.server_version_info[0]
-    monkeypatch.setattr(schema, "ORM_POSTGRES_MAJOR", major + 1)
+    monkeypatch.setattr(schema, "POSTGRES_MAJOR", major + 1)
     with pytest.raises(SystemExit, match=f"PostgreSQL {major + 1}, found {major}"):
         schema.main([mode])
     assert not list(tmp_path.iterdir())
