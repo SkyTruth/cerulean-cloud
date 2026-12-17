@@ -411,6 +411,7 @@ async def test_curated_collections(postgresql, monkeypatch):
 
 
 async def check_pagination(client, handler, monkeypatch):
+    monkeypatch.delenv("K_SERVICE", raising=False)
     path = "api.raw_detections/items"
     params = {
         "limit": 2,
@@ -424,17 +425,25 @@ async def check_pagination(client, handler, monkeypatch):
     expected = [f["id"] for f in exact.json()["features"]]
     assert exact.json()["numberMatched"] == len(expected) == 5
     counted = await client.get(path, params={**params, "count": "exact"})
+    assert counted.links["next"]["url"].startswith("http://test/")
     assert httpx.URL(counted.links["next"]["url"]).params["offset"] == "2"
     assert (await client.get(counted.links["next"]["url"])).json()["numberMatched"] == 5
     assert (await client.get("public.cls/items?limit=1")).json()["numberMatched"] > 1
 
     with monkeypatch.context() as patch:
+        patch.setenv("K_SERVICE", "test-tipg")
+        counted = await client.get(path, params={**params, "count": "exact"})
+        assert counted.links["next"]["url"].startswith("https://test/")
         patch.setattr(
             handler.PgCollection,
             "_features_count_query",
             lambda *a, **kw: pytest.fail("unexpected exact count"),
         )
         first = await client.get(path, params={**params, "count": "none"})
+        assert first.links["next"]["url"].startswith("https://test/")
+        assert all(
+            link["href"].startswith("https://test/") for link in first.json()["links"]
+        )
         assert first.json()["numberMatched"] is None
         assert first.json()["numberReturned"] == 2
         second = await client.get(first.links["next"]["url"])

@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import io
 import json
+import os
 import re
 import tarfile
 from dataclasses import dataclass
@@ -217,6 +218,9 @@ class AgentDiscoveryMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        # Cloud Run terminates TLS before forwarding requests to the container.
+        if os.getenv("K_SERVICE"):
+            scope = {**scope, "scheme": "https"}
         request = Request(scope)
         guide_url = str(request.base_url) + "llms.txt"
         browser_url = str(request.base_url) + "guide"
