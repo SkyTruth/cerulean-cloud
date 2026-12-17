@@ -2204,9 +2204,9 @@
               <code>URLSearchParams</code> to encode commas, timestamps and the slash between the dates.
             </p>
             <p>
-              The helper starts with <code>limit=100</code>, <code>sortby=id</code> and <code>offset=0</code>,
-              requests <code>f=geojson</code> and adds two usage tags. It advances by the number of rows
-              returned until all unique IDs match the reported total. Use <code>page()</code> for one page.
+              The helper starts with <code>limit=100</code> and <code>sortby=id</code>,
+              requests <code>f=geojson</code> and adds two usage tags. It follows
+              <a href="#pagination">next page links</a> automatically. Use <code>page()</code> for one page.
               Sample mode builds the same URL offline. Live API sends it with <code>fetch()</code>.
             </p>
             <p>
@@ -2275,10 +2275,19 @@
                     </td>
                   </tr>
                   <tr>
-                    <td><code>limit</code> and <code>offset</code></td>
+                    <td><code>count</code></td>
                     <td>
-                      Page size and number of records to skip. Use a stable sort and the actual number
-                      returned to advance.
+                      The default <code>none</code> returns <code>numberMatched: null</code>.
+                      Use <code>exact</code> on a scoped query to count every match.
+                      <code>numberReturned</code> always describes the current GeoJSON page.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><code>limit</code>, <code>cursor</code> and <code>offset</code></td>
+                    <td>
+                      Set the page size with <code>limit</code>. Follow the next link for the cursor or
+                      offset. A cursor resumes after the last numeric ID. An offset skips rows within
+                      the selection, after any cursor.
                     </td>
                   </tr>
                   <tr>
@@ -2325,9 +2334,9 @@
             </p>
             <dl class="helpers">
               <dt><code>get(name, params)</code></dt>
-              <dd>Retrieve all pages and verify that the unique IDs match the total.</dd>
+              <dd>Retrieve all pages, check for duplicate IDs and reconcile an exact total when requested.</dd>
               <dt><code>page(name, params)</code></dt>
-              <dd>Retrieve one page. Use this to inspect the count before a large download.</dd>
+              <dd>Retrieve one page. Add <code>count: "exact"</code> to request a total.</dd>
               <dt><code>rows(data)</code></dt>
               <dd>Return a list of feature properties with IDs for local analysis.</dd>
               <dt><code>last(hours)</code></dt>
@@ -2416,7 +2425,7 @@
             ></div>
             <h3>Keep the denominator visible</h3>
             <p>
-              The <strong>Count records</strong> request asks for one row. Its
+              The <strong>Count records</strong> request asks for one row and <code>count=exact</code>. Its
               <code>numberMatched</code> still covers all six sample detections. Under
               <strong>Filter by area</strong>, two exceed 5 km². The server stores area in square metres, so
               the example multiplies the threshold by one million.
@@ -2686,7 +2695,7 @@
             <p>
               Start with a small page size so you can inspect the process. The first example below adds area
               in square kilometres and a human review label to each feature. Open <strong>Requests</strong> to
-              see three pages with offsets of 0, 2 and 4.
+              see the cursor advance through three pages of two sample records each.
             </p>
             <div
               class="lab"
@@ -2694,18 +2703,23 @@
               data-labels="Export every page|Inspect one page"
             ></div>
             <p>
-              Use <code>sortby=-slick_timestamp,-id</code> for a reproducible order when detections share the
-              same time. Advance by <code>numberReturned</code> and check the number of unique IDs against
-              <code>numberMatched</code>. A changed count, a duplicate or an early empty page calls for a
-              fresh query.
+              For large downloads, keep the default ID order. Follow <code>rel="next"</code> in the
+              HTTP <code>Link</code> header until it disappears. The GeoJSON <code>links</code> array
+              also offers an offset fallback. Text IDs, custom sorts like <code>-slick_timestamp,-id</code>
+              and <code>count=exact</code> use offsets. Remove any cursor before requesting an exact count.
+            </p>
+            <p>
+              Records can change between requests. For a publication, repeat the same filtered query with
+              <code>count=exact</code> and check the unique IDs against <code>numberMatched</code>.
+              Retry a narrow window if totals change or IDs repeat.
             </p>
             <dl class="helpers">
               <dt>CSV</dt>
               <dd>
                 The editor builds a table from your result and writes geometry as GeoJSON text. For a direct
                 server export, change <code>f=geojson</code> to <code>f=csv</code> in the copied URL.
-                Retrieve every page and compare the row count with <code>numberMatched</code> from the same
-                GeoJSON query. Keep MMSIs as text when importing into a spreadsheet.
+                Retrieve every page and compare the row count with a separate GeoJSON request using
+                <code>count=exact</code>. Keep MMSIs as text when importing into a spreadsheet.
               </dd>
               <dt>GeoJSON</dt>
               <dd>
@@ -2724,11 +2738,11 @@
             <p>
               Scope the request before limiting the response. For a map, request a short time window, a
               bounding box and just the properties you display. Fetch a full footprint when the user selects a
-              detection. A small global page can still require an expensive count.
+              detection. Even a small global page can time out with <code>count=exact</code>.
             </p>
             <div id="bars" class="bars"></div>
             <p class="caption">
-              Local synthetic benchmark with 200,000 detections and 300,000 matches on PostgreSQL 18.6,
+              Earlier synthetic benchmark with exact counts, 200,000 detections and 300,000 matches on PostgreSQL 18.6,
               PostGIS and in-process TiPG. Thirty warm runs per case exclude network and startup time. The
               95th percentile captures the slower end of the measured runs. Production times will vary.
             </p>
@@ -2777,8 +2791,8 @@
                   <tr>
                     <td>Empty response</td>
                     <td>
-                      Check the box, UTC end date and filters. A valid zero requires a successful response
-                      with <code>numberMatched=0</code>. An error or incomplete response leaves the total
+                      Check the box, UTC end date and filters. Confirm a zero with <code>count=exact</code>
+                      and <code>numberMatched=0</code>. An error or incomplete response leaves the total
                       unknown.
                     </td>
                   </tr>
@@ -2979,21 +2993,24 @@
         if (!request) return
         pending.delete(data.seq)
         if (data.error) request.reject(new Error(data.error))
-        else request.resolve(data.response)
+        else request.resolve(data)
       }
-      const page = (collection, params = {}) => new Promise((resolve, reject) => {
+      const requestPage = (collection, params = {}) => new Promise((resolve, reject) => {
         pending.set(++seq, {resolve, reject})
         postMessage({seq, collection, params})
       })
+      const page = async (...args) => (await requestPage(...args)).response
       const rows = data => data.features.map(f => ({id: f.id, ...f.properties}))
       async function get(collection, params = {}) {
-        if (params.offset) throw Error("Use page() to start at an offset.")
+        if (params.offset || params.cursor != null) throw Error("Use page() to start partway through a result.")
         const features = [], keys = new Set()
-        let total
+        let total, next
         do {
-          const part = await page(collection, {limit: 100, sortby: "id", ...params, offset: features.length})
-          total ??= part.numberMatched
-          if (total !== part.numberMatched || (!part.features.length && features.length < total))
+          const reply = await requestPage(collection, {limit: 100, sortby: "id", ...params, ...next})
+          const part = reply.response
+          next = reply.next
+          if (total === undefined) total = part.numberMatched
+          if (total !== part.numberMatched || (!part.features.length && (next || features.length)))
             throw Error("The result changed or a page is missing. Retry a narrower query.")
           for (const f of part.features) {
             const key = featureKey(collection, f)
@@ -3001,8 +3018,9 @@
             keys.add(String(key))
             features.push(f)
           }
-        } while (features.length < total)
-        if (keys.size !== total) throw Error("Incomplete result. Check Requests.")
+          if (total != null && features.length < total) next ??= {offset: features.length}
+        } while (next)
+        if (total != null && keys.size !== total) throw Error("Incomplete result. Check Requests.")
         return {type: "FeatureCollection", features, numberMatched: total, numberReturned: features.length}
       }
       const last = hours => {
@@ -3547,7 +3565,7 @@ return get("api.curated_slicks", {
 const features = candidates.features.filter(f =>
   intersects(f.geometry, boundary))
 return {type: "FeatureCollection", features,
-  candidates: candidates.numberMatched,
+  candidates: candidates.features.length,
   intersections: features.length}`,
         "The colored outline is your boundary. JSON reports both counts. Keep the full polygons for this test.",
       )
@@ -3634,7 +3652,7 @@ return {type: "FeatureCollection", features}`,
         "Compare size thresholds",
         "Edit the minimum area in km². Compare counts before downloading polygons.",
         `const km2 = 5
-const params = { ${area}, limit: 1,
+const params = { ${area}, limit: 1, count: "exact",
   "bbox-only": true, properties: "id" }
 const count = async filter => (await page(
   "api.curated_slicks", {...params, ...filter}
@@ -3864,7 +3882,7 @@ return rows(slicks).map(s => {
         "Count without downloading",
         "Fetch one small record and read the total for your scope.",
         `const data = await page("api.curated_slicks", {
-  ${area}, limit: 1,
+  ${area}, limit: 1, count: "exact",
   properties: "id", "bbox-only": true
 })
 return {total: data.numberMatched, received: data.numberReturned}`,
@@ -3889,14 +3907,14 @@ return {total: data.numberMatched, received: data.numberReturned}`,
         "Open Requests to inspect every page. Download the derived features as CSV or GeoJSON and keep a run log for reproducibility.",
         `const data = await get("api.curated_slicks", {
   ${area}, limit: 2,
-  sortby: "-slick_timestamp,-id"
+  sortby: "id"
 })
 for (const {properties: p} of data.features) {
   p.area_km2 = p.area_m2 / 1e6
   p.evidence = p.reviewed_at ? "Reviewed" : "Unreviewed"
 }
 return data`,
-        "Stable ordering needs an ID tie-breaker. The helper checks unique IDs and totals across pages. For publication, credit SkyTruth Cerulean and describe your edits.",
+        "The helper checks for duplicate IDs. Add count: \"exact\" to verify a total on each page. For publication, credit SkyTruth Cerulean and describe your edits.",
         1,
       )
       example(
@@ -3927,7 +3945,7 @@ return tests.map(([active, excluded, best, geometry]) => ({
   limit: 10, sortby: "id"
 })
 return first`,
-        "An unfiltered page can be expensive even with a small limit. This example returns only one page. Use the Requests tab to compare returned and matched totals.",
+        "Inspect numberReturned for the page size. The total stays null until you ask for an exact count.",
         1,
       )
     </script>
@@ -4242,9 +4260,9 @@ return {type:"FeatureCollection", features}`,
       }
       const requestKeys = new Set([
         "bbox", "datetime", "datetime-column", "ids", "filter", "sortby",
-        "properties", "limit", "offset", "bbox-only", "geom-column",
+        "properties", "limit", "offset", "cursor", "count", "bbox-only", "geom-column",
       ])
-      function samplePage(name, p) {
+      function samplePage(name, p, url) {
         let list = data[name].slice()
         const check = (k) => {
           if (!Object.hasOwn(listFields, k)) throw Error("Unknown sample field “" + k + "” in " + name)
@@ -4288,8 +4306,15 @@ return {type:"FeatureCollection", features}`,
           check(k)
           list = list.filter((f) => String(f.properties[k]) === v)
         }
-        if (p.sortby)
-          for (const key of p.sortby.split(",").reverse()) {
+        const sort = p.sortby || (name.startsWith("api.") ? "id" : "")
+        const exact = !name.startsWith("api.") || p.count === "exact"
+        const byId = !exact && ["id", "+id"].includes(sort) && typeof data[name][0].id === "number"
+        if (p.cursor != null) {
+          if (!byId || !/^\d+$/.test(p.cursor)) throw Error("Cursor requires ascending numeric ID order.")
+          list = list.filter(f => f.id > Number(p.cursor))
+        }
+        if (sort)
+          for (const key of sort.split(",").reverse()) {
             const k = check(key.replace(/^[+-]/, "")),
               dir = key.startsWith("-") ? -1 : 1
             list.sort((a, b) => {
@@ -4299,7 +4324,8 @@ return {type:"FeatureCollection", features}`,
             })
           }
         const columns = p.properties?.split(",").map(check)
-        const features = list.slice(+p.offset, +p.offset + +p.limit).map((f) => ({
+        const start = Number(p.offset || 0), end = start + Number(p.limit)
+        const features = list.slice(start, end).map((f) => ({
           ...f,
           properties: columns ? Object.fromEntries(columns.map((k) => [k, f.properties[k]])) : f.properties,
           geometry:
@@ -4309,12 +4335,25 @@ return {type:"FeatureCollection", features}`,
                 ? box(bounds(f.geometry))
                 : f.geometry,
         }))
-        return {
-          type: "FeatureCollection",
-          numberMatched: list.length,
+        const links = []
+        let href
+        if (end < list.length) {
+          const next = new URL(url)
+          next.searchParams.set("offset", end)
+          links.push({rel: "next", href: next.href})
+          if (byId) {
+            next.searchParams.delete("offset")
+            next.searchParams.set("cursor", features.at(-1).id)
+          }
+          href = next.href
+        }
+        const response = {
+          type: "FeatureCollection", links,
+          numberMatched: exact ? list.length : null,
           numberReturned: features.length,
           features,
         }
+        return {response, href}
       }
 
       const buttonGroup = (node, index) =>
@@ -4376,12 +4415,12 @@ from urllib.request import urlopen
 url = ${quoted}
 with urlopen(url, timeout=30) as response:
     data = json.load(response)
-print(data["numberMatched"])`,
+print(data["numberReturned"])`,
           `const url = ${quoted}
 const response = await fetch(url)
 if (!response.ok) throw new Error("HTTP " + response.status)
 const data = await response.json()
-console.log(data.numberMatched)`,
+console.log(data.numberReturned)`,
         ]
         $("snippet").textContent = snippets[snippetLanguage]
       }
@@ -4651,7 +4690,8 @@ console.log(data.numberMatched)`,
           if (p.bbox && p["geom-column"]?.toLowerCase() === "none")
             throw Error("Keep the area filter by replacing geom-column: none with bbox-only: true.")
           p.limit = String(numeric(p.limit ?? 10, 1, 1000))
-          p.offset = String(numeric(p.offset ?? 0, 0, 1e7))
+          if (p.offset != null) p.offset = String(numeric(p.offset, 0, 1e7))
+          if (p.count != null && !["none", "exact"].includes(p.count)) throw Error("Use count=none or exact.")
           url.search = new URLSearchParams({ ...p, f: "geojson" })
           const entry = {
             url: attributed(url),
@@ -4666,7 +4706,7 @@ console.log(data.numberMatched)`,
           if (id === "area" && run.requests.length === 1) renderSnippet(entry.url)
           $("status").textContent = (live ? run.environment.toUpperCase() : "Sample") + " · request " + run.requests.length
           const before = performance.now()
-          let response
+          let response, href, next
           if (live) {
             const res = await fetch(entry.url, {
               signal: task.abort.signal,
@@ -4683,21 +4723,31 @@ console.log(data.numberMatched)`,
               throw Error("HTTP " + res.status + " · " + hint + String(detail || entry.raw).slice(0, 200))
             }
             response = JSON.parse(entry.raw)
+            href = res.headers.get("Link")?.match(/<([^>]+)>;\s*rel="next"/)?.[1]
           } else {
-            response = samplePage(collection, p)
+            ;({response, href} = samplePage(collection, p, url))
             entry.raw = JSON.stringify(response)
           }
           entry.ms = Math.round(performance.now() - before)
+          const uncounted = response.numberMatched === null && collection.startsWith("api.") && p.count !== "exact"
           if (
             !Array.isArray(response.features) ||
-            !Number.isInteger(response.numberMatched) ||
-            response.numberMatched < response.features.length ||
+            (uncounted ? !Array.isArray(response.links) :
+              !Number.isInteger(response.numberMatched) || response.numberMatched < response.features.length) ||
             response.numberReturned !== response.features.length
           )
             throw Error("Incomplete response. Check counts and raw data in the run log.")
+          // Carry only the continuation token into the original, fixed-origin request.
+          href ??= response.links?.find(link => link.rel === "next")?.href
+          if (href) {
+            const query = new URL(href, url).searchParams
+            const key = query.has("cursor") ? "cursor" : "offset"
+            if (!/^\d+$/.test(query.get(key))) throw Error("Invalid next page. Check Requests.")
+            next = { [key]: query.get(key) }
+          }
           entry.matched = response.numberMatched
           entry.returned = response.numberReturned
-          if (task === job) task.frame.contentWindow.postMessage({ seq, response }, "*")
+          if (task === job) task.frame.contentWindow.postMessage({ seq, response, next }, "*")
         }
         function clearRun() {
           if (job) {
@@ -4964,7 +5014,7 @@ ${run.code}
             panel.innerHTML = run.requests
               .map(
                 (r, i) =>
-                  `<div class="request"><div class="row spread"><b>${i + 1} · ${escapeHtml(r.status)} ${r.ms != null ? "· " + r.ms + " ms · " + r.returned + " of " + r.matched : ""}</b><button data-url="${i}">Copy URL</button><button data-curl="${i}">Copy curl</button></div><code>${escapeHtml(r.url)}</code>${r.utc}</div>`,
+                  `<div class="request"><div class="row spread"><b>${i + 1} · ${escapeHtml(r.status)} ${r.ms != null ? "· " + r.ms + " ms · " + r.returned + (r.matched == null ? " returned" : " of " + r.matched) : ""}</b><button data-url="${i}">Copy URL</button><button data-curl="${i}">Copy curl</button></div><code>${escapeHtml(r.url)}</code>${r.utc}</div>`,
               )
               .join("")
             panel.querySelectorAll("[data-url]").forEach((btn) =>

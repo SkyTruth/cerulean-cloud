@@ -242,6 +242,10 @@ class AgentDiscoveryMiddleware:
             nonlocal start
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
+                if message["status"] == 200 and (
+                    url := getattr(request.state, "next_page", None)
+                ):
+                    headers.append("Link", f'<{url}>; rel="next"')
                 headers.append(
                     "Link", f'<{guide_url}>; rel="describedby"; type="text/markdown"'
                 )

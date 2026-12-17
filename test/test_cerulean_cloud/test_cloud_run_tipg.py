@@ -237,6 +237,7 @@ async def test_curated_collections(postgresql, monkeypatch):
             )
             result = await client.get(f"api.{name}/items/{key}")
             assert result.json()["id"] == key
+        await check_pagination(client, handler, monkeypatch)
         result = await client.get("api.curated_slicks/items?bbox=0,0,6,6")
         slicks = result.json()["features"]
         assert [row["id"] for row in slicks] == [1, 3]
@@ -308,7 +309,7 @@ async def test_curated_collections(postgresql, monkeypatch):
             ("-179.8,61,-179.2,62", 1),
         ]:
             response = await client.get(
-                "api.scene_inventory/items", params={"bbox": box}
+                "api.scene_inventory/items", params={"bbox": box, "count": "exact"}
             )
             assert response.json()["numberMatched"] == count, box
         assert scenes[0]["start_time"].endswith(("+00:00", "Z"))
@@ -319,7 +320,7 @@ async def test_curated_collections(postgresql, monkeypatch):
         ]
         assert columns["precursor_ids"]["type"] == "array"
         scoped = "api.curated_slicks/items?bbox=0,0,1,1&properties=id"
-        result = await client.get(scoped + "&bbox-only=true")
+        result = await client.get(scoped + "&bbox-only=true&count=exact")
         assert result.json()["numberMatched"] == 1
         assert (await client.get(scoped + "&geom-column=none")).status_code == 422
         result = await client.get(
@@ -335,7 +336,7 @@ async def test_curated_collections(postgresql, monkeypatch):
         )
         assert [f["id"] for f in result.json()["features"]] == [11, 12]
         result = await client.get(path + "?source_type=VESSEL&source_ext_id=001234567")
-        assert result.json()["numberMatched"] == 1
+        assert result.json()["numberReturned"] == 1
         assert (
             await client.get(path + "?mmsi_or_structure_id=001234567")
         ).status_code == 422
@@ -367,14 +368,14 @@ async def test_curated_collections(postgresql, monkeypatch):
         postgresql.execute("UPDATE slick SET active=false WHERE id=1")
         postgresql.commit()
         assert (await client.get("api.curated_slicks/items?ids=1")).json()[
-            "numberMatched"
+            "numberReturned"
         ] == 0
         hidden = (await client.get("api.raw_detections/items/1")).json()["properties"]
         assert hidden["exclusion_reason"] == "inactive" and hidden["source_ids"] is None
         assert hidden["updated_at"] and hidden["revision"] == 1
-        assert (await client.get(path + "?slick_id=1")).json()["numberMatched"] == 0
+        assert (await client.get(path + "?slick_id=1")).json()["numberReturned"] == 0
         assert (await client.get("api.source_catalog/items")).json()[
-            "numberMatched"
+            "numberReturned"
         ] == 0
     postgresql.execute("""
         UPDATE slick_to_source SET active=false WHERE id=16;
@@ -407,3 +408,78 @@ async def test_curated_collections(postgresql, monkeypatch):
     assert postgresql.execute("SELECT id FROM api.curated_slicks").fetchall() == [(3,)]
     postgresql.commit()
     command.downgrade(config, "9c73b5c1d2e4")
+
+
+async def check_pagination(client, handler, monkeypatch):
+    path = "api.raw_detections/items"
+    params = {
+        "limit": 2,
+        "bbox": "0,0,6,6",
+        "active": "true",
+        "properties": "scene_id",
+        "datetime": "2025-05-01T00:00:00Z/2025-05-02T00:00:00Z",
+        "filter": "classification IS NULL OR id = 1",
+    }
+    exact = await client.get(path, params={**params, "count": "exact", "limit": 100})
+    expected = [f["id"] for f in exact.json()["features"]]
+    assert exact.json()["numberMatched"] == len(expected) == 5
+    counted = await client.get(path, params={**params, "count": "exact"})
+    assert httpx.URL(counted.links["next"]["url"]).params["offset"] == "2"
+    assert (await client.get(counted.links["next"]["url"])).json()["numberMatched"] == 5
+    assert (await client.get("public.cls/items?limit=1")).json()["numberMatched"] > 1
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            handler.PgCollection,
+            "_features_count_query",
+            lambda *a, **kw: pytest.fail("unexpected exact count"),
+        )
+        first = await client.get(path, params={**params, "count": "none"})
+        assert first.json()["numberMatched"] is None
+        assert first.json()["numberReturned"] == 2
+        second = await client.get(first.links["next"]["url"])
+        assert second.url.params["cursor"] == str(expected[1])
+        assert "offset" not in second.url.params
+        last = await client.get(second.links["next"]["url"])
+        assert [
+            f["id"] for p in (first, second, last) for f in p.json()["features"]
+        ] == expected
+        assert "next" not in last.links
+        curated = (
+            "api.curated_slicks/items?limit=1&bbox=0,0,6,6&filter=source_count%20>=0"
+        )
+        head = await client.get(curated)
+        tail = await client.get(head.links["next"]["url"])
+        skipped = await client.get(curated + "&offset=1")
+        assert skipped.json()["features"] == tail.json()["features"]
+        assert [f["id"] for f in tail.json()["features"]] == [3]
+        assert "next" not in tail.links and "next" not in skipped.links
+        assert (await client.get(curated + "&offset=2")).json()["features"] == []
+        for p, following in [(first, second), (second, last)]:
+            url = next(
+                link["href"] for link in p.json()["links"] if link["rel"] == "next"
+            )
+            assert (await client.get(url)).json()["features"] == following.json()[
+                "features"
+            ]
+        for url in (path + "?sortby=-id", "api.classification_catalog/items?sortby=id"):
+            page = await client.get(url + "&limit=1")
+            assert httpx.URL(page.links["next"]["url"]).params["offset"] == "1"
+            assert (await client.get(url + "&cursor=1")).status_code == 422
+        for option in (
+            "cursor=a",
+            "cursor=-1",
+            "cursor=9223372036854775808",
+            "cursor=1&count=exact",
+            "count=estimate",
+            "limit=0",
+        ):
+            assert (await client.get(path + "?" + option)).status_code == 422
+        assert (await client.get(path + "?geom-column=bogus")).status_code == 404
+        maximum = handler.features_settings.max_features_per_query
+        assert (await client.get(path + f"?limit={maximum}")).status_code == 200
+        assert (await client.get(path + f"?limit={maximum + 1}")).status_code == 422
+        html = await client.get(path + "?limit=1&f=html")
+        assert "cursor=1" in html.text and "Math.ceil(None" not in html.text
+        csv = await client.get(path + "?limit=1&f=csv&tag=a&tag=b")
+        assert "tag=a&tag=b&cursor=1" in csv.links["next"]["url"]

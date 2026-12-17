@@ -11,6 +11,7 @@ Make sure to set in your environment:
 """
 
 import logging
+import re
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -18,6 +19,7 @@ from typing import Any, List, Optional
 
 import jinja2
 import pydantic_settings
+from buildpg import Func, V, clauses
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from mangum import Mangum
@@ -27,10 +29,18 @@ from starlette.requests import Request
 from starlette.templating import Jinja2Templates
 from starlette_cramjam.middleware import CompressionMiddleware
 from tipg import __version__ as tipg_version
-from tipg.collections import register_collection_catalog
+from tipg.collections import (
+    PgCollection,
+    features_settings,
+    register_collection_catalog,
+)
 from tipg.database import close_db_connection, connect_to_db
-from tipg.dependencies import FilterLang, filter_query
-from tipg.errors import DEFAULT_STATUS_CODES, add_exception_handlers
+from tipg.dependencies import CollectionParams, FilterLang, filter_query
+from tipg.errors import (
+    DEFAULT_STATUS_CODES,
+    InvalidGeometryColumnName,
+    add_exception_handlers,
+)
 from tipg.factory import Endpoints
 from tipg.middleware import CacheControlMiddleware
 from tipg.settings import APISettings, DatabaseSettings
@@ -183,8 +193,99 @@ async def _setup_connection(conn):
         """)
 
 
+class _PagedCollection(PgCollection):
+    """Use TiPG's feature query without its unconditional full count."""
+
+    _id_window: Optional[tuple[int, int]] = None
+
+    def _where(self, **filters):
+        where = super()._where(**filters)
+        if not self._id_window:
+            return where
+        # Apply every filter to the ID selection. Only enrich the requested page.
+        limit, offset = self._id_window
+        ids = clauses.Clauses(
+            clauses.Select(["id"]),
+            self._from(None),
+            where,
+            self._sortby("id"),
+            clauses.Limit(limit),
+            clauses.Offset(offset),
+        )
+        return clauses.Where(V("id") == Func("ANY", Func("ARRAY", ids)))
+
+    async def features(self, request: Request, *, limit, offset, **kwargs):
+        params = request.query_params
+        count = params.get("count", "none")
+        if not 1 <= limit <= features_settings.max_features_per_query:
+            raise HTTPException(422, "Use a positive page size within the limit.")
+        if count not in ("none", "exact"):
+            raise HTTPException(422, "Use count=none or count=exact.")
+        if count == "exact":
+            if "cursor" in params:
+                raise HTTPException(422, "Remove cursor to count the entire selection.")
+            page = await super().features(request, limit=limit, offset=offset, **kwargs)
+            if page["next"]:
+                request.state.next_page = request.url.include_query_params(
+                    offset=page["next"]
+                )
+            return page
+
+        geom = kwargs["geom"]
+        if geom and geom.lower() != "none" and not self.get_geometry_column(geom):
+            raise InvalidGeometryColumnName(f"Invalid Geometry Column: {geom}.")
+        key = self.id_column
+        bits = (
+            {"smallint": 16, "integer": 32, "bigint": 64}.get(key.type) if key else None
+        )
+        use_cursor = bits and (kwargs["sortby"] or "id").strip() in ("id", "+id")
+        if "cursor" in params:
+            if not use_cursor:
+                raise HTTPException(422, "Cursor requires ascending numeric ID order.")
+            value = params["cursor"]
+            if (
+                not re.fullmatch("[0-9]{1,19}", value)
+                or int(value).bit_length() >= bits
+            ):
+                raise HTTPException(422, "Use the numeric cursor from the next link.")
+            after = ast.GreaterThan(ast.Attribute(key.name), int(value))
+            predicate = kwargs["cql_filter"]
+            kwargs["cql_filter"] = ast.And(predicate, after) if predicate else after
+
+        offset = offset or 0
+        full_page = self.id == "api.curated_slicks" and kwargs["properties"] is None
+        if full_page and use_cursor and offset >= limit:
+            self._id_window = (limit + 1, offset)
+        skip = 0 if self._id_window else offset
+        async with request.app.state.pool.acquire() as conn:
+            stream = self._features_query(conn, limit=limit + 1, offset=skip, **kwargs)
+            rows = [row async for row in stream]
+        # TiPG's GeoJSON links use offsets relative to the current filter (including
+        # any cursor). The HTTP Link advances the cursor directly, even for CSV.
+        next_offset = None
+        if len(rows) > limit:
+            rows.pop()
+            next_offset = offset + limit
+            url = request.url.remove_query_params("offset")
+            token = (
+                {"cursor": rows[-1]["id"]} if use_cursor else {"offset": next_offset}
+            )
+            request.state.next_page = url.include_query_params(**token)
+        prev = max(offset - limit, 0) if offset else None
+        return dict(items=rows, matched=None, next=next_offset, prev=prev)
+
+
+async def _collection(request: Request, collection=Depends(CollectionParams)):
+    if request.scope["route"].name == "items" and collection.dbschema == "api":
+        # Keep page state off the shared catalog entry.
+        return _PagedCollection.model_construct(**vars(collection))
+    return collection
+
+
 # Register endpoints.
-endpoints = Endpoints(title=settings.name, templates=templates)
+endpoints = Endpoints(
+    title=settings.name, templates=templates, collection_dependency=_collection
+)
 app.include_router(endpoints.router, dependencies=[Depends(_collection_access)])
 app.include_router(agent_docs_router)
 app.add_middleware(AgentDiscoveryMiddleware)

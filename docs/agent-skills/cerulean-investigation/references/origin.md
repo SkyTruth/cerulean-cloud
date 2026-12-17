@@ -26,7 +26,7 @@ A candidate estimate cannot turn ambiguous imagery into human-classified apparen
 
 ## Runnable example
 
-Save the two batch responses from the [API recipes](api.md#recipes). This local example expects one complete page per input and all visible associations. For larger analyses reconcile all pages and batches before grouping. It stops on mismatches so a partial response cannot become a false unknown.
+Save the two batch responses from the [API recipes](api.md#recipes) with `count=exact`. This local example expects one complete page per input and all visible associations. For larger analyses reconcile all pages and batches before grouping. It stops on mismatches so a partial response cannot become a false unknown.
 
 ```sh
 python3 - <<'PY'

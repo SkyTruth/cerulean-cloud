@@ -15,7 +15,7 @@ cerulean_get() {
   output=$2
   shift 2
   date -u '+%Y-%m-%dT%H:%M:%SZ'
-  curl -fsS --get "$API/$endpoint" \
+  curl -fsS --get "$API/$endpoint" --dump-header "$output.headers" \
     --data-urlencode "utm_medium=$CERULEAN_UTM_MEDIUM" \
     --data-urlencode "utm_source=$CERULEAN_UTM_SOURCE" \
     -o "$output" -w 'HTTP %{http_code} %{url_effective}\n' "$@"
@@ -65,10 +65,10 @@ Run these with the helper and `week` from [Quick start](#quick-start). IDs are e
 ```sh
 cerulean_get api.curated_slicks/items/4111397 detail.geojson --data-urlencode f=geojson
 cerulean_get api.curated_slicks/items origin-slicks.geojson \
-  --data-urlencode f=geojson --data-urlencode ids=4111397,4112995 \
+  --data-urlencode f=geojson --data-urlencode count=exact --data-urlencode ids=4111397,4112995 \
   --data-urlencode geom-column=none --data-urlencode sortby=id
 cerulean_get api.source_associations/items origin-candidates.geojson \
-  --data-urlencode f=geojson --data-urlencode geom-column=none \
+  --data-urlencode f=geojson --data-urlencode count=exact --data-urlencode geom-column=none \
   --data-urlencode 'filter=slick_id IN (4111397,4112995)' \
   --data-urlencode sortby=slick_id,id --data-urlencode limit=1000
 ```
@@ -102,8 +102,9 @@ cerulean_get api.source_type_catalog/items types.geojson --data-urlencode f=geoj
 - Scope by time, bbox or IDs. `bbox=west,south,east,north` uses WGS84 degrees and selects intersections without clipping. Split antimeridian crossings into two boxes and deduplicate IDs. For a polygon use a closed ring in CQL2, such as `S_INTERSECTS(geometry, POLYGON((14 36, 15 36, 15 37, 14 37, 14 36)))`.
 - `datetime` on both main collections uses image time with full UTC timestamps. Include the start and exclude the end. For a whole day, end at the following midnight. Use `sortby=-slick_timestamp,-id` for newest first.
 - `filter` accepts CQL2 comparisons, `IN`, `AND` and `OR`. For positive matches use `source_score > 0`. Keep verified-only pairs distinct. Older deployments can return the same rows for `IS NOT NULL` as for `IS NULL`. Until you verify the deployment, check nulls locally on a complete, scoped result.
-- `limit` defaults to 10 and tops out at 50,000. For a count use `limit=1`, `bbox-only=true` and `properties=id`, then read `numberMatched`. The database still counts the full selection. Keep geometry enabled for `bbox` queries. Some deployments ignore the box when `geom-column=none`. For small ID batches use `ids=`.
-- For a full retrieval use a stable sort ending in `id`. Save each page separately. Increase `offset` by the actual `numberReturned`, preserving all other parameters. Verify it equals the number of features on that page. Stop only when unique IDs equal `numberMatched`. Retry a fresh window on changed totals, duplicates or an early empty page. A failed or incomplete request gives an unknown total.
+- `limit` defaults to 10 and tops out at 50,000. Start with 100. With the default `count=none`, GeoJSON reports `numberMatched: null`. For a total, repeat the original scope without a cursor using `count=exact`, `limit=1`, `bbox-only=true` and `properties=id`. Read `numberMatched`. A global count can time out. Keep geometry enabled for `bbox` queries. For small ID batches use `ids=`.
+- For downloads keep ascending `id` order. Save each page separately and follow the HTTP `Link` with `rel="next"` in the saved headers. For numeric IDs it resumes after the last returned ID using `cursor`. Text IDs and other sorts use offsets. GeoJSON also provides an offset fallback in `links`, relative to any cursor. With `count=exact`, use the GeoJSON links. Keep a stable sort ending in `id`.
+- Stop when there is no next link. Verify `numberReturned` against the features on each page. Pages do not share a snapshot. A detection that becomes curated behind the cursor can be missed. For reported totals reconcile unique IDs with the exact count. Retry a narrow window on changed totals, duplicates or an early empty page. A failed or incomplete request gives an unknown total.
 - Use `f=geojson` explicitly to preserve features and nested IDs. Use `f=csv` for flat exports. Keep raw files separate from analysis. Check geometry format and record any conversion.
 - Stop on 401 or 403. Correct malformed requests and parameters on 400 or 422. Check availability on 404. Back off on 429, 502, 503 or 504. Bound retries and report persistent failures.
 

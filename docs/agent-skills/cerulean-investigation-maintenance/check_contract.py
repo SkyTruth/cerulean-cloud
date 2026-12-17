@@ -48,6 +48,7 @@ def items(api, collection, **params):
             api,
             f"/api.{collection}/items",
             f="geojson",
+            count="exact",
             sortby="id",
             limit=100,
             offset=len(records),
@@ -81,6 +82,8 @@ def main(environment):
             f"Received {len(listed)} of {len(expected)} expected entries."
         )
     for name, columns in EXPECTED["queryables"].items():
+        if name.startswith("api.") and {"count", "cursor"}.intersection(columns):
+            raise ValueError(f"{name} shadows a pagination parameter")
         actual = get(api, f"/{name}/queryables")["properties"]
         check(name, sorted(actual), columns)
         if name == "api.raw_detections":
@@ -116,6 +119,9 @@ def main(environment):
     slicks = items(api, "curated_slicks", **selection, **{"bbox-only": "true"})
     if not slicks:
         raise ValueError("No sample detections to verify. Review the example window.")
+    first = get(api, "/api.curated_slicks/items", f="geojson", limit=1, **selection)
+    check("default skips count", first["numberMatched"], None)
+    check("same first curated ID", first["features"][0]["id"], slicks[0]["id"])
     for slick in slicks:
         best = slick["max_source_score"]
         passes = (

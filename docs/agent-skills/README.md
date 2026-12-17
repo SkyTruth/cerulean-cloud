@@ -67,6 +67,14 @@ python3 "$checker" --environment staging
 python3 "$checker" --environment production
 ```
 
+After deploying the pagination changes, run the optional HTTP benchmark with
+`python3 docs/agent-skills/cerulean-investigation-maintenance/benchmark.py --environment staging`
+in the test environment. It uses HTTPX and sends sequential requests. Each case
+reports rows, response bytes and median and p95 times over 20 warm runs. It
+compares IDs across offset and cursor pages and checks scoped exact counts.
+Use `--depth 100` for a small TEST sample or if locating row 10,000 times out.
+An unavailable sample is reported separately from a measured page.
+
 The checker defaults to production for existing callers. TEST selects a linked
 detection from the first 100 public matches on that service so a sanitized
 sample can use its own dates and IDs. STAGING and production

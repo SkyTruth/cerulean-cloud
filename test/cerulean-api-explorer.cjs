@@ -22,11 +22,18 @@ async function check(browser) {
         json: { detail: "Invalid column bad_field" },
       })
     // Repeat the same ID on page two. A complete export must reject this.
+    const next = new URL(route.request().url())
+    next.searchParams.set("cursor", "42")
     return route.fulfill({
-      headers: { "Access-Control-Allow-Origin": "*" },
+      headers: {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Expose-Headers": "Link",
+        Link: `<https://example.org>; rel="describedby", <${next.href}>; rel="next"`,
+      },
       json: {
         type: "FeatureCollection",
-        numberMatched: 2,
+        numberMatched: null,
+        links: [{ rel: "next", href: "?offset=1" }],
         numberReturned: 1,
         features: [{ type: "Feature", id: 42, geometry: null, properties: { id: 42 } }],
       },
@@ -50,6 +57,8 @@ async function check(browser) {
     const output = JSON.parse(await ui(lab, "viewport").innerText())
     assert(output, key)
     if (key === "size") assert.deepEqual(output, { all: 6, above_km2: 5, selected: 2 })
+    if (key === "count") assert.deepEqual(output, { total: 6, received: 1 })
+    if (key === "first") assert.equal(output.numberMatched, null)
     if (key === "screen")
       assert.deepEqual(
         output.map((r) => r.included),
@@ -113,9 +122,15 @@ async function check(browser) {
     await ui(lab, "views").getByText("Requests").click()
     for (const text of await lab.locator(".request code").allTextContents()) {
       const params = new URL(text).searchParams
+      if (key === "count" || key === "size") assert.equal(params.get("count"), "exact")
       if (params.has("bbox")) assert.notEqual(params.get("geom-column"), "none", key)
     }
-    if (key === "export") assert.equal(await lab.locator(".request").count(), 3)
+    if (key === "export") {
+      const pages = await lab.locator(".request code").allTextContents()
+      assert.equal(pages.length, 3)
+      assert.equal(new URL(pages[1]).searchParams.get("cursor"), String(output.features[1].id))
+      assert.equal(new URL(pages[2]).searchParams.get("cursor"), String(output.features[3].id))
+    }
     if (key === "precursors") assert.equal(await lab.locator(".request").count(), 2)
     if (!(await page.locator("#retired").count())) {
       for (const url of await lab.locator(".request code").allTextContents())
@@ -211,7 +226,6 @@ async function check(browser) {
     "bbox-only": "false",
     f: "geojson",
     limit: "100",
-    offset: "0",
     sortby: "id",
     utm_medium: "api-guide",
     utm_source: "unidentified-api-user",
@@ -516,7 +530,8 @@ return data`)
   assert.match(await ui(quick, "viewport").innerText(), /repeated ID/)
   assert.equal(requests.length, 2)
   assert(requests.every((url) => url.origin === stagingOrigin))
-  assert.equal(requests[1].searchParams.get("offset"), "1")
+  assert.equal(requests[1].searchParams.get("cursor"), "42")
+  assert.equal(requests[1].searchParams.has("offset"), false)
   assert.equal(requests[1].searchParams.get("bbox-only"), "true")
   assert.equal(requests[1].searchParams.get("utm_medium"), "api-guide")
   assert.equal(requests[1].searchParams.get("f"), "geojson")

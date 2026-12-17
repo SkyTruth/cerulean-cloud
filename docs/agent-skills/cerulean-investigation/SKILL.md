@@ -43,7 +43,7 @@ Run this in a fresh output directory. Set the attribution identifier using the r
 API=https://api.cerulean.skytruth.org/collections
 CERULEAN_UTM_MEDIUM=agentic
 CERULEAN_UTM_SOURCE=unidentified  # Replace as specified above.
-curl -fsS --get "$API/api.curated_slicks/items" \
+curl -fsS --get "$API/api.curated_slicks/items" --dump-header slicks.headers \
   --data-urlencode "utm_medium=$CERULEAN_UTM_MEDIUM" \
   --data-urlencode "utm_source=$CERULEAN_UTM_SOURCE" \
   --data-urlencode 'bbox=11,36,20,43' --data-urlencode 'bbox-only=true' \
@@ -79,7 +79,7 @@ DARK matches can affect the maximum but are absent from the public association r
 
 1. **Scope.** Area or identifier, period in UTC (default: the last 12 months), intended use. Ask only for missing scope that changes the result.
 2. **Retrieve** through one route, keeping the API quality screen or the map's default filters. A deliberate change needs a stated purpose and before/after counts, and its results stay separate from the default results. Never loosen filters just to get more results. When the period ends within the last 7 days, report the detections imaged in those 7 days separately as provisional: source matching [takes days](references/methodology.md#recent-data), and a detection still waiting for it passes the screen only on its geometric score.
-3. **Check completeness.** Verify each response and reconcile unique IDs across all pages with `numberMatched`. A failed or capped request makes the result partial. Use association `id` for paging and `slick_id` for distinct detections.
+3. **Check completeness.** Follow [next links](references/api.md#query-rules) to the end and check for duplicate IDs. For reported totals, reconcile unique IDs with a scoped `count=exact` query. A failed or capped request makes the result partial. Use association `id` for paging and `slick_id` for distinct detections.
 4. **Report coverage** for small areas, periods under one year and time comparisons. V2 detections alone cannot establish scene coverage. Check [`api.scene_inventory`](references/api.md#coverage-context) for successful runs including zero detections, or disclose missing coverage. Never interpret an empty bin as confirmed absence of oil.
 5. **Inspect** consequential detections on the map: imagery, wind, candidate tracks.
 6. **Deliver** data, method, interpretation and next steps separately. Read [methodology.md](references/methodology.md) before comparing areas, periods, vessels or companies.
@@ -93,7 +93,7 @@ Save with every result:
 - `utm_medium=agentic` and the `utm_source` value sent;
 - the UTC retrieval time and HTTP status;
 - raw responses, unmodified, with derived tables in separate files;
-- `numberMatched` and the number of features received;
+- `numberReturned` for each page, unique IDs received and `numberMatched` when requested;
 - the scope: bbox or area ID, UTC start inclusive and end exclusive, API version, "intersects, not clipped", and any filter change.
 
 Leave credentials, reviewer details and sensitive community locations out of anything you share.
