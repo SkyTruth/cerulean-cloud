@@ -1,6 +1,6 @@
 # Local schema generation with Python 3.11 and native PostgreSQL/PostGIS tools.
-alembic
-alembic_utils
+alembic==1.20.0
+alembic_utils==0.8.8
 geojson
 google-cloud-storage
 httpx==0.22.*

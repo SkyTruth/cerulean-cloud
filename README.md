@@ -432,7 +432,8 @@ During the deployment process with GitHub Actions, migrations will be automatica
 Alembic migrations define the schema. Review and commit changes to both
 `cerulean_cloud/database_schema.py` and `cerulean_cloud/database_schema.sql`
 alongside each migration. Deployment runs Alembic and leaves both files as
-committed.
+committed. Search for `# EditTheDatabase` to find related application code,
+seed data and TiPG configuration to review when the schema changes.
 
 From the repository root, use Python 3.11 in an isolated environment. Put
 `initdb`, `pg_ctl` and `pg_dump` from one PostgreSQL 18 installation with PostGIS
@@ -448,10 +449,21 @@ Install the Git hooks once with `pre-commit install` (pre-commit is in
 `requirements-test.txt`). Keep the schema environment active when committing
 revisions. Only staged changes under `alembic/versions/` trigger regeneration,
 including additions, edits, deletions and moves into or out of that directory.
+Alembic also loads untracked Python files in that directory. The hook lists
+them and stops before running any migration. Stage the revisions you intend
+to include and move unfinished drafts outside the directory.
+
+Before committing a revision, review and stage any intended changes to the
+two generated files, or set your local edits aside. If pre-commit reports
+that it rolled back fixes while restoring unstaged edits, save those edits
+elsewhere, resolve the conflict and retry the commit.
+
 The hook rewrites both files from one database. If either file's contents
 change, it stops the commit for review. Stage the changed files and retry.
 The hook never stages files. A revision that changes only data can pass
-without a generated diff.
+without a generated diff. If the local tools are unavailable, use
+`SKIP=cerulean-schema git commit` to skip just this hook. Regenerate and
+check both files in a prepared environment before pushing.
 
 CI runs `python scripts/generate_schema.py --check` on every test run. It
 compares both committed files byte for byte with fresh exports from Alembic
@@ -474,13 +486,15 @@ Use the schema-only SQL dump to inspect the active functions, triggers and
 view definitions. The Python module contains the queryable models and explicit
 PostgreSQL indexes. Use Alembic for DDL. `Base.metadata` contains only
 tables, so test fixtures can call `create_all()` without creating tables under
-view names.
-`view_metadata` holds the five reflected views, including the two Core-only
+view names. `view_metadata` holds the reflected views, including the Core-only
 PostGIS views.
 
 Treat mapped views as query-only. SQLAlchemy does not enforce read-only access.
 PostgreSQL declares no primary keys on these views, so each mapper specifies
 its own identity. Review these keys if a view's joins or grouping change.
+If a mapped view or identity column is renamed or removed, update
+`VIEW_MODELS` in `scripts/generate_schema.py` and the view identity tests.
+Generation stops before replacing either export if a mapping is invalid.
 
 | ORM class | Core table | Mapper identity |
 | --- | --- | --- |

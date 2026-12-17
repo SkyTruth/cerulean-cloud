@@ -3,14 +3,15 @@
 import importlib.util
 import os
 import re
+import subprocess
 import sys
-from collections import Counter
 from contextlib import nullcontext
 from pathlib import Path
 
 import httpx
 import pytest
 import sqlalchemy as sa
+import yaml
 from alembic.script import ScriptDirectory
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Session
@@ -96,13 +97,8 @@ def test_relations_match_head(conn, db):
         query = sa.select(models.get(table, table)).limit(0)
         assert conn.execute(query).all() == []
 
-    # Count declared relationships once, excluding those inherited by subclasses.
-    assert len({r for m in mappers for r in m.relationships}) == 106
-    assert len(mappers) == 46
-    app_tables = [t for t in tables.values() if t.name != "spatial_ref_sys"]
-    assert len(app_tables) == 44
-    assert sum(len(t.c) for t in app_tables) == 365
-    assert len(views) == 5
+    assert db.Slick.slick_to_source.property.mapper.class_ is db.SlickToSource
+    assert db.SlickToSource.source_.property.mapper.class_ is db.Source
     assert views["geometry_columns"] not in models
     assert views["geography_columns"] not in models
 
@@ -121,13 +117,11 @@ def test_create_all_only_builds_tables(postgresql, db):
     try:
         with engine.begin() as conn:
             conn.exec_driver_sql("CREATE EXTENSION postgis")
+            extension_views = set(sa.inspect(conn).get_view_names())
             db.Base.metadata.create_all(conn)
             inspector = sa.inspect(conn)
             assert set(inspector.get_table_names()) == set(db.Base.metadata.tables)
-            assert set(inspector.get_view_names()) == {
-                "geometry_columns",
-                "geography_columns",
-            }
+            assert set(inspector.get_view_names()) == extension_views
             assert set(db.view_metadata.tables).isdisjoint(inspector.get_table_names())
     finally:
         engine.dispose()
@@ -156,9 +150,24 @@ def test_view_identities(conn, db):
             assert len({id(obj) for obj in objects}) == len(expected)
 
 
+@pytest.mark.parametrize(
+    "ddl, missing",
+    [
+        ("ALTER VIEW slick_plus RENAME TO moved_slicks", "slick_plus"),
+        (
+            "ALTER VIEW source_plus RENAME COLUMN slick_id TO moved_id",
+            "source_plus.slick_id",
+        ),
+    ],
+)
+def test_invalid_view_mapping_stops_generation(conn, ddl, missing):
+    conn.exec_driver_sql(ddl)
+    with pytest.raises(ValueError, match=rf"{re.escape(missing)}.*VIEW_MODELS"):
+        schema.render_schema(conn)
+
+
 INDEXES = """
-SELECT idx.relname, pg_get_indexdef(idx.oid), i.indpred IS NOT NULL,
-       i.indexprs IS NOT NULL, con.oid IS NOT NULL
+SELECT idx.relname, pg_get_indexdef(idx.oid), con.oid IS NOT NULL
 FROM pg_index i
 JOIN pg_class idx ON idx.oid = i.indexrelid
 JOIN pg_class t ON t.oid = i.indrelid
@@ -192,7 +201,7 @@ def test_indexes_match_postgresql(conn, db, monkeypatch):
     indexes = [idx for table in tables for idx in table.indexes]
     names = [idx.name for idx in indexes]
     assert len(names) == len(set(names))
-    standalone = {name: ddl for name, ddl, _, _, backed in rows if not backed}
+    standalone = {name: ddl for name, ddl, backed in rows if not backed}
     assert set(names) == set(standalone)
     constraints = {
         c.name
@@ -200,14 +209,7 @@ def test_indexes_match_postgresql(conn, db, monkeypatch):
         for c in table.constraints
         if c.name and isinstance(c, (sa.PrimaryKeyConstraint, sa.UniqueConstraint))
     }
-    assert {name for name, _, _, _, backed in rows if backed} == constraints
-    assert len(rows) == 106
-    assert len(standalone) == 53
-    assert sum(partial for _, _, partial, _, _ in rows) == 9
-    assert {name for name, _, _, expr, _ in rows if expr} == {
-        "idx_source_ext_id_first_three_chars",
-        "idx_slick_geom",
-    }
+    assert {name for name, _, backed in rows if backed} == constraints
     for index in indexes:
         assert_index_matches(conn, index, standalone[index.name])
 
@@ -242,17 +244,31 @@ def test_mixed_index_round_trip(conn):
     assert_index_matches(conn, index, expected)
 
 
-def test_application_definitions_live_only_in_sql(exports):
+def test_application_definitions_live_only_in_sql(conn, exports, postgresql):
     dump = (exports / schema.SQL).read_text()
     assert "CREATE TABLE public.alembic_version" in dump
     assert "COPY public." not in dump
     assert "\\restrict " not in dump
     assert "\\unrestrict " not in dump
-    assert Counter(re.findall(r"^CREATE (FUNCTION|TRIGGER|VIEW) ", dump, re.M)) == {
-        "FUNCTION": 10,
-        "TRIGGER": 4,
-        "VIEW": 3,
-    }
+
+    # Restore the actual dump and compare definitions with the migrated database.
+    # pg_dump clears search_path, which affects how PostgreSQL renders names.
+    postgresql.execute(dump)
+    postgresql.execute("SET search_path TO public")
+    definitions = """
+        SELECT pg_get_functiondef(p.oid) FROM pg_proc p
+        WHERE p.pronamespace = 'public'::regnamespace AND p.prokind = 'f'
+          AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass
+                          AND d.objid = p.oid AND d.deptype = 'e')
+        UNION ALL
+        SELECT pg_get_triggerdef(t.oid) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+        WHERE c.relnamespace = 'public'::regnamespace AND NOT t.tgisinternal
+        UNION ALL
+        SELECT viewname || ' ' || definition FROM pg_views WHERE schemaname = 'public'
+    """
+    expected = conn.exec_driver_sql(definitions).scalars().all()
+    restored = [row[0] for row in postgresql.execute(definitions)]
+    assert sorted(restored) == sorted(expected)
 
     source = (exports / schema.ORM).read_text()
     assert "# Application SQL" not in source
@@ -282,6 +298,49 @@ def test_repeat_generation_is_identical(exports, tmp_path, monkeypatch, existing
     assert os.environ["PGHOSTADDR"] == "invalid"
     for name in (schema.ORM, schema.SQL):
         assert (tmp_path / name).read_bytes() == (exports / name).read_bytes()
+
+
+def test_hook_rejects_untracked_revisions_only_for_staged_migrations(tmp_path):
+    # Run just the local hook in an isolated repo. No remote hooks or database needed.
+    config = yaml.safe_load((schema.ROOT / ".pre-commit-config.yaml").read_text())
+    local = [repo for repo in config["repos"] if repo["repo"] == "local"]
+    (tmp_path / ".pre-commit-config.yaml").write_text(yaml.safe_dump({"repos": local}))
+    env = {
+        k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k != "SKIP"
+    }
+    env["PRE_COMMIT_HOME"] = str(tmp_path / "hooks")
+
+    def run(*args, check=True):
+        return subprocess.run(
+            args, cwd=tmp_path, env=env, text=True, capture_output=True, check=check
+        )
+
+    run("git", "init", "-q")
+    hook = (sys.executable, "-m", "pre_commit", "run", "cerulean-schema")
+    marker = tmp_path / "called"
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts/generate_schema.py").write_text(
+        "from pathlib import Path\nimport sys\n"
+        "assert sys.argv[1:] == ['--pre-commit']\nPath('called').touch()\n"
+    )
+    versions = tmp_path / "alembic/versions"
+    versions.mkdir(parents=True)
+    (versions / "draft.py").touch()
+    (versions / "revision.py").touch()
+    (versions / "notes.txt").touch()
+    run("git", "add", ".pre-commit-config.yaml")
+    run(*hook)
+    assert not marker.exists()
+
+    run("git", "add", "alembic/versions/revision.py")
+    result = run(*hook, check=False)
+    assert result.returncode == 1
+    assert "alembic/versions/draft.py" in result.stdout
+    assert not marker.exists()
+
+    (versions / "draft.py").rename(tmp_path / "draft.py")
+    run(*hook)
+    assert marker.exists()
 
 
 @pytest.mark.parametrize("name", [schema.ORM, schema.SQL])
