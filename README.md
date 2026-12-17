@@ -427,6 +427,67 @@ If you want to look at common operations with `alembic` make sure to check out t
 
 During the deployment process with GitHub Actions, migrations will be automatically run when new revisions are included in the branch/commit.
 
+### Regenerating the database schema
+
+Alembic migrations define the schema. After changing them, regenerate the models
+locally and review the diff in `cerulean_cloud/database_schema.py` alongside the
+migration. Deployment runs Alembic and leaves the Python file as committed.
+
+From the repository root, use Python 3.11 in an isolated environment. Put
+`initdb`, `pg_ctl` and `pg_dump` from one PostgreSQL installation with PostGIS
+on `PATH`. For reproducible diffs, use PostgreSQL 18.6 and PostGIS 3.6.4.
+
+```sh
+python -m pip install -r requirements-schema.txt
+python scripts/generate_schema.py
+```
+
+Run only reviewed migrations. The generator creates a disposable cluster on a
+private Unix socket, upgrades it to head once and exports both files before
+stopping the cluster. No database URL or cloud credentials are needed. The
+historical EEZ, IHO and MPA imports use small local fixtures. The migrations
+read `docs/vocabulary_translations_es_fr_pt_id.csv` and
+`docs/aoi_name_translations.csv`. Expect warnings for optional tags and AOIs
+missing from the fixtures. Investigate changes to those warnings.
+
+Commit the generated Python with schema changes. The schema-only
+`cerulean_cloud/database_schema.sql` is a local, ignored export for inspection.
+The Python module includes explicit PostgreSQL indexes and comments with the
+active application SQL. Use Alembic for DDL. `Base.metadata` contains only
+tables, so test fixtures can call `create_all()` without creating tables under
+view names.
+`view_metadata` holds the five reflected views, including the two Core-only
+PostGIS views.
+
+Treat mapped views as query-only. SQLAlchemy does not enforce read-only access.
+PostgreSQL declares no primary keys on these views, so each mapper specifies
+its own identity. Review these keys if a view's joins or grouping change.
+
+| ORM class | Core table | Mapper identity |
+| --- | --- | --- |
+| `SlickPlus` | `t_slick_plus` | `id` |
+| `SourcePlus` | `t_source_plus` | `slick_id`, `source_id` |
+| `RepeatSource` | `t_repeat_source` | `source_id` |
+
+For example, fetch the sources linked to one slick in a SQLAlchemy session.
+
+```python
+from sqlalchemy import select
+from cerulean_cloud.database_schema import SourcePlus
+
+links = session.scalars(select(SourcePlus).where(SourcePlus.slick_id == slick_id)).all()
+```
+
+With the test and schema dependencies installed, run the catalog, identity,
+repeatability and failure checks against local disposable databases.
+
+```sh
+python -m pytest -q test/test_cerulean_cloud/test_generate_schema.py \
+  test/test_cerulean_cloud/test_branch_database.py::test_blank_upgrade \
+  test/test_cerulean_cloud/test_cloud_function_asa.py::test_batch_query \
+  test/test_cerulean_cloud/test_historical_run_diagnostics.py::test_queries_against_the_real_schema
+```
+
 ## Authentication
 
 Most services deployed with cerulean-cloud are safeguarded against abuse by outside actors using an API key authentication. This means that when interacting with the majority of the endpoints in your client of choice (i.e. `httpx` in Python, `curl` in your terminal, Postman or QGIS) you should make sure to include the following authentication header:

@@ -14,8 +14,10 @@ from sqlalchemy import (
     DateTime,
     Double,
     ForeignKeyConstraint,
+    Index,
     Integer,
     JSON,
+    MetaData,
     PrimaryKeyConstraint,
     String,
     Table,
@@ -29,6 +31,9 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 class Base(DeclarativeBase):
     pass
+
+
+view_metadata = MetaData()
 
 
 class AoiType(Base):
@@ -116,11 +121,38 @@ class Frequency(Base):
     )
 
 
+t_geography_columns = Table(
+    "geography_columns",
+    view_metadata,
+    Column("f_table_catalog", String),
+    Column("f_table_schema", String),
+    Column("f_table_name", String),
+    Column("f_geography_column", String),
+    Column("coord_dimension", Integer),
+    Column("srid", Integer),
+    Column("type", Text),
+)
+
+
+t_geometry_columns = Table(
+    "geometry_columns",
+    view_metadata,
+    Column("f_table_catalog", String(256, "C")),
+    Column("f_table_schema", String),
+    Column("f_table_name", String),
+    Column("f_geometry_column", String),
+    Column("coord_dimension", Integer),
+    Column("srid", Integer),
+    Column("type", String(30)),
+)
+
+
 class Layer(Base):
     __tablename__ = "layer"
     __table_args__ = (
         PrimaryKeyConstraint("id", name="layer_pkey"),
         UniqueConstraint("short_name", name="layer_short_name_key"),
+        Index("idx_layer_short_name", "short_name"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -143,7 +175,11 @@ class Layer(Base):
 
 class Model(Base):
     __tablename__ = "model"
-    __table_args__ = (PrimaryKeyConstraint("id", name="model_pkey"),)
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="model_pkey"),
+        Index("idx_model_file_path", "file_path"),
+        Index("idx_model_name", "name"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     type: Mapped[str] = mapped_column(Text, nullable=False)
@@ -199,11 +235,23 @@ class Permission(Base):
     )
 
 
+t_repeat_source = Table(
+    "repeat_source",
+    view_metadata,
+    Column("source_id", BigInteger),
+    Column("occurrence_count", BigInteger),
+    Column("total_area", Double(53)),
+    Column("global_rank", BigInteger),
+)
+
+
 class Sentinel1Grd(Base):
     __tablename__ = "sentinel1_grd"
     __table_args__ = (
         PrimaryKeyConstraint("id", name="sentinel1_grd_pkey"),
         UniqueConstraint("scene_id", name="sentinel1_grd_scene_id_key"),
+        Index("idx_sentinel1_grd_geometry", "geometry", postgresql_using="gist"),
+        Index("idx_sentinel1_grd_scene_id", "scene_id", unique=True),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -216,6 +264,7 @@ class Sentinel1Grd(Base):
             "POLYGON",
             4326,
             2,
+            False,
             from_text="ST_GeogFromText",
             name="geography",
             nullable=False,
@@ -230,6 +279,86 @@ class Sentinel1Grd(Base):
     orchestrator_run: Mapped[list["OrchestratorRun"]] = relationship(
         "OrchestratorRun", back_populates="sentinel1_grd_"
     )
+
+
+t_slick_plus = Table(
+    "slick_plus",
+    view_metadata,
+    Column("id", BigInteger),
+    Column("slick_timestamp", DateTime),
+    Column(
+        "geometry",
+        Geometry(
+            dimension=2,
+            spatial_index=False,
+            from_text="ST_GeomFromEWKT",
+            name="geometry",
+        ),
+    ),
+    Column("machine_confidence", Double(53)),
+    Column("slick_confidence", Double(53)),
+    Column("length", Double(53)),
+    Column("area", Double(53)),
+    Column("perimeter", Double(53)),
+    Column(
+        "centroid",
+        Geography(
+            "POINT", 4326, 2, False, from_text="ST_GeogFromText", name="geography"
+        ),
+    ),
+    Column("polsby_popper", Double(53)),
+    Column("fill_factor", Double(53)),
+    Column("centerlines", JSON),
+    Column("aspect_ratio_factor", Double(53)),
+    Column("cls", Integer),
+    Column("orchestrator_run", BigInteger),
+    Column("linearity", Double(53)),
+    Column("s1_scene_id", String(200)),
+    Column(
+        "s1_geometry",
+        Geography(
+            "POLYGON", 4326, 2, False, from_text="ST_GeogFromText", name="geography"
+        ),
+    ),
+    Column("hitl_cls", BigInteger),
+    Column("hitl_cls_name", Text),
+    Column("aoi_type_1_ids", ARRAY(BigInteger())),
+    Column("aoi_type_2_ids", ARRAY(BigInteger())),
+    Column("aoi_type_3_ids", ARRAY(BigInteger())),
+    Column("source_type_1_ids", ARRAY(Text())),
+    Column("source_type_2_ids", ARRAY(Text())),
+    Column("source_type_3_ids", ARRAY(Text())),
+    Column("max_source_collated_score", Double(53)),
+    Column("slick_url", Text),
+)
+
+
+t_source_plus = Table(
+    "source_plus",
+    view_metadata,
+    Column(
+        "geometry",
+        Geography(
+            "MULTIPOLYGON",
+            4326,
+            2,
+            False,
+            from_text="ST_GeogFromText",
+            name="geography",
+        ),
+    ),
+    Column("slick_id", BigInteger),
+    Column("slick_confidence", Double(53)),
+    Column("source_id", BigInteger),
+    Column("mmsi_or_structure_id", Text),
+    Column("source_type", Text),
+    Column("source_collated_score", Double(53)),
+    Column("source_rank", BigInteger),
+    Column("create_time", DateTime),
+    Column("git_tag", Text),
+    Column("slick_url", Text),
+    Column("source_url", Text),
+)
 
 
 class SourceType(Base):
@@ -289,6 +418,13 @@ class SupportedLocale(Base):
             name="supported_locale_fallback_code_fkey",
         ),
         PrimaryKeyConstraint("code", name="supported_locale_pkey"),
+        Index(
+            "uq_supported_locale_single_default",
+            "is_default",
+            postgresql_where="is_default",
+            unique=True,
+        ),
+        Index("uq_supported_locale_sort_order", "sort_order", unique=True),
     )
 
     code: Mapped[str] = mapped_column(Text, primary_key=True)
@@ -343,7 +479,10 @@ class SupportedLocale(Base):
 
 class Trigger(Base):
     __tablename__ = "trigger"
-    __table_args__ = (PrimaryKeyConstraint("id", name="trigger_pkey"),)
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="trigger_pkey"),
+        Index("idx_trigger_trigger_time", "trigger_time"),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     trigger_time: Mapped[datetime.datetime] = mapped_column(
@@ -480,6 +619,7 @@ class Aoi(Base):
     __table_args__ = (
         ForeignKeyConstraint(["type"], ["aoi_type.id"], name="aoi_type_fkey"),
         PrimaryKeyConstraint("id", name="aoi_pkey"),
+        Index("idx_aoi_geometry", "geometry", postgresql_using="gist"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -490,6 +630,7 @@ class Aoi(Base):
             "MULTIPOLYGON",
             4326,
             2,
+            False,
             from_text="ST_GeogFromText",
             name="geography",
             nullable=False,
@@ -535,6 +676,11 @@ class AoiTypeI18n(Base):
             name="aoi_type_i18n_updated_by_fkey",
         ),
         PrimaryKeyConstraint("aoi_type_id", "locale", name="aoi_type_i18n_pkey"),
+        Index(
+            "idx_aoi_type_i18n_locale_published",
+            "locale",
+            postgresql_where="(status = 'published'::text)",
+        ),
     )
 
     aoi_type_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -595,6 +741,11 @@ class ClsI18n(Base):
             name="cls_i18n_updated_by_fkey",
         ),
         PrimaryKeyConstraint("cls_id", "locale", name="cls_i18n_pkey"),
+        Index(
+            "idx_cls_i18n_locale_published",
+            "locale",
+            postgresql_where="(status = 'published'::text)",
+        ),
     )
 
     cls_id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -653,6 +804,11 @@ class FrequencyI18n(Base):
             name="frequency_i18n_updated_by_fkey",
         ),
         PrimaryKeyConstraint("frequency_id", "locale", name="frequency_i18n_pkey"),
+        Index(
+            "idx_frequency_i18n_locale_published",
+            "locale",
+            postgresql_where="(status = 'published'::text)",
+        ),
     )
 
     frequency_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -691,6 +847,7 @@ class HistoricalRun(Base):
             ["trigger"], ["trigger.id"], name="historical_run_trigger_fkey"
         ),
         PrimaryKeyConstraint("id", name="historical_run_pkey"),
+        Index("idx_historical_run_geometry", "geometry", postgresql_using="gist"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -704,7 +861,12 @@ class HistoricalRun(Base):
     )
     geometry: Mapped[Optional[Any]] = mapped_column(
         Geography(
-            "MULTIPOLYGON", 4326, 2, from_text="ST_GeogFromText", name="geography"
+            "MULTIPOLYGON",
+            4326,
+            2,
+            False,
+            from_text="ST_GeogFromText",
+            name="geography",
         )
     )
     eodag_count: Mapped[Optional[int]] = mapped_column(Integer)
@@ -753,6 +915,11 @@ class LayerI18n(Base):
             name="layer_i18n_updated_by_fkey",
         ),
         PrimaryKeyConstraint("layer_id", "locale", name="layer_i18n_pkey"),
+        Index(
+            "idx_layer_i18n_locale_published",
+            "locale",
+            postgresql_where="(status = 'published'::text)",
+        ),
     )
 
     layer_id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -799,6 +966,13 @@ class OrchestratorRun(Base):
             ["trigger"], ["trigger.id"], name="orchestrator_run_trigger_fkey"
         ),
         PrimaryKeyConstraint("id", name="orchestrator_run_pkey"),
+        Index("idx_orchestrator_run_geometry", "geometry", postgresql_using="gist"),
+        Index("idx_orchestrator_run_git_hash", "git_hash"),
+        Index("idx_orchestrator_run_git_tag", "git_tag"),
+        Index("idx_orchestrator_run_sentinel1_grd", "sentinel1_grd"),
+        Index(
+            "idx_orchestrator_run_time", "inference_start_time", "inference_end_time"
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -814,6 +988,7 @@ class OrchestratorRun(Base):
             "POLYGON",
             4326,
             2,
+            False,
             from_text="ST_GeogFromText",
             name="geography",
             nullable=False,
@@ -879,6 +1054,11 @@ class PermissionI18n(Base):
             name="permission_i18n_updated_by_fkey",
         ),
         PrimaryKeyConstraint("permission_id", "locale", name="permission_i18n_pkey"),
+        Index(
+            "idx_permission_i18n_locale_published",
+            "locale",
+            postgresql_where="(status = 'published'::text)",
+        ),
     )
 
     permission_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -940,6 +1120,9 @@ class Source(Base):
         ForeignKeyConstraint(["type"], ["source_type.id"], name="source_type_fkey"),
         PrimaryKeyConstraint("id", name="source_pkey"),
         UniqueConstraint("ext_id", "type", name="uq_source_extid_type"),
+        Index("idx_source_ext_id", "ext_id"),
+        Index("idx_source_ext_id_first_three_chars", text('("left"(ext_id, 3))')),
+        Index("idx_source_ext_id_type", "ext_id", "type"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -985,6 +1168,11 @@ class SourceTypeI18n(Base):
             name="source_type_i18n_updated_by_fkey",
         ),
         PrimaryKeyConstraint("source_type_id", "locale", name="source_type_i18n_pkey"),
+        Index(
+            "idx_source_type_i18n_locale_published",
+            "locale",
+            postgresql_where="(status = 'published'::text)",
+        ),
     )
 
     source_type_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -1097,6 +1285,7 @@ t_aoi_chunks = Table(
             "POLYGON",
             4326,
             2,
+            False,
             from_text="ST_GeomFromEWKT",
             name="geometry",
             nullable=False,
@@ -1111,6 +1300,7 @@ t_aoi_chunks = Table(
         initially="DEFERRED",
         name="aoi_chunks_id_fkey",
     ),
+    Index("idx_aoi_chunks_geometry", "geometry", postgresql_using="gist"),
 )
 
 
@@ -1151,6 +1341,11 @@ class AoiI18n(Base):
             name="aoi_i18n_updated_by_fkey",
         ),
         PrimaryKeyConstraint("aoi_id", "locale", name="aoi_i18n_pkey"),
+        Index(
+            "idx_aoi_i18n_locale_published",
+            "locale",
+            postgresql_where="(status = 'published'::text)",
+        ),
     )
 
     aoi_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -1232,6 +1427,26 @@ class Slick(Base):
             name="slick_orchestrator_run_fkey",
         ),
         PrimaryKeyConstraint("id", name="slick_pkey"),
+        Index("idx_slick_centroid", "centroid", postgresql_using="gist"),
+        Index("idx_slick_centroid_3857", "centroid_3857", postgresql_using="gist"),
+        Index("idx_slick_cls", "cls"),
+        Index("idx_slick_confidence", "machine_confidence"),
+        Index("idx_slick_fill_factor", "fill_factor"),
+        Index(
+            "idx_slick_geom", text("((geometry::geometry))"), postgresql_using="gist"
+        ),
+        Index("idx_slick_geom_3857", "geom_3857", postgresql_using="gist"),
+        Index(
+            "idx_slick_geom_3857_simplified",
+            "geom_3857_simplified",
+            postgresql_using="gist",
+        ),
+        Index("idx_slick_geometric_slick_potential", "geometric_slick_potential"),
+        Index("idx_slick_geometry", "geometry", postgresql_using="gist"),
+        Index("idx_slick_hitl", "hitl_cls"),
+        Index("idx_slick_length", "length"),
+        Index("idx_slick_orchestrator_run", "orchestrator_run"),
+        Index("idx_slick_polsby_popper", "polsby_popper"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -1241,6 +1456,7 @@ class Slick(Base):
             "MULTIPOLYGON",
             4326,
             2,
+            False,
             from_text="ST_GeogFromText",
             name="geography",
             nullable=False,
@@ -1264,7 +1480,9 @@ class Slick(Base):
     area: Mapped[Optional[float]] = mapped_column(Double(53))
     perimeter: Mapped[Optional[float]] = mapped_column(Double(53))
     centroid: Mapped[Optional[Any]] = mapped_column(
-        Geography("POINT", 4326, 2, from_text="ST_GeogFromText", name="geography")
+        Geography(
+            "POINT", 4326, 2, False, from_text="ST_GeogFromText", name="geography"
+        )
     )
     polsby_popper: Mapped[Optional[float]] = mapped_column(Double(53))
     fill_factor: Mapped[Optional[float]] = mapped_column(Double(53))
@@ -1273,18 +1491,30 @@ class Slick(Base):
     median_area: Mapped[Optional[float]] = mapped_column(Double(53))
     geometric_slick_potential: Mapped[Optional[float]] = mapped_column(Double(53))
     geom_3857_simplified: Mapped[Optional[Any]] = mapped_column(
-        Geometry(srid=3857, dimension=2, from_text="ST_GeomFromEWKT", name="geometry"),
+        Geometry(
+            srid=3857,
+            dimension=2,
+            spatial_index=False,
+            from_text="ST_GeomFromEWKT",
+            name="geometry",
+        ),
         Computed(
             "st_simplifypreservetopology(st_transform((geometry)::geometry, 3857), (100)::double precision)",
             persisted=True,
         ),
     )
     centroid_3857: Mapped[Optional[Any]] = mapped_column(
-        Geometry("POINT", 3857, 2, from_text="ST_GeomFromEWKT", name="geometry"),
+        Geometry("POINT", 3857, 2, False, from_text="ST_GeomFromEWKT", name="geometry"),
         Computed("st_transform((centroid)::geometry, 3857)", persisted=True),
     )
     geom_3857: Mapped[Optional[Any]] = mapped_column(
-        Geometry(srid=3857, dimension=2, from_text="ST_GeomFromEWKT", name="geometry"),
+        Geometry(
+            srid=3857,
+            dimension=2,
+            spatial_index=False,
+            from_text="ST_GeomFromEWKT",
+            name="geometry",
+        ),
         Computed("st_transform((geometry)::geometry, 3857)", persisted=True),
     )
 
@@ -1313,6 +1543,7 @@ class SourceDark(Source):
             ["source_id"], ["source.id"], name="source_dark_source_id_fkey"
         ),
         PrimaryKeyConstraint("source_id", name="source_dark_pkey"),
+        Index("idx_source_dark_geometry", "geometry", postgresql_using="gist"),
     )
 
     source_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -1321,6 +1552,7 @@ class SourceDark(Source):
             "POINT",
             4326,
             2,
+            False,
             from_text="ST_GeogFromText",
             name="geography",
             nullable=False,
@@ -1339,6 +1571,7 @@ class SourceInfra(Source):
             ["source_id"], ["source.id"], name="source_infra_source_id_fkey"
         ),
         PrimaryKeyConstraint("source_id", name="source_infra_pkey"),
+        Index("idx_source_infra_geometry", "geometry", postgresql_using="gist"),
     )
 
     source_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -1347,6 +1580,7 @@ class SourceInfra(Source):
             "POINT",
             4326,
             2,
+            False,
             from_text="ST_GeogFromText",
             name="geography",
             nullable=False,
@@ -1370,6 +1604,7 @@ class SourceNatural(Source):
             ["source_id"], ["source.id"], name="source_natural_source_id_fkey"
         ),
         PrimaryKeyConstraint("source_id", name="source_natural_pkey"),
+        Index("idx_source_natural_geometry", "geometry", postgresql_using="gist"),
     )
 
     source_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -1378,6 +1613,7 @@ class SourceNatural(Source):
             "POINT",
             4326,
             2,
+            False,
             from_text="ST_GeogFromText",
             name="geography",
             nullable=False,
@@ -1393,6 +1629,10 @@ class SourceToTag(Base):
         PrimaryKeyConstraint(
             "source_ext_id", "source_type", "tag", name="source_to_tag_pkey"
         ),
+        Index("idx_source_to_tag_source_ext_id", "source_ext_id"),
+        Index("idx_source_to_tag_source_pair", "source_ext_id", "source_type"),
+        Index("idx_source_to_tag_source_type", "source_type"),
+        Index("idx_source_to_tag_tag", "tag"),
     )
 
     source_ext_id: Mapped[str] = mapped_column(Text, primary_key=True)
@@ -1448,6 +1688,11 @@ class TagI18n(Base):
             name="tag_i18n_updated_by_fkey",
         ),
         PrimaryKeyConstraint("tag_id", "locale", name="tag_i18n_pkey"),
+        Index(
+            "idx_tag_i18n_locale_published",
+            "locale",
+            postgresql_where="(status = 'published'::text)",
+        ),
     )
 
     tag_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -1545,6 +1790,8 @@ t_slick_to_aoi = Table(
         name="slick_to_aoi_slick_fkey",
     ),
     PrimaryKeyConstraint("slick", "aoi", name="slick_to_aoi_pkey"),
+    Index("idx_slick_to_aoi_aoi", "aoi"),
+    Index("idx_slick_to_aoi_slick", "slick"),
 )
 
 
@@ -1562,6 +1809,9 @@ class SlickToSource(Base):
         ),
         PrimaryKeyConstraint("id", name="slick_to_source_pkey"),
         UniqueConstraint("slick", "source", name="uq_slick_to_source_slick_source"),
+        Index("idx_slick_to_source_collated_score", "collated_score"),
+        Index("idx_slick_to_source_geometry", "geometry", postgresql_using="gist"),
+        Index("idx_slick_to_source_source", "source"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -1573,6 +1823,7 @@ class SlickToSource(Base):
         Geography(
             srid=4326,
             dimension=2,
+            spatial_index=False,
             from_text="ST_GeogFromText",
             name="geography",
             nullable=False,
@@ -1598,3 +1849,525 @@ class SlickToSource(Base):
     )
     slick_: Mapped["Slick"] = relationship("Slick", back_populates="slick_to_source")
     source_: Mapped["Source"] = relationship("Source", back_populates="slick_to_source")
+
+
+# Query these views only. Use Alembic for DDL.
+class SlickPlus(Base):
+    __table__ = t_slick_plus
+    __mapper_args__ = {"primary_key": [t_slick_plus.c.id]}
+
+
+class SourcePlus(Base):
+    __table__ = t_source_plus
+    __mapper_args__ = {
+        "primary_key": [t_source_plus.c.slick_id, t_source_plus.c.source_id]
+    }
+
+
+class RepeatSource(Base):
+    __table__ = t_repeat_source
+    __mapper_args__ = {"primary_key": [t_repeat_source.c.source_id]}
+
+
+# Application SQL from PostgreSQL for reference only.
+# FUNCTION apply_exc_state_to_slick_to_source()
+# CREATE OR REPLACE FUNCTION public.apply_exc_state_to_slick_to_source()
+#  RETURNS trigger
+#  LANGUAGE plpgsql
+# AS $function$
+#         DECLARE
+#             v_source_ext_id text;
+#             v_source_type bigint;
+#         BEGIN
+#             SELECT s.ext_id, s.type
+#             INTO v_source_ext_id, v_source_type
+#             FROM source s
+#             WHERE s.id = NEW.source;
+#
+#             IF v_source_ext_id IS NULL THEN
+#                 RETURN NEW;
+#             END IF;
+#
+#             IF public.source_has_exc_tag(v_source_ext_id, v_source_type) THEN
+#                 NEW.active := FALSE;
+#             END IF;
+#
+#             RETURN NEW;
+#         END;
+#         $function$
+
+# FUNCTION get_slick_subclses(bigint)
+# CREATE OR REPLACE FUNCTION public.get_slick_subclses(cls_id bigint)
+#  RETURNS SETOF cls
+#  LANGUAGE plpgsql
+# AS $function$
+#         BEGIN
+#             RETURN QUERY (
+#                 WITH RECURSIVE recurse_clses_cte AS (
+#                     SELECT * FROM cls WHERE id = cls_id
+#                     UNION
+#                     SELECT nextcls.* FROM cls nextcls
+#                     JOIN recurse_clses_cte rc ON nextcls.supercls = rc.id
+#                 )
+#                 SELECT * FROM recurse_clses_cte
+#             );
+#         END;
+#         $function$
+
+# FUNCTION get_slicks_by_aoi(text,double precision)
+# CREATE OR REPLACE FUNCTION public.get_slicks_by_aoi(aoi_id text, collation_threshold double precision DEFAULT NULL::double precision, OUT id integer, OUT linearity double precision, OUT slick_timestamp timestamp without time zone, OUT geometry geography, OUT machine_confidence double precision, OUT length double precision, OUT area double precision, OUT perimeter double precision, OUT centroid geography, OUT polsby_popper double precision, OUT fill_factor double precision, OUT centerlines json, OUT aspect_ratio_factor double precision, OUT hitl_cls integer, OUT hitl_cls_name text, OUT s1_scene_id character varying, OUT s1_geometry geography, OUT aoi_type_1_ids bigint[], OUT aoi_type_2_ids bigint[], OUT aoi_type_3_ids bigint[], OUT source_type_1_ids text[], OUT source_type_2_ids text[], OUT source_type_3_ids text[], OUT max_source_collated_score double precision, OUT slick_url text)
+#  RETURNS SETOF record
+#  LANGUAGE sql
+#  IMMUTABLE PARALLEL SAFE
+# AS $function$
+#         select distinct on (sp.id)
+#             sp.id,
+#             sp.linearity,
+#             sp.slick_timestamp,
+#             sp.geometry,
+#             sp.machine_confidence,
+#             sp.length,
+#             sp.area,
+#             sp.perimeter,
+#             sp.centroid,
+#             sp.polsby_popper,
+#             sp.fill_factor,
+#             sp.centerlines,
+#             sp.aspect_ratio_factor,
+#             sp.hitl_cls,
+#             sp.hitl_cls_name,
+#             sp.s1_scene_id,
+#             sp.s1_geometry,
+#             sp.aoi_type_1_ids,
+#             sp.aoi_type_2_ids,
+#             sp.aoi_type_3_ids,
+#             sp.source_type_1_ids,
+#             sp.source_type_2_ids,
+#             sp.source_type_3_ids,
+#             sp.max_source_collated_score,
+#             sp.slick_url
+#         FROM public.slick_plus sp
+#         JOIN slick_to_aoi sta ON sta.slick = sp.id
+#         WHERE sta.aoi = ANY(string_to_array(aoi_id, ',')::int[])
+#         AND (collation_threshold IS NULL OR sp.max_source_collated_score >= collation_threshold);
+#     $function$
+
+# FUNCTION get_slicks_by_aoi_or_source(text,text,integer,double precision)
+# CREATE OR REPLACE FUNCTION public.get_slicks_by_aoi_or_source(aoi_id text DEFAULT 'NULL'::text, source_id text DEFAULT 'NULL'::text, source_rank integer DEFAULT 1, collation_threshold double precision DEFAULT NULL::double precision, OUT id integer, OUT linearity double precision, OUT slick_timestamp timestamp without time zone, OUT geometry geography, OUT machine_confidence double precision, OUT length double precision, OUT area double precision, OUT perimeter double precision, OUT centroid geography, OUT polsby_popper double precision, OUT fill_factor double precision, OUT centerlines json, OUT aspect_ratio_factor double precision, OUT hitl_cls integer, OUT hitl_cls_name text, OUT s1_scene_id character varying, OUT s1_geometry geography, OUT aoi_type_1_ids bigint[], OUT aoi_type_2_ids bigint[], OUT aoi_type_3_ids bigint[], OUT source_type_1_ids text[], OUT source_type_2_ids text[], OUT source_type_3_ids text[], OUT max_source_collated_score double precision, OUT slick_url text)
+#  RETURNS SETOF record
+#  LANGUAGE sql
+#  IMMUTABLE PARALLEL SAFE
+# AS $function$
+#         select distinct on (sp.id)
+#             sp.id,
+#             sp.linearity,
+#             sp.slick_timestamp,
+#             sp.geometry,
+#             sp.machine_confidence,
+#             sp.length,
+#             sp.area,
+#             sp.perimeter,
+#             sp.centroid,
+#             sp.polsby_popper,
+#             sp.fill_factor,
+#             sp.centerlines,
+#             sp.aspect_ratio_factor,
+#             sp.hitl_cls,
+#             sp.hitl_cls_name,
+#             sp.s1_scene_id,
+#             sp.s1_geometry,
+#             sp.aoi_type_1_ids,
+#             sp.aoi_type_2_ids,
+#             sp.aoi_type_3_ids,
+#             sp.source_type_1_ids,
+#             sp.source_type_2_ids,
+#             sp.source_type_3_ids,
+#             sp.max_source_collated_score,
+#             sp.slick_url
+#         FROM public.slick_plus sp
+#         LEFT JOIN slick_to_source sts
+#                ON sts.slick  = sp.id
+#               AND source_id  != 'NULL'
+#               AND sts.active
+#         LEFT JOIN slick_to_aoi sta
+#                ON sta.slick  = sp.id
+#               AND aoi_id     != 'NULL'
+#         WHERE  (source_id = 'NULL'
+#                 OR sts.source = ANY (string_to_array(source_id, ',')::int[])
+#                 AND sts.rank  <= source_rank)
+#           AND  (aoi_id   = 'NULL'
+#                 OR sta.aoi  = ANY (string_to_array(aoi_id, ',')::int[]))
+#           AND  (collation_threshold IS NULL
+#                 OR sp.max_source_collated_score >= collation_threshold);
+#     $function$
+
+# FUNCTION get_slicks_by_source(text,integer,double precision)
+# CREATE OR REPLACE FUNCTION public.get_slicks_by_source(source_id text, source_rank integer DEFAULT 1, collation_threshold double precision DEFAULT NULL::double precision, OUT id integer, OUT linearity double precision, OUT slick_timestamp timestamp without time zone, OUT geometry geography, OUT machine_confidence double precision, OUT length double precision, OUT area double precision, OUT perimeter double precision, OUT centroid geography, OUT polsby_popper double precision, OUT fill_factor double precision, OUT centerlines json, OUT aspect_ratio_factor double precision, OUT hitl_cls integer, OUT hitl_cls_name text, OUT s1_scene_id character varying, OUT s1_geometry geography, OUT aoi_type_1_ids bigint[], OUT aoi_type_2_ids bigint[], OUT aoi_type_3_ids bigint[], OUT source_type_1_ids text[], OUT source_type_2_ids text[], OUT source_type_3_ids text[], OUT max_source_collated_score double precision, OUT slick_url text)
+#  RETURNS SETOF record
+#  LANGUAGE sql
+#  IMMUTABLE PARALLEL SAFE
+# AS $function$
+#         select distinct on (sp.id)
+#             sp.id,
+#             sp.linearity,
+#             sp.slick_timestamp,
+#             sp.geometry,
+#             sp.machine_confidence,
+#             sp.length,
+#             sp.area,
+#             sp.perimeter,
+#             sp.centroid,
+#             sp.polsby_popper,
+#             sp.fill_factor,
+#             sp.centerlines,
+#             sp.aspect_ratio_factor,
+#             sp.hitl_cls,
+#             sp.hitl_cls_name,
+#             sp.s1_scene_id,
+#             sp.s1_geometry,
+#             sp.aoi_type_1_ids,
+#             sp.aoi_type_2_ids,
+#             sp.aoi_type_3_ids,
+#             sp.source_type_1_ids,
+#             sp.source_type_2_ids,
+#             sp.source_type_3_ids,
+#             sp.max_source_collated_score,
+#             sp.slick_url
+#         FROM public.slick_plus sp
+#         JOIN slick_to_source sts ON sts.slick = sp.id AND sts.active
+#         WHERE sts.source = ANY(string_to_array(source_id, ',')::int[])
+#         AND (sts.rank <= source_rank)
+#         AND (collation_threshold IS NULL OR sp.max_source_collated_score >= collation_threshold);
+#     $function$
+
+# FUNCTION slick_before_trigger_func()
+# CREATE OR REPLACE FUNCTION public.slick_before_trigger_func()
+#  RETURNS trigger
+#  LANGUAGE plpgsql
+# AS $function$
+#         DECLARE
+#             timer timestamptz := clock_timestamp();
+#             _geog geography := NEW.geometry;
+#             _geom geometry;
+#             oriented_envelope geometry;
+#             oe_ring geometry;
+#             rec record;
+#         BEGIN
+#             RAISE NOTICE '---------------------------------------------------------';
+#             RAISE NOTICE 'In slick_before_trigger_func. %', (clock_timestamp() - timer)::interval;
+#             _geom := _geog::geometry;
+#             oriented_envelope := st_orientedenvelope(_geom);
+#             oe_ring := st_exteriorring(oriented_envelope);
+#             NEW.geometry_count := st_numgeometries(_geom);
+#             NEW.largest_area := (
+#                 SELECT MAX(st_area((poly.geom)::geography))
+#                 FROM st_dump(_geom) AS poly
+#             );
+#             NEW.median_area := (
+#                 SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY st_area((poly.geom)::geography))
+#                 FROM st_dump(_geom) AS poly
+#             );
+#             NEW.area := st_area(_geog);
+#             NEW.centroid := st_centroid(_geog);
+#             NEW.perimeter = st_perimeter(_geog);
+#             NEW.polsby_popper := 4.0 * pi() * NEW.area / (NEW.perimeter ^ 2.0);
+#             NEW.fill_factor := NEW.area / st_area(oriented_envelope::geography);
+#             NEW.length := GREATEST(
+#                 st_distance(
+#                     st_pointn(oe_ring,1)::geography,
+#                     st_pointn(oe_ring,2)::geography
+#                 ),
+#                 st_distance(
+#                     st_pointn(oe_ring,2)::geography,
+#                     st_pointn(oe_ring,3)::geography
+#                 )
+#             );
+#             RAISE NOTICE 'Calculated all generated fields. %', (clock_timestamp() - timer)::interval;
+#             NEW.cls := COALESCE(
+#                 NEW.cls,
+#                 (
+#                     SELECT cls.id
+#                     FROM cls
+#                     JOIN orchestrator_run ON NEW.orchestrator_run = orchestrator_run.id
+#                     JOIN LATERAL json_each_text((SELECT cls_map FROM model WHERE id = orchestrator_run.model))
+#                         m(key, value)
+#                         ON key::integer = NEW.inference_idx
+#                     WHERE cls.short_name =
+#                 CASE
+#                     WHEN value = 'BACKGROUND' THEN 'NOT_OIL'
+#                     ELSE value
+#                 END
+#
+#                     LIMIT 1
+#                 )
+#             );
+#             RAISE NOTICE 'Calculated NEW.cls. %', (clock_timestamp() - timer)::interval;
+#
+#             INSERT INTO slick_to_aoi(slick, aoi)
+#             SELECT DISTINCT NEW.id, aoi_chunks.id
+#             FROM aoi_chunks
+#             WHERE st_intersects(_geom, aoi_chunks.geometry);
+#
+#             RAISE NOTICE 'Insert done to slick_to_aoi. %', (clock_timestamp() - timer)::interval;
+#
+#             RETURN NEW;
+#         END;
+#         $function$
+
+# FUNCTION slick_history(integer)
+# CREATE OR REPLACE FUNCTION public.slick_history(_slick_id integer)
+#  RETURNS TABLE(id integer, precursor_slicks integer[], create_time timestamp without time zone, active boolean)
+#  LANGUAGE sql
+# AS $function$
+#         WITH RECURSIVE ctename AS (
+#             SELECT id, precursor_slicks, create_time, active
+#             FROM slick
+#             WHERE id = _slick_id
+#             UNION ALL
+#             SELECT slick.id, slick.precursor_slicks, slick.create_time, slick.active
+#             FROM slick
+#             JOIN ctename ON slick.id = ANY(ctename.precursor_slicks)
+#         )
+#         SELECT * FROM ctename;
+#         $function$
+
+# FUNCTION source_has_exc_tag(text,bigint)
+# CREATE OR REPLACE FUNCTION public.source_has_exc_tag(p_source_ext_id text, p_source_type bigint)
+#  RETURNS boolean
+#  LANGUAGE sql
+#  STABLE
+# AS $function$
+#             SELECT EXISTS (
+#                 SELECT 1
+#                 FROM source_to_tag stt
+#                 JOIN tag t
+#                   ON t.id = stt.tag
+#                 WHERE stt.source_ext_id = p_source_ext_id
+#                   AND stt.source_type = p_source_type
+#                   AND t.short_name = 'exc'
+#             );
+#         $function$
+
+# FUNCTION sync_exc_tag_to_slick_to_source()
+# CREATE OR REPLACE FUNCTION public.sync_exc_tag_to_slick_to_source()
+#  RETURNS trigger
+#  LANGUAGE plpgsql
+# AS $function$
+#         DECLARE
+#             v_exc_tag_id bigint;
+#         BEGIN
+#             SELECT id
+#             INTO v_exc_tag_id
+#             FROM tag
+#             WHERE short_name = 'exc';
+#
+#             IF v_exc_tag_id IS NULL THEN
+#                 IF TG_OP = 'DELETE' THEN
+#                     RETURN OLD;
+#                 END IF;
+#                 RETURN NEW;
+#             END IF;
+#
+#             IF TG_OP = 'INSERT' THEN
+#                 IF NEW.tag = v_exc_tag_id THEN
+#                     PERFORM public.sync_slick_to_source_active_for_source(
+#                         NEW.source_ext_id,
+#                         NEW.source_type
+#                     );
+#                 END IF;
+#                 RETURN NEW;
+#             END IF;
+#
+#             IF TG_OP = 'DELETE' THEN
+#                 IF OLD.tag = v_exc_tag_id THEN
+#                     PERFORM public.sync_slick_to_source_active_for_source(
+#                         OLD.source_ext_id,
+#                         OLD.source_type
+#                     );
+#                 END IF;
+#                 RETURN OLD;
+#             END IF;
+#
+#             IF OLD.tag = v_exc_tag_id THEN
+#                 PERFORM public.sync_slick_to_source_active_for_source(
+#                     OLD.source_ext_id,
+#                     OLD.source_type
+#                 );
+#             END IF;
+#
+#             IF NEW.tag = v_exc_tag_id THEN
+#                 PERFORM public.sync_slick_to_source_active_for_source(
+#                     NEW.source_ext_id,
+#                     NEW.source_type
+#                 );
+#             END IF;
+#
+#             RETURN NEW;
+#         END;
+#         $function$
+
+# FUNCTION sync_slick_to_source_active_for_source(text,bigint)
+# CREATE OR REPLACE FUNCTION public.sync_slick_to_source_active_for_source(p_source_ext_id text, p_source_type bigint)
+#  RETURNS void
+#  LANGUAGE plpgsql
+# AS $function$
+#         DECLARE
+#             v_should_be_active boolean;
+#         BEGIN
+#             IF p_source_ext_id IS NULL OR p_source_type IS NULL THEN
+#                 RETURN;
+#             END IF;
+#
+#             v_should_be_active := NOT public.source_has_exc_tag(
+#                 p_source_ext_id,
+#                 p_source_type
+#             );
+#
+#             UPDATE slick_to_source sts
+#             SET active = v_should_be_active
+#             FROM source s
+#             WHERE s.ext_id = p_source_ext_id
+#               AND s.type = p_source_type
+#               AND sts.source = s.id
+#               AND sts.active IS DISTINCT FROM v_should_be_active;
+#         END;
+#         $function$
+
+# TRIGGER slick_before_trigger ON slick
+# CREATE TRIGGER slick_before_trigger BEFORE INSERT ON public.slick FOR EACH ROW EXECUTE FUNCTION slick_before_trigger_func()
+
+# TRIGGER slick_to_source_apply_exc_state ON slick_to_source
+# CREATE TRIGGER slick_to_source_apply_exc_state BEFORE INSERT OR UPDATE OF source, active ON public.slick_to_source FOR EACH ROW EXECUTE FUNCTION apply_exc_state_to_slick_to_source()
+
+# TRIGGER source_to_tag_sync_exc_state_delete ON source_to_tag
+# CREATE TRIGGER source_to_tag_sync_exc_state_delete AFTER DELETE ON public.source_to_tag FOR EACH ROW EXECUTE FUNCTION sync_exc_tag_to_slick_to_source()
+
+# TRIGGER source_to_tag_sync_exc_state_write ON source_to_tag
+# CREATE TRIGGER source_to_tag_sync_exc_state_write AFTER INSERT OR UPDATE OF source_ext_id, source_type, tag ON public.source_to_tag FOR EACH ROW EXECUTE FUNCTION sync_exc_tag_to_slick_to_source()
+
+# VIEW repeat_source
+#  WITH not_oil_clses AS (
+#          SELECT get_slick_subclses.id
+#            FROM get_slick_subclses((1)::bigint) get_slick_subclses(id, short_name, long_name, supercls, description)
+#         ), agg AS (
+#          SELECT s.id AS source_id,
+#             count(DISTINCT sl.orchestrator_run) AS occurrence_count,
+#             (sum(sl.area) / (1000000)::double precision) AS total_area
+#            FROM ((((slick_to_source sts
+#              JOIN source s ON ((s.id = sts.source)))
+#              JOIN slick sl ON ((sl.id = sts.slick)))
+#              LEFT JOIN source_to_tag stt ON (((stt.source_ext_id = s.ext_id) AND (stt.source_type = s.type))))
+#              LEFT JOIN hitl_slick hs ON ((hs.slick = sl.id)))
+#           WHERE (true AND sl.active AND (NOT (sl.cls IN ( SELECT not_oil_clses.id
+#                    FROM not_oil_clses))) AND ((hs.cls IS NULL) OR (NOT (hs.cls IN ( SELECT not_oil_clses.id
+#                    FROM not_oil_clses)))) AND ((stt.tag IS NULL) OR (stt.tag <> 12)) AND sts.active AND (sts.hitl_verification IS NOT FALSE) AND (((s.type = 2) AND (sts.rank = 1)) OR ((s.type = 1) AND (sts.hitl_verification OR (sts.collated_score > (0)::double precision)) AND ((stt.tag IS NULL) OR (stt.tag <> ALL (ARRAY[5, 6, 7]))))))
+#           GROUP BY s.id, s.ext_id, s.type
+#         )
+#  SELECT source_id,
+#     occurrence_count,
+#     total_area,
+#     row_number() OVER (ORDER BY occurrence_count DESC, total_area DESC) AS global_rank
+#    FROM agg
+#   ORDER BY occurrence_count DESC, total_area DESC;
+
+# VIEW slick_plus
+#  WITH not_oil_clses AS (
+#          SELECT get_slick_subclses.id
+#            FROM get_slick_subclses((1)::bigint) get_slick_subclses(id, short_name, long_name, supercls, description)
+#         ), base AS (
+#          SELECT slick.id,
+#             slick.slick_timestamp,
+#             (slick.geometry)::geometry AS geometry,
+#             slick.machine_confidence,
+#             slick.geometric_slick_potential AS slick_confidence,
+#             slick.length,
+#             slick.area,
+#             slick.perimeter,
+#             slick.centroid,
+#             slick.polsby_popper,
+#             slick.fill_factor,
+#             slick.centerlines,
+#             slick.aspect_ratio_factor,
+#             slick.cls,
+#             slick.orchestrator_run,
+#             (((slick.length ^ (2)::double precision) / slick.area) / slick.polsby_popper) AS linearity
+#            FROM slick
+#           WHERE (slick.active AND (NOT (slick.cls IN ( SELECT not_oil_clses.id
+#                    FROM not_oil_clses))))
+#         )
+#  SELECT base.id,
+#     base.slick_timestamp,
+#     base.geometry,
+#     base.machine_confidence,
+#     base.slick_confidence,
+#     base.length,
+#     base.area,
+#     base.perimeter,
+#     base.centroid,
+#     base.polsby_popper,
+#     base.fill_factor,
+#     base.centerlines,
+#     base.aspect_ratio_factor,
+#     base.cls,
+#     base.orchestrator_run,
+#     base.linearity,
+#     sentinel1_grd.scene_id AS s1_scene_id,
+#     sentinel1_grd.geometry AS s1_geometry,
+#     hs.cls AS hitl_cls,
+#     cls.long_name AS hitl_cls_name,
+#     aois.aoi_type_1_ids,
+#     aois.aoi_type_2_ids,
+#     aois.aoi_type_3_ids,
+#     srcs.source_type_1_ids,
+#     srcs.source_type_2_ids,
+#     srcs.source_type_3_ids,
+#     srcs.max_source_collated_score,
+#     ((('https://cerulean.skytruth.org/slicks/'::text || base.id) || '?ref=api&slick_id='::text) || base.id) AS slick_url
+#    FROM ((((((base
+#      JOIN orchestrator_run ON ((orchestrator_run.id = base.orchestrator_run)))
+#      JOIN sentinel1_grd ON ((sentinel1_grd.id = orchestrator_run.sentinel1_grd)))
+#      LEFT JOIN LATERAL ( SELECT hs_1.cls
+#            FROM hitl_slick hs_1
+#           WHERE (hs_1.slick = base.id)
+#           ORDER BY hs_1.update_time DESC
+#          LIMIT 1) hs ON (true))
+#      LEFT JOIN cls ON ((cls.id = hs.cls)))
+#      LEFT JOIN LATERAL ( SELECT array_agg(aoi.id) FILTER (WHERE (aoi.type = 1)) AS aoi_type_1_ids,
+#             array_agg(aoi.id) FILTER (WHERE (aoi.type = 2)) AS aoi_type_2_ids,
+#             array_agg(aoi.id) FILTER (WHERE (aoi.type = 3)) AS aoi_type_3_ids
+#            FROM (slick_to_aoi sta
+#              JOIN aoi ON ((aoi.id = sta.aoi)))
+#           WHERE (sta.slick = base.id)) aois ON (true))
+#      LEFT JOIN LATERAL ( SELECT array_agg(src.ext_id) FILTER (WHERE (src.type = 1)) AS source_type_1_ids,
+#             array_agg(src.ext_id) FILTER (WHERE (src.type = 2)) AS source_type_2_ids,
+#             array_agg(src.ext_id) FILTER (WHERE (src.type = 3)) AS source_type_3_ids,
+#             max(sts.collated_score) AS max_source_collated_score
+#            FROM (slick_to_source sts
+#              JOIN source src ON ((src.id = sts.source)))
+#           WHERE ((sts.slick = base.id) AND (sts.active = true))) srcs ON (true))
+#   WHERE ((hs.cls IS NULL) OR (NOT (hs.cls IN ( SELECT not_oil_clses.id
+#            FROM not_oil_clses))));
+
+# VIEW source_plus
+#  SELECT sk.geometry,
+#     sts.slick AS slick_id,
+#     sk.machine_confidence AS slick_confidence,
+#     s.id AS source_id,
+#     s.ext_id AS mmsi_or_structure_id,
+#     st.short_name AS source_type,
+#     sts.collated_score AS source_collated_score,
+#     sts.rank AS source_rank,
+#     sts.create_time,
+#     sts.git_hash AS git_tag,
+#     ((('https://cerulean.skytruth.org/slicks/'::text || (sk.id)::text) || '?ref=api&slick_id='::text) || sk.id) AS slick_url,
+#         CASE
+#             WHEN (s.type = 1) THEN (('https://cerulean.skytruth.org/sources/'::text || s.ext_id) || '?ref=api'::text)
+#             WHEN (s.type = 2) THEN ((('https://cerulean.skytruth.org/?ref=api&source_score=0_Infinity&'::text || st.ext_id_name) || '='::text) || s.ext_id)
+#             ELSE NULL::text
+#         END AS source_url
+#    FROM (((slick_to_source sts
+#      JOIN source s ON ((sts.source = s.id)))
+#      JOIN slick sk ON (((sts.slick = sk.id) AND (sk.active = true))))
+#      JOIN source_type st ON ((st.id = s.type)))
+#   WHERE (sts.active = true)
+#   ORDER BY sts.slick DESC, sts.rank;

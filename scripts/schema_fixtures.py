@@ -2,18 +2,16 @@
 
 import httpx
 
+AOI_URL = "https://storage.googleapis.com/ceruleanml/aux_datasets/"
 DATASETS = {
-    "EEZ_and_HighSeas_20230410_split.geojson",
-    "World_Seas_IHO_v3.deleteholes.simplify.repair3.caspian.geojson",
-    "mpa_all_deleteholes_simplify_repair1.geojson",
+    AOI_URL + "EEZ_and_HighSeas_20230410_split.geojson",
+    AOI_URL + "World_Seas_IHO_v3.deleteholes.simplify.repair3.caspian.geojson",
+    AOI_URL + "mpa_all_deleteholes_simplify_repair1.geojson",
 }
 
 
 def aoi_fixture(url):
-    filename = url.removeprefix(
-        "https://storage.googleapis.com/ceruleanml/aux_datasets/"
-    )
-    if filename not in DATASETS:
+    if url not in DATASETS:
         raise ValueError(f"No local migration fixture for {url}")
     geojson = """{"type":"FeatureCollection","features":[{"type":"Feature",
       "properties":{"GEONAME":"Test","MRGID":123,"SOVEREIGN1":"Testland","SOVEREIGN2":null,
