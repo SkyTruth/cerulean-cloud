@@ -19,6 +19,13 @@ DO $$ BEGIN
     IF to_regclass('public.asa_backfill_receipt_20261120_pre2023') IS NOT NULL THEN
         GRANT SELECT ON public.asa_backfill_receipt_20261120_pre2023 TO cerulean_snapshot_reader;
     END IF;
+    IF to_regnamespace('api') IS NOT NULL THEN
+        GRANT USAGE ON SCHEMA api, api_private TO cerulean_snapshot_reader;
+        -- pg_dump locks the table for schema review. Revision rows stay on PROD.
+        IF to_regclass('api_private.detection_version') IS NOT NULL THEN
+            GRANT SELECT ON api_private.detection_version TO cerulean_snapshot_reader;
+        END IF;
+    END IF;
 END $$;
 
 -- pg_dump --schema-only takes ACCESS SHARE locks even on empty/excluded data.

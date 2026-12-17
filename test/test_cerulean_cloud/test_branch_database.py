@@ -135,6 +135,8 @@ def history(database, postgresql, tmp_path, monkeypatch, request):
             CREATE ROLE cerulean_test_branch LOGIN;
             CREATE ROLE "cerulean-cloud-test-database" LOGIN;
         """)
+    if getattr(request, "param", None) == "v2":
+        command.upgrade(Config("alembic.ini"), "ca73c419f852")
     if getattr(request, "param", None) == "prod":
         postgresql.execute("""
             DROP TABLE source_natural;
@@ -222,7 +224,7 @@ def published_sample(postgresql, history, tmp_path, monkeypatch):
     with snapshot.scratch_database() as scratch:
         with psycopg.connect(**scratch) as db:
             assert db.execute("SHOW listen_addresses").fetchone() == ("",)
-        with pytest.raises(ValueError, match="Review public DDL"):
+        with pytest.raises(ValueError, match="Review application DDL"):
             snapshot.build(reader, scratch, schema, "wrong")
         counts = snapshot.build(reader, scratch, schema, approved)
         with psycopg.connect(**scratch) as db:
@@ -308,10 +310,29 @@ def test_isolation(database, postgresql, published_sample):
     admin.execute(f'DROP DATABASE "{NEXT}"')
 
 
+@pytest.mark.parametrize("history", ["v2"], indirect=True)
+def test_snapshot_reviews_api_ddl(postgresql, history):
+    reader, schema, _ = history
+    for namespace in ("api", "api_private"):
+        before = {
+            skip: snapshot.ddl_digest(schema, skip_indexes=skip)
+            for skip in (False, True)
+        }
+        postgresql.execute(f"CREATE VIEW {namespace}.unreviewed AS SELECT 1 AS id")
+        snapshot.dump(reader, schema, "--schema-only")
+        for skip, digest in before.items():
+            assert snapshot.ddl_digest(schema, skip_indexes=skip) != digest
+
+
+@pytest.mark.parametrize("history", ["legacy", "v2"], indirect=True)
 def test_disposable_schema_permissions(
     database, postgresql, published_sample, monkeypatch
 ):
-    archive, _, _ = published_sample
+    archive, counts, _ = published_sample
+    if counts["revision"] == "ca73c419f852":
+        assert postgresql.execute(
+            "SELECT 1 FROM api_private.detection_version"
+        ).fetchone()
     # Exercise the actual branch revisions instead of the fixture's synthetic migration.
     monkeypatch.chdir(Path(__file__).resolve().parents[2])
     deploy.isolate(postgresql, database, "123_1", "x" * 32, archive)
@@ -326,6 +347,13 @@ def test_disposable_schema_permissions(
         )
         db.execute("SELECT * FROM api.source_associations LIMIT 1")
         db.execute("SELECT * FROM api.scene_inventory LIMIT 1")
+        # Restoring a migrated database must preserve its DDL, but start a
+        # fresh revision history after the sanitized rows have been loaded.
+        assert not db.execute("SELECT 1 FROM api_private.detection_version").fetchone()
+        db.execute("UPDATE public.slick SET active=true WHERE id=1")
+        assert db.execute(
+            "SELECT revision FROM api.raw_detections WHERE id=1"
+        ).fetchone() == (1,)
         assert not db.execute(
             "SELECT has_database_privilege(current_database(), 'CREATE')"
         ).fetchone()[0]
@@ -346,24 +374,28 @@ def test_disposable_schema_permissions(
         """).fetchone() == (True, False, False, False, False, False)
     postgresql.execute(f'DROP DATABASE "{LIVE}"')
 
-    # Simulate a failed migration with a connection delaying database cleanup.
+    # The candidate may outlive a failed restore or migration if cleanup is delayed.
     def can_create():
         return postgresql.execute(
             "SELECT has_database_privilege(%s, %s, 'CREATE')",
             (deploy.BRANCH_ROLE, NEXT),
         ).fetchone()[0]
 
-    def fail_migration(*args, **kwargs):
+    def fail(*args, **kwargs):
         assert can_create()
-        raise RuntimeError("migration failed")
+        raise RuntimeError("provisioning failed")
 
-    with monkeypatch.context() as patch:
-        patch.setattr(deploy, "subprocess", Mock(run=fail_migration))
-        patch.setattr(cutover, "discard_candidate", Mock())
-        with pytest.raises(RuntimeError, match="migration failed"):
-            deploy.isolate(postgresql, database, "123_1", "x" * 32, archive)
-        assert not can_create()
-    cutover.discard_candidate(postgresql)
+    for stage in ("restore", "migration"):
+        with monkeypatch.context() as patch:
+            patch.setattr(cutover, "discard_candidate", Mock())
+            if stage == "restore":
+                patch.setattr(snapshot, "restore", fail)
+            else:
+                patch.setattr(deploy, "subprocess", Mock(run=fail))
+            with pytest.raises(RuntimeError, match="provisioning failed"):
+                deploy.isolate(postgresql, database, "123_1", "x" * 32, archive)
+            assert not can_create()
+        cutover.discard_candidate(postgresql)
 
 
 @pytest.mark.parametrize("history", ["prod"], indirect=True)
@@ -804,7 +836,7 @@ def test_console_restore(
         )
         snapshot.restore(source, archive)
 
-        # Use the same public-schema review process as the workflow.
+        # Use the same schema review process as the workflow.
         def approve_schema(db):
             schema = tmp_path / "approved.dump"
             snapshot.dump(db, schema, "--schema-only")
@@ -900,7 +932,9 @@ def test_console_restore(
                 approve_schema(copy)
                 with psycopg.connect(**copy) as conn:
                     conn.execute("ALTER TABLE slick ADD COLUMN unexpected_text text")
-                with pytest.raises(restore.Blocked, match="Unexpected public schema"):
+                with pytest.raises(
+                    restore.Blocked, match="Unexpected application schema"
+                ):
                     restore.main("refresh")
                 with psycopg.connect(**copy) as conn:
                     conn.execute("ALTER TABLE slick DROP COLUMN unexpected_text")

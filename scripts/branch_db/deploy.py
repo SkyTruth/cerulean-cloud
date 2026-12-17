@@ -38,7 +38,7 @@ def restore_scene_urls(conn, endpoint):
     ).rowcount
 
 
-def upgrade(db, expected, *, test_admin=None):
+def upgrade(db, expected):
     from alembic.script import ScriptDirectory
 
     if db["user"] != BRANCH_ROLE:
@@ -52,28 +52,11 @@ def upgrade(db, expected, *, test_admin=None):
     if not head or expected["revision"] not in revisions:
         raise ValueError("Unknown snapshot revision or ambiguous Alembic head")
     url = "postgresql://{user}@{host}:{port}/{dbname}".format(**db)
-    # Creating a schema needs CREATE on the database. The shared runtime login
-    # only needs that privilege on this new TEST database while Alembic runs.
-    if test_admin is not None:
-        target = sql.Identifier(db["dbname"])
-        test_admin.execute(
-            sql.SQL("GRANT CREATE ON DATABASE {} TO cerulean_test_branch").format(
-                target
-            )
-        )
-    try:
-        subprocess.run(
-            [sys.executable, "-m", "alembic", "upgrade", "head"],
-            check=True,
-            env=dict(os.environ, DB_URL=url, PGPASSWORD=db["password"]),
-        )
-    finally:
-        if test_admin is not None:
-            test_admin.execute(
-                sql.SQL(
-                    "REVOKE CREATE ON DATABASE {} FROM cerulean_test_branch"
-                ).format(target)
-            )
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        check=True,
+        env=dict(os.environ, DB_URL=url, PGPASSWORD=db["password"]),
+    )
     endpoint = pulumi("stack", "output", "titiler_sentinel_url")
     with connect(**db) as conn, conn.cursor() as cur:
         if snapshot.revision(cur) != head:
@@ -131,12 +114,24 @@ def isolate(conn, admin, route, password, archive):
                 ALTER DEFAULT PRIVILEGES GRANT SELECT ON SEQUENCES TO {0}
                 """).format(reader)
             )
-        restoring = time.monotonic()
-        snapshot.restore(db, archive)
-        elapsed = time.monotonic() - restoring
-        print(f"Restored {archive.stat().st_size} bytes in {elapsed:.2f}s", counts)
-        snapshot.measure(db)
-        head = upgrade(db, counts, test_admin=conn)
+        # Either restore or Alembic creates the API schemas, depending on the
+        # snapshot revision. Limit CREATE to this unpublished candidate.
+        conn.execute(
+            sql.SQL("GRANT CREATE ON DATABASE {} TO cerulean_test_branch").format(db_id)
+        )
+        try:
+            restoring = time.monotonic()
+            snapshot.restore(db, archive)
+            elapsed = time.monotonic() - restoring
+            print(f"Restored {archive.stat().st_size} bytes in {elapsed:.2f}s", counts)
+            snapshot.measure(db)
+            head = upgrade(db, counts)
+        finally:
+            conn.execute(
+                sql.SQL(
+                    "REVOKE CREATE ON DATABASE {} FROM cerulean_test_branch"
+                ).format(db_id)
+            )
         conn.execute(sql.SQL("ALTER DATABASE {} ALLOW_CONNECTIONS false").format(db_id))
     except Exception:
         cutover.discard_candidate(conn)
@@ -214,7 +209,7 @@ def promote(conn, admin, archive):
 
 def run(action, work):
     env = os.environ
-    archive, schema = work / "sample.dump", work / "public.schema"
+    archive, schema = work / "sample.dump", work / "application.schema"
     if action == "snapshot":
         if env.get("GITHUB_ACTIONS") or not sys.stdin.isatty():
             raise SystemExit("Build snapshots privately from a maintainer terminal")

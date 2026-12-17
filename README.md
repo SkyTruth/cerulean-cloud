@@ -343,17 +343,22 @@ on PATH and local Google credentials. Keep PROD credentials out of GitHub. Use a
 to accounts and sessions. Disable the login after use, including on failure.
 
 1. Start the Cloud SQL Auth Proxy for the verified PROD instance on `127.0.0.1:5433`.
-   On first use and after schema changes, privately review the schema for embedded secrets,
-   executable SQL and defaults, and review [which fields leave PROD](scripts/branch_db/sample.py).
+   On first use and after schema changes, privately review the application schemas for
+   embedded secrets, executable SQL and defaults, and review [which fields leave PROD](scripts/branch_db/sample.py).
+   After v2 lands on PROD, reapply the reader grants and approve a fresh digest.
+   Include `api` and `api_private` so public triggers can resolve their function.
+   TEST starts with an empty detection revision table.
 
    ```sh
    umask 077
    review="$(mktemp -d)"
    pg_dump -h 127.0.0.1 -p 5433 -U cerulean_snapshot_reader -d cerulean-cloud-prod20240903-database \
-     -Fc -n public --schema-only --no-comments --no-acl --no-security-labels --no-publications --no-subscriptions -f "$review/public.dump"
-   pg_restore -n public --no-owner --no-acl --no-tablespaces --schema-only -f "$review/public.sql" "$review/public.dump"
-   less "$review/public.sql"
-   python -c 'import sys; from scripts.branch_db.snapshot import ddl_digest; print(ddl_digest(sys.argv[1]))' "$review/public.dump"
+     -Fc -n public -n api -n api_private --schema-only --no-comments --no-acl --no-security-labels \
+     --no-publications --no-subscriptions -f "$review/application.dump"
+   pg_restore -n public -n api -n api_private --no-owner --no-acl --no-tablespaces --schema-only \
+     -f "$review/application.sql" "$review/application.dump"
+   less "$review/application.sql"
+   python -c 'import sys; from scripts.branch_db.snapshot import ddl_digest; print(ddl_digest(sys.argv[1]))' "$review/application.dump"
    ```
 
 2. Set `APPROVED_SCHEMA_SHA256` locally to the reviewed digest. Run the publisher and enter
@@ -383,7 +388,7 @@ wait for **Waiting for Console restore** and restore that backup to the printed 
 instance in Console. The job waits up to two hours for a successful restore and matching
 audit records. A restore outside the waiting job starts nothing.
 
-The job repairs copied logins, verifies the public schema and runs
+The job repairs copied logins, verifies the application schemas and runs
 [the sanitizer](scripts/branch_db/sanitize_staging.sql). Cleanup, scene URL replacement
 and a receipt commit together. After checking the receipt, data and URLs, the job renames
 the database and sets the STAGING password together. An imagery outage cannot block it.
@@ -438,6 +443,12 @@ If you want to look at common operations with `alembic` make sure to check out t
 - And much more!
 
 During the deployment process with GitHub Actions, migrations will be automatically run when new revisions are included in the branch/commit.
+
+**API v2 ships before shared-datasets.** The seven collections through `ca73c419f852`
+use the existing schema. A later shared-datasets migration must preserve the public
+`sea_ice_date` field and update both `api.raw_detections` and the revision trigger
+on `orchestrator_run` before dropping the original column. Test that upgrade from a
+populated v2 database. Public area lookup can ship independently of shared-datasets.
 
 ## Authentication
 
