@@ -6,3 +6,24 @@ repos:
         args: ["--fix"]
         language_version: python
       - id: ruff-format
+  - repo: local
+    hooks:
+      - id: cerulean-schema
+        name: Regenerate the Cerulean schema for staged revisions
+        # pre-commit's filename list omits deletions and the old side of renames.
+        always_run: true
+        entry: sh -ec
+        args:
+          - |
+            revisions=$(git diff --cached --name-only --no-renames -- alembic/versions/)
+            [ -n "$revisions" ] || exit 0
+
+            # Alembic also imports untracked Python files, even Git-ignored ones.
+            untracked=$(git ls-files --others -- 'alembic/versions/*.py')
+            if [ -n "$untracked" ]; then
+              printf 'Stage these revisions or move them out of alembic/versions/ before committing:\n%s\n' "$untracked" >&2
+              exit 1
+            fi
+            exec python scripts/generate_schema.py --pre-commit
+        language: system
+        pass_filenames: false

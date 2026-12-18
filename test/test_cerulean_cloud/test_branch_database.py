@@ -12,6 +12,7 @@ from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 
+from scripts.schema_fixtures import aoi_fixture
 from cerulean_cloud.db_route import DATABASE_COMMENT, check_test_route
 from scripts.branch_db import cutover, deploy, restore, snapshot
 from stack.branch_database import BACKUP, LIVE, NEXT
@@ -33,14 +34,7 @@ def database(postgresql, monkeypatch):
     monkeypatch.setenv(
         "DB_URL", "postgresql://{user}@{host}:{port}/{dbname}".format(**db)
     )
-    geojson = """{"type":"FeatureCollection","features":[{"type":"Feature",
-      "properties":{"GEONAME":"Test","MRGID":123,"SOVEREIGN1":"Testland","SOVEREIGN2":null,
-        "NAME":"Test","WDPAID":1,"DESIG":"test","DESIG_TYPE":"test","STATUS_YR":2020,
-        "MANG_AUTH":"test","PARENT_ISO":"TST"},
-      "geometry":{"type":"Polygon","coordinates":[[[-1,-1],[-1,1],[1,1],[1,-1],[-1,-1]]]}}]}"""
-    monkeypatch.setattr(
-        httpx, "get", Mock(return_value=httpx.Response(200, text=geojson))
-    )
+    monkeypatch.setattr(httpx, "get", aoi_fixture)
     return db
 
 
