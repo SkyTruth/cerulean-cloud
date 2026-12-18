@@ -37,7 +37,7 @@ async function check(browser) {
     const headers = { "Access-Control-Allow-Origin": "*", "Access-Control-Expose-Headers": "Link" }
     const json = replies.shift() ?? collection([])
     if (json === nextPage) headers.Link = '<?cursor=42>; rel="next"'
-    return route.fulfill({ headers, status: json.detail ? 404 : 200, json })
+    return route.fulfill({ headers, status: json.status ?? (json.detail ? 404 : 200), json })
   })
   await page.route("https://explorer.test/**", (route) => {
     const v2 = html.replace(/<!-- BEGIN ARCHIVABLE V1 -->[\s\S]*?<!-- END ARCHIVABLE V1 -->/, "")
@@ -94,6 +94,7 @@ async function check(browser) {
     if (key === "raw" || key === "screen") replies.push(one({ is_curated: false, exclusion_reason: "inactive" }))
     if (key === "count" || key === "size") replies.push(collection([slicks[0]], 17))
     if (key === "size") replies.push(collection([slicks[0]], 4))
+    if (key === "observations") replies.push({ ...nextPage }, collection([slicks[1]]))
     if (key === "export") replies.push(nextPage, collection([slicks[1]]))
     if (key === "membership" || key === "areaCoverage")
       replies.push(one({ aoi_id: 42 }), collection([slicks[0]]))
@@ -120,9 +121,11 @@ async function check(browser) {
     }
     if (key === "count") assert.deepEqual(output, { total: 17, received: 1 })
     if (key === "screen") assert.equal(output.features[0].properties.exclusion_reason, "inactive")
-    if (key === "export") {
+    if (key === "export" || key === "observations") {
       assert.deepEqual(output.features.map(f => f.id), [42, 43])
-      assert.equal(requests[start + 1].searchParams.get("cursor"), "42")
+      const next = requests[start + 1].searchParams
+      if (key === "observations") assert.equal(next.get("offset"), "1")
+      else assert.equal(next.get("cursor"), "42")
     }
     await ui(lab, "views").selectOption("Requests")
     for (const text of await lab.locator(".request code").allTextContents()) {
@@ -497,16 +500,22 @@ console.log(data)`))
   await waitForRun(inventory, "ready")
   await ui(inventory, "send").click()
   await waitForRun(inventory, "error")
-  await choose("inventory", {
-    type: "FeatureCollection",
-    features: [
-      {
-        type: "Feature",
-        geometry: region,
-        properties: { scene_id: "empty_scene", start_time: "2025-05-04T00:00:00Z" },
-      },
-    ],
-  })
+  const scene = {
+    type: "Feature", geometry: region,
+    properties: { scene_id: "empty_scene", start_time: "2025-05-04T00:00:00Z" },
+  }
+  for (const partial of [
+    { links: nextPage.links }, { links: [{ rel: "prev" }] },
+    { links: [{ rel: "self", href: "?cursor=42" }] },
+    { numberMatched: 2 }, { numberReturned: 2 },
+  ]) {
+    await choose("inventory", { ...collection([scene]), ...partial })
+    await waitForRun(inventory, "ready")
+    await ui(inventory, "send").click()
+    await waitForRun(inventory, "error")
+    assert.match(await ui(inventory, "fileStatus").innerText(), /Incomplete scene inventory/)
+  }
+  await choose("inventory", { type: "FeatureCollection", features: [scene] })
   await waitForRun(inventory, "ready")
   await ui(inventory, "send").click()
   await waitForRun(inventory)
@@ -645,10 +654,11 @@ console.log(data)`))
   assert((await page.innerText("#snippet")).includes(testOrigin))
   assert.equal(requests[0].href, await ui(quick, "url").textContent())
   await editor.fill(withParam(live, "scne_id: 42"))
+  replies.push({ status: 422, detail: "Unknown parameter scne_id for api.curated_slicks." })
   await ui(quick, "send").click()
   await waitForRun(quick, "error")
-  assert.match(await quick.getByRole("alert").innerText(), /Unknown parameter.*scne_id/)
-  assert.equal(requests.length, 1)
+  assert.match(await quick.getByRole("alert").innerText(), /422.*Unknown parameter.*scne_id/)
+  assert.equal(requests.pop().searchParams.get("scne_id"), "42")
   await editor.fill(live.replace("-slick_timestamp,-id", "bad_field"))
   replies.push({ detail: "Invalid column bad_field" })
   await ui(quick, "send").click()

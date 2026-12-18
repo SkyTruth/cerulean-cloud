@@ -123,6 +123,7 @@ cerulean_get api.source_type_catalog/items types.geojson --data-urlencode f=geoj
 
 ## Query rules
 
+- V2 `/items` searches return HTTP 422 for unknown or repeated query parameters. Use each filter once and match the collection’s field names exactly. Attribution keys (`utm_*` and `tag`) are exempt.
 - Scope by time, bbox or IDs. `bbox=west,south,east,north` uses WGS84 degrees and selects intersections without clipping. Split antimeridian crossings into two boxes and deduplicate IDs. For a polygon use a closed ring in CQL2, such as `S_INTERSECTS(geometry, POLYGON((14 36, 15 36, 15 37, 14 37, 14 36)))`.
 - `datetime` defaults to image time. For [refreshes](#refreshes), add `datetime-column=updated_at`. Use full UTC timestamps. Include the start and exclude the end. For a whole day, end at the following midnight. Use `sortby=-slick_timestamp,-id` for newest first.
 - `filter` accepts CQL2 comparisons, `IN`, `AND` and `OR`. For positive matches use `source_score > 0`. Keep verified-only pairs distinct. Older deployments can return the same rows for `IS NOT NULL` as for `IS NULL`. Until you verify the deployment, check nulls locally on a complete, scoped result.

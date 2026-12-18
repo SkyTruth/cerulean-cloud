@@ -154,25 +154,28 @@ def _collection_filter(
 
 app.dependency_overrides[filter_query] = _collection_filter
 
+# TiPG ignores unknown query keys. Only accept item controls, collection
+# properties and attribution so a requested filter cannot silently disappear.
+_AREA_FILTERS = {
+    "q": ("api.area_catalog",),
+    "area_type": ("api.area_catalog", "api.area_associations"),
+    "area_id": ("api.curated_slicks", "api.area_associations"),
+}
+_ITEM_CONTROLS = frozenset(
+    "f ids datetime bbox properties filter filter-lang geom-column datetime-column "
+    "limit offset bbox-only simplify sortby count cursor".split()
+).union(_AREA_FILTERS)
+
 
 async def _collection_access(request: Request):
     """Apply v2 connection settings to collections, tiles and single items."""
     if not request.path_params.get("collectionId", "").startswith("api."):
         yield
         return
-    # TiPG silently ignores unknown parameters, falling back to acquisition time.
     params = request.query_params
-    for key in params:
-        canonical = key.lower().replace("-", "_")
-        if canonical in {"q", "area_id", "area_type"} and (
-            key != canonical or request.scope["route"].name != "items"
-        ):
-            raise HTTPException(422, f"Use {canonical} on an /items search.")
-    if any(
-        key.lower().replace("_", "-") in {"updated-since", "datetime-column"}
-        for key in params
-        if key != "datetime-column"
-    ) or (params.get("datetime-column") == "updated_at" and not params.get("datetime")):
+    if request.scope["route"].name != "items" and params.keys() & _AREA_FILTERS.keys():
+        raise HTTPException(422, "Use area filters on an /items search.")
+    if params.get("datetime-column") == "updated_at" and not params.get("datetime"):
         raise HTTPException(
             422, "Use datetime-column=updated_at with datetime=start/end."
         )
@@ -238,25 +241,27 @@ class _PagedCollection(PgCollection):
         )
         return clauses.Where(V("id") == Func("ANY", Func("ARRAY", ids)))
 
-    async def _filter_areas(self, request: Request):
+    async def _prepare_filters(self, request: Request):
         params = request.query_params
+        supported = _ITEM_CONTROLS.union(p.name for p in self.properties)
+        for key in params:
+            if key == "tag" or key.startswith("utm_"):
+                continue
+            if key not in supported:
+                raise HTTPException(422, f"Unknown parameter {key} for {self.id}.")
+            if len(params.getlist(key)) != 1:
+                raise HTTPException(422, f"Use {key} only once.")
+            if key in _AREA_FILTERS:
+                collections = _AREA_FILTERS[key]
+                if self.id not in collections or not params[key].strip():
+                    raise HTTPException(
+                        422, f"Use one {key} value on {' or '.join(collections)}."
+                    )
+
         if self.id == "api.area_catalog" and "identifiers" in params:
             raise HTTPException(422, "Use q to search for a provider ID.")
         if "bbox" in params and self.id.startswith("api.area_"):
             raise HTTPException(422, "Use bbox with area_id on api.curated_slicks.")
-        for key, collections in (
-            ("q", ("api.area_catalog",)),
-            ("area_type", ("api.area_catalog", "api.area_associations")),
-            ("area_id", ("api.curated_slicks", "api.area_associations")),
-        ):
-            if key in params and (
-                self.id not in collections
-                or len(params.getlist(key)) != 1
-                or not params[key].strip()
-            ):
-                raise HTTPException(
-                    422, f"Use one {key} value on {' or '.join(collections)}."
-                )
         if "area_type" in params:
             async with request.app.state.pool.acquire() as conn:
                 if not await conn.fetchval(
@@ -323,7 +328,7 @@ class _PagedCollection(PgCollection):
                 )
             if not kwargs["sortby"]:
                 kwargs["sortby"] = "slick_id,area_id"
-        await self._filter_areas(request)
+        await self._prepare_filters(request)
         count = params.get("count", "none")
         if not 1 <= limit <= features_settings.max_features_per_query:
             raise HTTPException(422, "Use a positive page size within the limit.")

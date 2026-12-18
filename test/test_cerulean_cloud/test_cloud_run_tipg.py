@@ -108,7 +108,7 @@ async def test_curated_collections(postgresql, monkeypatch):
         ),
     )
     config = Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))
-    command.upgrade(config, "ae31b7c92f04")
+    command.upgrade(config, "9c73b5c1d2e4")
     with postgresql.cursor() as cur:
         cur.execute("""
             INSERT INTO trigger (trigger_logs, trigger_type) VALUES ('', 'test');
@@ -155,19 +155,13 @@ async def test_curated_collections(postgresql, monkeypatch):
                          (15,1,5,true,0,NULL), (16,2,1,true,0,NULL),
                          (17,3,1,false,1,NULL), (18,3,4,true,1,false),
                          (19,6,1,true,1,true)) v;
-            CREATE TABLE previous_curated AS SELECT * FROM api.curated_slicks;
-            CREATE VIEW api.check_access AS SELECT current_user::text AS id,
-                current_setting('transaction_read_only') AS read_only,
-                current_setting('statement_timeout') AS timeout;
         """)
     postgresql.commit()
-    command.upgrade(config, "ca73c419f852")
-    assert not postgresql.execute("""
-        (TABLE api.curated_slicks EXCEPT TABLE previous_curated)
-        UNION ALL (TABLE previous_curated EXCEPT TABLE api.curated_slicks)
-    """).fetchall()
-    postgresql.commit()
+    command.upgrade(config, "bc45a70eb891")
     postgresql.execute("""
+        CREATE VIEW api.check_access AS SELECT current_user::text AS id,
+            current_setting('transaction_read_only') AS read_only,
+            current_setting('statement_timeout') AS timeout;
         INSERT INTO aoi (id, type, name, geometry)
         SELECT n, t.id, label, ST_Multi(ST_MakeEnvelope(0,0,6,6,4326))
         FROM (VALUES (101,'EEZ','French EEZ'), (102,'IHO','Mediterranean Sea'),
@@ -454,10 +448,10 @@ async def test_curated_collections(postgresql, monkeypatch):
     postgresql.rollback()
     postgresql.execute("DROP VIEW api.check_access")
     postgresql.commit()
-    command.downgrade(config, "ae31b7c92f04")
-    assert postgresql.execute("SELECT id FROM api.curated_slicks").fetchall() == [(3,)]
-    postgresql.commit()
     command.downgrade(config, "9c73b5c1d2e4")
+    assert postgresql.execute(
+        "SELECT to_regnamespace('api'), to_regnamespace('api_private')"
+    ).fetchone() == (None, None)
 
 
 async def check_refresh(client, db):
@@ -572,6 +566,9 @@ async def check_areas(client, version="1"):
     for query in (
         "AREA_ID=101",
         "area-id=101",
+        "area_ids=106",
+        "scne_id=42",
+        "slick_id=1",
         "area_id=104",
         "area_id=101,105",
         "area_id=x",
@@ -610,7 +607,8 @@ async def check_pagination(client, handler, monkeypatch):
     assert counted.links["next"]["url"].startswith("http://test/")
     assert httpx.URL(counted.links["next"]["url"]).params["offset"] == "2"
     assert (await client.get(counted.links["next"]["url"])).json()["numberMatched"] == 5
-    assert (await client.get("public.cls/items?limit=1")).json()["numberMatched"] > 1
+    legacy = await client.get("public.cls/items?limit=1&extra=x")
+    assert legacy.json()["numberMatched"] > 1
 
     with monkeypatch.context() as patch:
         patch.setenv("K_SERVICE", "test-tipg")
@@ -663,6 +661,7 @@ async def check_pagination(client, handler, monkeypatch):
             "cursor=9223372036854775808",
             "cursor=1&count=exact",
             "count=estimate",
+            "active=true&active=false",
             "limit=0",
         ):
             assert (await client.get(path + "?" + option)).status_code == 422

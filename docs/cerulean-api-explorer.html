@@ -2697,12 +2697,12 @@
               </div>
             </div>
             <p>
-              Use the <a href="#observations">scene inventory</a> to download full footprints for the
-              same box and period. To measure successfully processed coverage, add
+              Use the <a href="#observations">scene inventory</a> for the same box and period.
+              Wait for all pages to load, then download GeoJSON. To measure successfully processed coverage, add
               <code>processing_status: "succeeded"</code> before downloading. Keep your boundary loaded.
               In the coverage example, select a scene GeoJSON file with unique <code>scene_id</code> and UTC
               <code>start_time</code> properties. Set the same period in both editors. This local
-              example estimates the fraction covered at least once and shows gaps to each period boundary.
+              estimate uses only the footprints in your file. Missing scenes can make coverage look lower.
               Multiple slices of the same pass may represent a single visit. Footprints alone cannot establish
               processing success or usable conditions. Report coverage as unknown without an inventory.
             </p>
@@ -3411,6 +3411,16 @@
         if (file.size > 5000000) throw Error("Use a GeoJSON file under 5 MB or split the area.")
         const data = JSON.parse(await file.text())
         const features = data.type === "FeatureCollection" ? data.features : [data]
+        if (inventory) {
+          const partial = data.links?.some(link => {
+            if (link.rel !== "self") return ["next", "prev", "previous"].includes(link.rel)
+            // The last cursor page can have neither a next nor a previous link.
+            const query = new URL(link.href, location.href).searchParams
+            return query.has("cursor") || Number(query.get("offset")) > 0
+          })
+          if (partial || [data.numberMatched, data.numberReturned].some(n => n != null && n !== features.length))
+            throw Error("Incomplete scene inventory. Download all pages together from the scene inventory example.")
+        }
         if (!features.length) throw Error("The file is empty.")
         const items = features.map((f) => {
           const geometry = f.type === "Feature" ? f.geometry : f
@@ -3611,10 +3621,11 @@ const data = await response.json()`
       example(
         "observations", "Look for satellite images",
         "Find the dates in start_time. Switch to Map to see how much of the coast each image covers.",
-        pageCode("api.scene_inventory", `${area},
+        `${address("api.scene_inventory", `${area},
   sortby: "start_time,id",
-  limit: 100`),
-        "Use the acquisition time to check for missing days. Several images can come from the same satellite pass.",
+  limit: 100`)}
+console.log(await readPages(url))${paging}`,
+        "This example combines every page for download. Several images can come from the same satellite pass.",
         1,
       )
       example(
@@ -3948,7 +3959,8 @@ const features = scenes.features.filter(f => {
   return time >= start && time < end &&
     intersects(f.geometry, boundary)
 })
-console.log(coverage({features}, boundary, period))`,
+console.log({scope: "Uploaded scene footprints within the selected period",
+  ...coverage({features}, boundary, period)})`,
         "A 120 × 120 grid estimates the fraction seen at least once. Check small areas in a mapping tool before publishing.",
         2,
       )
@@ -4179,10 +4191,6 @@ console.log({type:"FeatureCollection", features})${paging}\n\n${sourceText(bound
         if (!Number.isInteger(n) || n < min || n > max)
           throw Error("Expected a whole number from " + min + " to " + max + ".")
       }
-      const requestKeys = new Set([
-        "bbox", "datetime", "datetime-column", "ids", "filter", "sortby", "q", "area_id",
-        "properties", "limit", "offset", "cursor", "count", "bbox-only", "geom-column",
-      ])
       const buttonGroup = (node, index) =>
         Array.from(node.children).forEach((el, i) => {
           el.classList.toggle("on", i === index)
@@ -4447,8 +4455,8 @@ console.log(data)`,
       for (const code of document.querySelectorAll("article code")) {
         const key = code.textContent.split("=")[0]
         if (key.startsWith("api.")) code.dataset.group = "collection"
-        else if (requestKeys.has(key) || ["f", "utm_medium", "utm_source"].includes(key))
-          code.dataset.group = note(key)[0]
+        else if (Object.hasOwn(lineNotes, key) && lineNotes[key][0])
+          code.dataset.group = lineNotes[key][0]
       }
       // Keep the URL byte-for-byte copyable, including parameter order and percent encoding.
       function coloredUrl(url) {
@@ -4628,24 +4636,14 @@ console.log(data)`,
               url.pathname !== "/collections/" + collection + "/items" || !collections.has(collection))
             throw Error("Use a collection URL on the server selected in the header.")
           const params = url.searchParams
-          for (const k of params.keys()) {
-            if (params.getAll(k).length !== 1) throw Error("Repeated parameter “" + k + "”.")
-            if (["utm_medium", "utm_source", "f"].includes(k)) continue
-            if (!/^[a-z][a-z0-9_-]*$/i.test(k) || (collection.startsWith("api.") &&
-                !requestKeys.has(k) && !["filter-lang", "simplify"].includes(k) &&
-                !Object.hasOwn(fields[collection.slice(4)], k)))
-              throw Error("Unknown parameter “" + k + "” for " + collection + ". Check the field reference.")
-          }
+          if (new Set(params.keys()).size !== params.size) throw Error("Use each parameter only once.")
           if (params.get("f") !== "geojson") throw Error('Use f: "geojson" in the editor.')
           if (!["utm_medium", "utm_source"].every(k => /^[\w.-]{1,64}$/.test(params.get(k) || "")))
             throw Error("Include utm_medium and utm_source. Use letters, numbers, dots, dashes or underscores.")
-          if (params.has("bbox") && collection.startsWith("api.area_"))
-            throw Error("Use bbox with area_id on api.curated_slicks.")
-          if (params.has("bbox") && params.get("geom-column")?.toLowerCase() === "none")
+          if (!collection.startsWith("api.") && params.has("bbox") && params.get("geom-column")?.toLowerCase() === "none")
             throw Error("Keep the area filter by replacing geom-column: none with bbox-only: true.")
           if (params.has("limit")) numeric(params.get("limit"), 1, 1000)
           if (params.has("offset")) numeric(params.get("offset"), 0, 1e7)
-          if (params.has("count") && !["none", "exact"].includes(params.get("count"))) throw Error("Use count=none or exact.")
           const entry = {url: url.href, utc: new Date().toISOString(), status: "Sending"}
           run.requests.push(entry)
           if (run.requests.length === 1) {
