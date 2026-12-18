@@ -394,7 +394,6 @@
       .external,
       #find,
       .base,
-      .switch,
       .toolbar,
       .foot,
       .example-head,
@@ -795,29 +794,32 @@
       [data-group="results"] { --accent: light-dark(#934608, #ffc47a) }
       [data-group="tags"] { --accent: light-dark(#69429b, #d0b8ff) }
       :is(code, span, dt, th, b)[data-group]:not(.code-line) { color: var(--accent) }
-      .request-key {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px 20px;
-        font-size: .875rem;
-        line-height: 1.2;
-        font-weight: 500;
-        margin: 0 0 12px;
-      }
-      .request-key span, .group-name {
+      .group-name {
         border-left: 3px solid;
         padding-left: 7px;
       }
-      @container (max-width: 420px) {
-        .request-key { display: grid; grid-template-columns: auto 1fr }
-      }
       .request-url {
         margin-top: 12px;
-        border: 1px solid var(--line);
-        border-radius: 6px;
-        background: var(--soft);
-        font-size: 13px;
+        border: 0;
+        padding: 0;
+        font-size: 0.875rem;
       }
+      .request-url[open] {
+        background: var(--soft);
+        border-radius: 6px;
+        box-shadow: 0 0 0 1px var(--line);
+      }
+      .request-url > summary {
+        color: var(--link);
+        font-weight: 500;
+        padding: 6px 0;
+      }
+      .request-url[open] > summary {
+        padding: 10px 13px;
+        border-bottom: 1px solid var(--line);
+      }
+      .request-url .row:last-child { border-top: 1px solid var(--line) }
+      [data-ui="url"] { flex-basis: 100% }
       .request-url .row {
         padding: 8px 13px;
         gap: 8px;
@@ -883,18 +885,6 @@
       .request-url .related { background: var(--highlight) }
       [data-ui="parts"] .param { color: var(--accent) }
       [data-ui="parts"] i { color: var(--muted); font-style: normal }
-      .request-url button {
-        font-size: 13px;
-        min-height: 32px;
-        color: var(--link);
-      }
-      .request-url details {
-        margin: 0;
-        padding: 0 13px 9px;
-        border: 0;
-      }
-      .request-url summary { font: inherit; color: var(--muted); padding: 3px 0 }
-      .request-url details code { display: block; padding: 6px 0 }
       .files {
         display: flex;
         flex-wrap: wrap;
@@ -1086,6 +1076,8 @@
       #enable,
       #copyCredit,
       #dictionary button,
+      .files button,
+      .request-url button,
       .request button,
       #esc {
         font-size: 13px;
@@ -1102,6 +1094,8 @@
       #enable:hover,
       #copyCredit:hover,
       #dictionary button:hover,
+      .files button:hover,
+      .request-url button:hover,
       .request button:hover,
       #esc:hover {
         background: var(--highlight);
@@ -1210,17 +1204,78 @@
         margin: 23px 0 25px;
         container-type: inline-size;
       }
+      .lesson {
+        position: relative;
+        border-top: 1px solid var(--line);
+        padding: 22px 0;
+      }
+      p + .lesson, .lab + p + details { margin-top: 22px }
+      .lesson > h3 { margin: 0 0 6px; font-size: 1.15rem }
+      .lesson > p { line-height: 1.55 }
+      .lesson > details, .downloads { padding: 0; border: 0 }
+      .lesson > details > summary,
+      .downloads summary,
+      .tool,
+      .lab select {
+        padding: 6px 10px;
+        border: 1px solid var(--primary);
+        border-radius: 5px;
+        background: var(--surface);
+        color: var(--ink);
+        font: 500 .875rem/1.35 Roboto, Arial, sans-serif;
+        min-height: 34px;
+      }
+      .lesson > details > summary,
+      .downloads summary {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        width: fit-content;
+        list-style: none;
+      }
+      .lesson > details > summary::-webkit-details-marker,
+      .downloads summary::-webkit-details-marker { display: none }
+      .lesson > details > summary::after,
+      .downloads summary::after {
+        content: "";
+        width: 6px;
+        height: 6px;
+        margin: 0 3px 3px 0;
+        border: solid currentColor;
+        border-width: 0 1.5px 1.5px 0;
+        transform: rotate(45deg);
+      }
+      .lesson > details[open] > summary::after,
+      .downloads[open] summary::after { transform: rotate(225deg); margin-bottom: -3px }
+      .lesson > details > summary {
+        margin-top: 12px;
+        color: var(--link);
+        border-color: currentColor;
+        min-height: 38px;
+      }
+      .lesson > details[open] > summary span:first-child,
+      .lesson > details:not([open]) > summary span:nth-child(2) { display: none }
+      .lesson .lab { margin: 18px 0 0 }
+      @media (min-width: 760px) {
+        .lesson > h3, .lesson > p { margin-right: 11rem }
+        .lesson > details > summary { position: absolute; right: 0; top: 22px; margin: 0 }
+      }
+      .lesson > details > summary:hover,
+      .downloads summary:hover,
+      .downloads button:enabled:hover,
+      .lab select:hover { background: var(--highlight) }
       .example-head {
         margin-bottom: 12px;
-        justify-content: space-between;
         flex-wrap: wrap;
-        gap: 8px 14px;
+        gap: 8px 16px;
       }
+      .example-head:has([data-ui="modes"][hidden]) { display: none }
+      .example-head .intro { flex: 1 1 20rem; margin: 0 }
+      .example-head [data-ui="modes"] { margin-left: auto; min-height: 40px }
       .boxes {
         display: inline-flex;
         align-items: center;
-        margin-left: auto;
-        font-size: 13px;
+        font-size: 14px;
         cursor: pointer;
       }
       .boxes input {
@@ -1230,55 +1285,10 @@
         padding: 0;
         accent-color: var(--accent);
       }
-      .example-label {
-        font-size: 15px;
-        font-weight: 700;
-        color: var(--ink);
-      }
-      .example-label:empty,
       .choices:empty,
       .intro:empty,
       .note:empty {
         display: none;
-      }
-      .choices {
-        gap: 4px 18px;
-        flex-wrap: wrap;
-      }
-      .choices button {
-        padding: 7px 1px;
-        border-bottom: 2px solid transparent;
-        color: var(--muted);
-        font-size: 14px;
-      }
-      .choices .on {
-        color: var(--primary);
-        border-color: var(--primary);
-      }
-      .switch {
-        display: inline-flex;
-        padding: 3px;
-        background: var(--highlight);
-        gap: 2px;
-        border-radius: 8px;
-        font-size: 12px;
-      }
-      .switch button {
-        border: 1px solid transparent;
-        border-radius: 4px;
-        font-size: 12px;
-        padding: 4px 10px;
-        color: var(--muted);
-      }
-      .switch .on {
-        color: var(--primary);
-        background: var(--surface);
-        border-color: var(--line);
-        box-shadow: 0 1px 2px #0f171a0d;
-      }
-      .switch button:hover,
-      .choices button:hover {
-        color: var(--primary);
       }
       .intro,
       .note {
@@ -1312,19 +1322,23 @@
         flex-wrap: wrap;
         font-size: 0.9375rem;
         font-weight: 500;
-        margin: 12px 0;
       }
-      .example-input, .boxes { color: var(--accent) }
+      .example-input, .boxes { color: var(--ink) }
       .example-input input {
+        border-color: var(--primary);
+        border-radius: 5px;
         padding: 6px 9px;
         font-size: max(16px, 1rem);
         width: 11em;
         max-width: 100%;
       }
-      .example-head .example-input { margin: 0 }
       .editor-panel [data-ui="copy"] { gap: 5px }
       @container (max-width: 380px) {
         [data-ui="copy"] span { display: none }
+        .example-input input { width: 9.5em }
+        .example-input input[type=text] { width: 7em }
+        .example-head { justify-content: space-between; gap: 8px }
+        .example-head [data-ui="modes"] { margin-left: 0 }
       }
       .studio {
         display: grid;
@@ -1379,10 +1393,6 @@
       .fill {
         flex: 1;
       }
-      .foot button {
-        font-size: 12px;
-        padding: 5px 6px;
-      }
       .editor-panel .toolbar,
       .editor-panel .foot {
         border-color: #ffffff1f;
@@ -1402,6 +1412,13 @@
         color: var(--st-dark);
         border-radius: 3px;
         padding: 3px;
+      }
+      .tool {
+        color: #edf5f6;
+        background: transparent;
+        border-color: #799093;
+        padding: 5px 9px;
+        font-size: 13px;
       }
       .tool:hover {
         background: #ffffff13;
@@ -1518,47 +1535,50 @@
         }
       }
       [data-ui="send"] {
-        text-transform: uppercase;
-        letter-spacing: 0.035em;
-        color: #66bb6a;
-        border: 1px solid rgb(102 187 106 / 65%);
-        border-radius: 4px;
-        padding: 7px 16px !important;
-        font-size: 13px !important;
+        background: #81cf88;
+        color: #0e171b;
+        border: 1px solid transparent;
+        border-radius: 5px;
+        padding: 6px 14px;
+        min-height: 34px;
+        font-size: 14px;
         font-weight: 700;
       }
-      [data-ui="send"]:hover {
-        border-color: currentColor;
-        background: rgb(102 187 106 / 12%);
+      [data-ui="send"]:hover { background: #a3e6aa; color: #0e171b }
+      [data-ui="send"].running { color: #ffb4a0; border-color: currentColor; background: #b4311b29 }
+      .result-panel .toolbar {
+        background: var(--soft);
+        justify-content: space-between;
       }
-      [data-ui="send"].running {
-        color: #ffb4a0;
-        border-color: currentColor;
-        background: rgb(180 49 27 / 16%);
+      .result-panel .toolbar label {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        font-size: .875rem;
+        font-weight: 500;
       }
-      /* CeruleanTabs draws a continuous rule with a gap for the selected tab. */
-      [data-ui="views"] {
-        gap: 0;
-        padding: 0 12px;
-        border-bottom: 1px solid var(--st-primary-dark);
-      }
-      [data-ui="views"] button {
-        font-size: 14px;
-        align-self: stretch;
-        color: var(--muted);
-        padding: 0 clamp(8px, 2.5cqw, 16px);
-        border-inline: 1px solid transparent;
-      }
-      [data-ui="views"] .on {
-        color: var(--ink);
-        border-color: var(--st-primary-dark);
+      .downloads { position: relative }
+      .downloads div {
+        position: absolute;
+        z-index: 5;
+        top: calc(100% + 5px);
+        right: 0;
+        border-radius: 6px;
         background: var(--surface);
-        margin-bottom: -1px;
+        border: 1px solid var(--line);
+        box-shadow: 0 8px 24px #0003;
+        padding: 4px;
       }
-      [data-ui="views"] button:hover {
-        color: var(--ink);
-        background: var(--highlight);
+      .downloads button {
+        display: flex;
+        justify-content: space-between;
+        width: 100%;
+        gap: 16px;
+        padding: 10px;
+        border-radius: 4px;
+        font-size: .875rem;
       }
+      .downloads button span { color: var(--muted); font-weight: 400 }
       [data-ui="viewport"] {
         height: var(--pane);
         overflow: auto;
@@ -1587,6 +1607,18 @@
         white-space: nowrap;
         font-size: 0.875rem;
         padding: 10px 12px;
+      }
+      [data-ui="viewport"] .record :is(td, th) {
+        position: static;
+        padding: 7px 14px;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+      [data-ui="viewport"] .record th {
+        background: transparent;
+        color: var(--muted);
+        width: 52%;
+        font: .8125rem/1.7 var(--mono);
       }
       [data-ui="viewport"] code {
         font-size: 0.875rem;
@@ -1645,17 +1677,15 @@
           font-size: 0.8125rem;
           padding: 14px;
         }
-        [data-ui="views"] {
-          gap: 0;
-          padding-inline: 5px;
-        }
-        [data-ui="views"] button {
-          padding-inline: 9px;
-          font-size: 13px;
-        }
-        .foot button {
-          padding: 5px 4px;
-        }
+      }
+      @container (max-width: 780px) and (width > 650px) {
+        [data-ui="copy"] span { display: none }
+      }
+      @container (max-width: 340px) {
+        .lang { font-size: 0; gap: 0 }
+        .result-panel .toolbar label { gap: 4px; font-size: 13px }
+        .downloads summary, .lab select { padding: 6px; gap: 6px; font-size: 13px }
+        [data-ui="send"] { padding: 6px 9px }
       }
       @container (max-width:650px) {
         .studio {
@@ -1670,15 +1700,6 @@
         .foot {
           height: 45px;
           gap: 6px;
-        }
-        .choices {
-          gap: 3px 14px;
-        }
-        .choices button {
-          font-size: 13px;
-        }
-        .example-label {
-          font-size: 14px;
         }
       }
       @media (max-width: 1090px) {
@@ -1927,11 +1948,6 @@
         font: 12px var(--mono);
         letter-spacing: 0.025em;
       }
-      .editor-panel .toolbar [data-ui="send"] {
-        margin-left: 5px;
-      }
-      .lab[data-examples="area"] .note { display: none }
-      .lab [data-ui="views"] button { min-height: 32px }
       .editor-panel .foot { color: #bfced1 }
       .editor:has(textarea[data-plain]) pre { display: none }
       .editor textarea[data-plain] { color: #edf5f6; -webkit-text-fill-color: currentColor }
@@ -1983,15 +1999,18 @@
       .snippet .toolbar {
         border-color: #ffffff24;
       }
+      .snippet .choices {
+        border: 1px solid #799093;
+        border-radius: 5px;
+        gap: 0;
+      }
       .snippet .choices button {
         color: var(--st-blue);
-        padding: 13px 0;
-        font-size: 13px;
+        padding: 7px 10px;
       }
-      .snippet .choices .on {
-        color: #fff;
-        border-color: #fff;
-      }
+      .snippet .choices button + button { border-left: 1px solid #799093 }
+      .snippet .choices button:hover { background: #ffffff13; color: #fff }
+      .snippet .choices button.on { color: #0e171b; background: var(--st-blue) }
       .snippet pre {
         padding: 17px 18px;
         white-space: pre-wrap;
@@ -2004,11 +2023,9 @@
         outline-offset: -3px;
       }
       @media (max-width: 430px) {
-        .snippet .choices {
-          gap: 10px;
-        }
         .snippet .choices button {
           font-size: 12px;
+          padding-inline: 6px;
         }
         .snippet .toolbar {
           padding: 0 10px;
@@ -2085,7 +2102,6 @@
           <path d="M12 11v5m0-9v.5" />
         </symbol>
         <symbol id="i-external" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12" /></symbol>
-        <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4 4v6h6M4 10a8.3 8.3 0 1 1 1 6" /></symbol>
         <symbol id="i-book" viewBox="0 0 24 24">
           <path d="M3 4c4-1 6-1 9 1 3-2 5-2 9-1v15c-3-1-6-1-9 1-3-2-6-2-9-1zM12 5v15" />
         </symbol>
@@ -2175,6 +2191,7 @@
         <a href="#origins">Compare possible sources</a>
         <a href="#boundaries">Check a protected area</a>
         <a href="#pagination">Download the results</a>
+        <a href="#refresh">Refresh saved data</a>
         <a href="#interpretation">Interpret the evidence</a>
         <a href="#evidence">Report results and give credit</a>
         <p><svg class="icon"><use href="#i-code" /></svg>Reference</p>
@@ -2265,8 +2282,9 @@
               Several outlines can come from the same event, and radar alone cannot confirm oil.
             </p>
             <p>
-              Choose <strong>Rows</strong> for a table. <strong>JSON</strong> shows the data
-              your code prints. Choose <strong>Requests</strong> for the exact web addresses used.
+              Use the <strong>View</strong> menu above the result to switch from the map to
+              <strong>Rows</strong> for a table, <strong>JSON</strong> for the data your code prints,
+              or <strong>Requests</strong> for the exact web addresses used.
             </p>
             <p>
               Try <strong>Fast boxes</strong>. The same detections now appear as rectangles.
@@ -2336,8 +2354,9 @@
             <p>
               A <code>?</code> starts the options. Use <code>&amp;</code> between them.
               In JavaScript, <code>URLSearchParams</code> builds this part of the URL for you on the
-              <code>url.search</code> line. Type ordinary commas in the editor. <strong>Full URL</strong>
-              shows them as <code>%2C</code>. <strong>Copy URL</strong> copies the complete address.
+              <code>url.search</code> line. Type ordinary commas in the editor. Open <strong>Request URL</strong>
+              below an example to see how each option fits. In the full address, commas appear as
+              <code>%2C</code>. Use <strong>Copy URL</strong> to copy that address.
             </p>
             <h3>Use the code in your application</h3>
             <p>
@@ -2410,10 +2429,8 @@
               Your search came back empty. Did a satellite pass over the area? Check
               <code>api.scene_inventory</code> for the same place and dates. Each radar image is called
               a <strong>scene</strong>. In the sample, seven scenes overlap the search area.
-              Choose <strong>Zero detections</strong> to see the one that Cerulean processed successfully
-              without finding a possible slick.
             </p>
-            <div class="lab" data-examples="observations empty" data-labels="Scene inventory|Zero detections"></div>
+            <div class="lab" data-examples="observations"></div>
             <p>
               Check <code>processing_status</code> first. With <code>succeeded</code>, a
               <code>detection_count</code> of zero means the latest run found no detections to keep
@@ -2429,17 +2446,17 @@
                 Two recorded completion times give <code>complete</code>, one gives <code>partial</code>
                 and none gives <code>unrecorded</code>.</p>
             </details>
+            <div class="lesson" data-examples="empty"></div>
           </section>
           <section id="sources">
             <h2>Follow a vessel or structure</h2>
             <p>
               A port authority has supplied a ship’s nine-digit radio identifier (MMSI).
               Search <code>api.source_associations</code> for that number and the dates in the report.
-              The sample ship appears in three possible matches. Choose <strong>Linked detections</strong>
-              to see their outlines. For an offshore platform, use <strong>Structure ID</strong> instead.
+              The sample ship appears in three possible matches.
             </p>
             <div class="endpoint"><b>GET</b><code>/collections/<span data-group="collection">api.source_associations</span>/items</code></div>
-            <div class="lab" data-examples="vessel structure linked" data-labels="Vessel MMSI|Structure ID|Linked detections"></div>
+            <div class="lab" data-examples="vessel"></div>
             <p>
               Read <code>slick_id</code> to find the <a href="#scenes">detection</a>. The row’s own
               <code>id</code> identifies the match. The shape belongs to the slick. For the structure’s
@@ -2450,19 +2467,16 @@
               use the same number. A match gives you a lead to check against the image, timing and
               other evidence. It cannot establish who caused a spill.
             </p>
+            <div class="lesson" data-examples="structure"></div>
+            <div class="lesson" data-examples="linked"></div>
           </section>
           <section id="scenes">
             <h2>Open a detection from a report</h2>
             <p>
               A colleague sent you a detection ID. Look it up to see when the image was taken and
-              how large the outline was. Choose <strong>Same scene</strong> to check the rest of that
-              image, or <strong>Batch IDs</strong> to check a list from a spreadsheet.
+              how large the outline was. The sample opens detection 1042 off the coast of Sicily.
             </p>
-            <div
-              class="lab"
-              data-examples="one scene batch"
-              data-labels="Single detection|Same scene|Batch IDs"
-            ></div>
+            <div class="lab" data-examples="one"></div>
             <p>
               The image time is <code>slick_timestamp</code>. A shared scene tells you when the detections
               were observed. They may represent several events, and one event may produce multiple fragments.
@@ -2473,20 +2487,20 @@
               Reprocessing can replace IDs. If an older ID disappears, <a href="#raw">look it up in raw
               detections</a> and keep both retrieval dates with your notes.
             </p>
+            <div class="lesson" data-examples="scene"></div>
+            <div class="lesson" data-examples="batch"></div>
           </section>
           <section id="raw">
             <h2>Find a missing ID</h2>
             <p>
-              A record in last month’s spreadsheet is missing from today’s map. Look up its
-              original ID in <code>api.raw_detections</code>. This collection keeps inactive records
-              and false positives. For ordinary counts, use <code>api.curated_slicks</code>.
+              A slick in last month’s spreadsheet is missing from today’s map. Look up its ID in
+              <code>api.raw_detections</code> and check <code>exclusion_reason</code>. Sample detection
+              <strong>1038</strong> became inactive. Try <strong>1039</strong> and press <strong>Send</strong>
+              to see what a human review changed.
             </p>
-            <div class="lab" data-examples="raw refresh exclusions precursors"
-              data-labels="Check an ID|Refresh saved data|Audit exclusions|Trace predecessors"></div>
+            <div class="lab" data-examples="raw"></div>
             <p>
-              Sample ID 1038 dropped off the map when it became inactive. You can still read its
-              original record. Choose <strong>Trace predecessors</strong> to see how detection 1042
-              links back to it.
+              Checking a whole spreadsheet? <a href="#refresh">Find records that changed since your last download</a>.
             </p>
             <details>
               <summary>Reasons a record is excluded</summary>
@@ -2510,72 +2524,34 @@
                 collections cannot be recovered from these views.
               </p>
             </details>
-            <details>
-              <summary>How do I keep a saved copy up to date?</summary>
-              <p>
-                Choose <strong>Refresh saved data</strong>. A new review or vessel match can change
-                an old slick. Search raw detections by <code>datetime-column=updated_at</code>
-                to find those changes, including IDs that left the curated map.
-              </p>
-              <p>
-                If <code>is_curated</code> is false, remove the slick and its matches from your
-                curated copy. Otherwise, update the slick and fetch <code>api.source_associations</code>
-                by <code>slick_id</code>. Replace its saved matches after every page succeeds,
-                even if there are now zero matches.
-              </p>
-              <p>
-                Start with a full copy. Older untouched records have no update time and
-                <code>revision</code> zero. To catch late writes, try starting each refresh an hour
-                before the previous one ended. Periodically compare against a fresh copy to catch
-                longer delays, permanent deletions and rule changes.
-              </p>
-            </details>
+            <div class="lesson" data-examples="precursors"></div>
+            <div class="lesson" data-examples="exclusions"></div>
           </section>
           <section id="catalogs">
             <h2>Look up codes and sites</h2>
             <p>
               Preparing a map for a briefing? Find the coordinates of a platform by its ID.
-              For a spreadsheet, use <strong>Review classes</strong> to turn a code into a readable
-              label, or <strong>Source types</strong> to find the provider to credit.
+              The infrastructure catalog includes sites with public matches. Use the two dictionaries
+              below to read review codes and credit data providers.
             </p>
-            <div
-              class="lab"
-              data-examples="sites classes types"
-              data-labels="Infrastructure|Review classes|Source types"
-            ></div>
-            <p>
-              For example, follow <code>COIN_VESSEL</code> through <code>parent_id</code> to
-              <code>REC_VESSEL</code> and then <code>VESSEL</code>. Use the source type’s
-              <code>ext_id_name</code> for a column heading and include its <code>citation</code> when sharing
-              data.
-            </p>
+            <div class="lab" data-examples="sites"></div>
+            <div class="lesson" data-examples="classes"></div>
+            <div class="lesson" data-examples="types"></div>
           </section>
           <section id="detections">
             <h2>Count and filter slicks</h2>
             <p>
-              For a weekly coastal report, count all detections first. Then choose
-              <strong>Filter by area</strong> to see how many were larger than 5 km².
-              The same six sample records give two large detections. Change the threshold
-              to 3 km² and send again.
+              For a weekly coastal report, count the detections near Sicily. The sample has six.
+              Use <code>api.curated_slicks</code> for ordinary counts. This excludes inactive records
+              and detections that failed Cerulean’s checks.
             </p>
-            <div
-              class="lab"
-              data-examples="count size rank"
-              data-labels="Count records|Filter by area|Rank by score"
-            ></div>
+            <div class="lab" data-examples="count"></div>
             <p>
               <code>count=exact</code> asks for the total. The service sends just one record with
               <code>limit=1</code>, but <code>numberMatched</code> still counts the entire search.
-              In <strong>Filter by area</strong>, the second request adds <code>filter</code>
-              with <code data-group="filters">area_m2 &gt; 5000000</code>.
-              That tests the size of each slick in square metres. The <code>bbox</code> still sets
-              the part of the map you’re searching.
             </p>
-            <p>
-              To decide what to investigate first, try <strong>Rank by score</strong>. It shows
-              detections with a positive candidate score, strongest first. It can omit real leads.
-              A high score does not tell you the probability that a slick is oil.
-            </p>
+            <div class="lesson" data-examples="size"></div>
+            <div class="lesson" data-examples="rank"></div>
           </section>
           <section id="recent">
             <h2>Monitor recent activity</h2>
@@ -2603,11 +2579,7 @@
               <code>classification_name</code> gives the latest human assessment. A blank value means
               no human classification is recorded. Keep ambiguous reviews separate.
             </p>
-            <div
-              class="lab"
-              data-examples="review screen"
-              data-labels="Human reviews|How screening works"
-            ></div>
+            <div class="lab" data-examples="review"></div>
             <p>
               Use <code>is_event_fragment</code> to spot outlines that may belong to a larger event.
               A reviewer interprets the same radar image. Independent confirmation requires other evidence.
@@ -2623,6 +2595,7 @@
               score above 0.8 on <code>slick_confidence</code>. A zero or negative source score fails.
               The maximum can include matches hidden from the public API.
             </p>
+            <div class="lesson" data-examples="screen"></div>
           </section>
           <section id="origins">
             <h2>Compare possible sources</h2>
@@ -2631,11 +2604,7 @@
               a closer look? Start with the individual matches. A reviewer can classify the shape of a
               slick and separately judge whether a particular match looks plausible.
             </p>
-            <div
-              class="lab"
-              data-examples="matches origins support"
-              data-labels="Inspect candidate pairs|Group by detection|Count by type"
-            ></div>
+            <div class="lab" data-examples="matches"></div>
             <p>
               For detection <code>1043</code>, a reviewer verified a vessel association with a negative score.
               It remains visible because the API includes active, non-rejected matches that are positive or
@@ -2669,6 +2638,8 @@
                 </p>
               </div>
             </aside>
+            <div class="lesson" data-examples="origins"></div>
+            <div class="lesson" data-examples="support"></div>
           </section>
           <section id="boundaries">
             <h2>Check a protected area for slicks</h2>
@@ -2677,10 +2648,9 @@
               boundary before counting them. In this example, six detections touch the rectangle
               and five touch the reserve. Even a small overlap counts. The result keeps the whole slick.
             </p>
-            <div class="lab" data-examples="boundary inventory" data-labels="Boundary filter|Imagery coverage">
+            <div class="lab" data-examples="boundary">
               <div class="files">
                 <label>Boundary <input type="file" data-ui="boundary" accept=".geojson,.json" /></label>
-                <label hidden>Scenes <input type="file" data-ui="inventory" accept=".geojson,.json" /></label>
                 <button data-ui="clearFiles">Clear files</button>
                 <span role="status" data-ui="fileStatus">Fictional boundary near Sicily</span>
               </div>
@@ -2701,12 +2671,18 @@
               dates in Live API mode. The full file data appears in the editor, copied code and run log.
               Check the code before sending a request or sharing your work.
             </p>
-            <h3>Check whether the area was observed</h3>
+            <div class="lesson" data-examples="inventory">
+              <div class="files">
+                <label>Scenes <input type="file" data-ui="inventory" accept=".geojson,.json" /></label>
+                <button data-ui="clearFiles">Clear files</button>
+                <span role="status" data-ui="fileStatus"></span>
+              </div>
+            </div>
             <p>
               Use the <a href="#observations">scene inventory</a> to download full footprints for the
               same box and period. To measure successfully processed coverage, add
-              <code>processing_status: "succeeded"</code> before downloading. In <strong>Imagery coverage</strong>,
-              load the boundary and scene GeoJSON with unique <code>scene_id</code> and UTC
+              <code>processing_status: "succeeded"</code> before downloading. Keep your boundary loaded.
+              In the coverage example, select a scene GeoJSON file with unique <code>scene_id</code> and UTC
               <code>start_time</code> properties. Set the same period in both editors. This local
               example estimates the fraction covered at least once and shows gaps to each period boundary.
               Multiple slices of the same pass may represent a single visit. Footprints alone cannot establish
@@ -2716,16 +2692,12 @@
           <section id="pagination">
             <h2>Download the results for a spreadsheet or map</h2>
             <p>
-              Choose <strong>CSV</strong> below a result for a spreadsheet or <strong>GeoJSON</strong>
-              for a map. Those buttons save only the records in that result. When a search spans several
-              pages, use <strong>Export every page</strong>. Open <strong>Requests</strong> to see how
-              the sample collects six records in three pages of two.
+              Open <strong>Download</strong> on a result and choose <strong>CSV</strong> for a spreadsheet
+              or <strong>GeoJSON</strong> for a map. The file contains only the records in that result.
+              This example returns two of the six matches.
             </p>
-            <div
-              class="lab"
-              data-examples="first export"
-              data-labels="Inspect one page|Export every page"
-            ></div>
+            <div class="lab" data-examples="first"></div>
+            <div class="lesson" data-examples="export"></div>
             <details>
               <summary>How do I check that I received every page?</summary>
               <p>
@@ -2760,6 +2732,27 @@
                 with the export so another analyst can repeat the work.
               </dd>
             </dl>
+          </section>
+          <section id="refresh">
+            <h2>Refresh saved data</h2>
+            <p>
+              A new review or vessel match can change an old slick. Search <code>api.raw_detections</code>
+              by <code>updated_at</code> to find changes in the last hour, including IDs that left the map.
+              Sample slick 1042 gained a match and a human label five days after the image.
+            </p>
+            <div class="lab" data-examples="refresh"></div>
+            <p>
+              If <code>is_curated</code> is false, remove the slick and its matches from your
+              curated copy. Otherwise, update the slick and fetch <code>api.source_associations</code>
+              by <code>slick_id</code>. Replace its saved matches after every page succeeds,
+              even if there are now zero matches.
+            </p>
+            <p>
+              Start with a full copy. Older untouched records have no update time and
+              <code>revision</code> zero. To catch late writes, try starting each refresh an hour
+              before the previous one ended. Periodically compare against a fresh copy to catch
+              longer delays, permanent deletions and rule changes.
+            </p>
           </section>
           <section id="interpretation">
             <h2>Interpret the evidence</h2>
@@ -3071,25 +3064,21 @@
       feature and use left and right arrows to move between results.
     </span>
     <template id="workbench">
-      <div class="example-head">
-        <div class="choices" data-ui="choices" role="group" aria-label="Examples"></div>
-        <span class="example-label" data-ui="label"></span>
-        <div class="switch" data-ui="modes" role="group" aria-label="Data source">
-          <button>Sample data</button><button>Live API</button>
-        </div>
-      </div>
       <p data-ui="intro" class="intro"></p>
+      <div class="example-head">
+        <div class="choices" data-ui="choices"></div>
+        <select data-ui="modes" aria-label="Data source" autocomplete="off">
+          <option>Sample data</option><option>Live API</option>
+        </select>
+      </div>
       <div data-ui="liveHelp" hidden>
         <p data-ui="target"></p>
       </div>
-      <div class="request-key" data-ui="key" role="group" aria-label="Parts of a request"></div>
       <div class="studio">
         <div class="editor-panel">
           <div class="toolbar">
             <span class="lang">JavaScript</span><span class="fill"></span>
-            <button class="tool" data-ui="reset" title="Reset example" aria-label="Reset example">
-              <svg class="icon"><use href="#i-reset" /></svg>
-            </button>
+            <button class="tool" data-ui="reset" aria-label="Reset example" hidden>Reset</button>
             <button class="tool" data-ui="copy" title="Copy code" aria-label="Copy code">
               <svg class="icon"><use href="#i-copy" /></svg><span>Copy code</span>
             </button>
@@ -3114,30 +3103,38 @@
           </div>
         </div>
         <div class="result-panel">
-          <div class="toolbar" data-ui="views" role="group" aria-label="Result view">
-            <button>Map</button><button>Rows</button><button>JSON</button><button>Requests</button>
+          <div class="toolbar">
+            <label>View
+              <select data-ui="views" autocomplete="off">
+                <option>Map</option><option>Rows</option><option>JSON</option><option>Requests</option>
+              </select>
+            </label>
+            <details class="downloads" data-ui="downloads">
+              <summary>Download</summary>
+              <div>
+                <button data-ui="csv">CSV <span>Spreadsheet</span></button>
+                <button data-ui="json">GeoJSON <span>Map features</span></button>
+                <button data-ui="log">Run log <span>Code and responses</span></button>
+              </div>
+            </details>
           </div>
           <div data-ui="viewport" role="region" aria-label="Result" tabindex="0"></div>
-          <div class="foot">
-            <span data-ui="status" role="status"></span><button data-ui="csv">CSV</button
-            ><button data-ui="json">GeoJSON</button
-            ><button data-ui="log" title="Download raw responses, code and request log">Run log</button>
-          </div>
+          <div class="foot"><span data-ui="status" role="status"></span></div>
         </div>
       </div>
-      <div class="request-url" data-ui="urlBar" hidden>
+      <details class="request-url" data-ui="urlBar" hidden>
+        <summary data-ui="summary">Request URL</summary>
         <div class="row" data-group="collection">
           <span class="group-name">Collection</span>
           <code data-ui="address"></code>
-          <button data-ui="copyUrl">Copy URL</button>
         </div>
         <div data-ui="parts"></div>
-        <details>
-          <summary data-ui="summary">Full URL</summary>
+        <div class="row spread">
+          <strong>Full URL</strong>
+          <button data-ui="copyUrl">Copy URL</button>
           <code data-ui="url"></code>
-          <button data-ui="inspectUrl">See all requests</button>
-        </details>
-      </div>
+        </div>
+      </details>
       <p data-ui="note" class="note"></p>
     </template>
     <script id="engine" type="text/plain">
@@ -3787,12 +3784,12 @@ const data = await response.json()`
       )
       example(
         "empty", "Which images had no detections?",
-        "The sample includes one image with a successful run and no detections. Select Rows to check its date.",
+        "The sample has one image with zero detections after successful processing. Choose Rows to check when the satellite passed.",
         pageCode("api.scene_inventory", `${area},
   processing_status: "succeeded",
   detection_count: 0,
   limit: 100`),
-        "An empty image and an image that could not be processed are different. A failed run has a blank count.",
+        "A failed run has a blank count. The zero here comes from a successful run.",
       )
       example(
         "vessel", "Check a vessel’s MMSI",
@@ -3812,7 +3809,7 @@ const data = await response.json()`
       )
       example(
         "linked", "Map each linked slick once",
-        "Use the ship’s matches to build a list of slick IDs. The second request gets their outlines.",
+        "A ship can appear in several matches. Collect the distinct slick IDs first, then fetch their outlines in a second request.",
         `${address(matches, vessel, "shipURL")}
 const pairs = await readPages(shipURL)
 const ids = [...new Set(pairs.features.map(f => f.properties.slick_id))]
@@ -3830,15 +3827,15 @@ console.log({type: "FeatureCollection", features})${paging}`,
       )
       example(
         "raw", "Check a missing detection",
-        "Find is_curated and exclusion_reason in Rows. Try 1039 to see a different reason.",
+        "",
         pageCode(rawView, `ids: "{{oldId}}",
   properties: "id,is_curated,exclusion_reason,active,classification,automatic_classification,run_id,precursor_ids,revision,updated_at"`),
-        "A blank exclusion reason means this detection passes the current checks.",
+        "",
         1,
       )
       example(
         "refresh", "Which records changed in the last hour?",
-        "Compare the image date with updated_at. Sample slick 1042 gained a match and a human label five days after the image.",
+        "",
         `const end = {{now}}
 const start = new Date(end.getTime() - 3600000)
 ${address(rawView, `"datetime-column": "updated_at",
@@ -3852,7 +3849,7 @@ console.log(await readPages(url))${paging}`,
       )
       example(
         "exclusions", "Which active records were excluded?",
-        "See the other records from the same week. Remove the active line to include retired IDs.",
+        "Three active detections off Sicily failed the checks that week. One was classified as Not Oil. The other two failed the score checks.",
         pageCode(rawView, `${area},
   active: true,
   is_curated: false,
@@ -3863,7 +3860,7 @@ console.log(await readPages(url))${paging}`,
       )
       example(
         "precursors", "Find earlier versions of a detection",
-        "Start at 1042 and follow its recorded link back to 1038.",
+        "If you have the new ID, look for a link to the old one. In the sample, detection 1042 lists 1038 as its predecessor.",
         pageCode(rawView, `ids: "{{id}}",
   properties: "id,precursor_ids"`, `const ids = data.features[0]?.properties.precursor_ids
 if (ids?.length) {
@@ -3873,7 +3870,7 @@ if (ids?.length) {
 } else {
   console.log({message: "No earlier IDs recorded."})
 }${paging}`),
-        "This follows one recorded step. A missing link leaves the history unknown.",
+        "The code follows precursor_ids back one step. A missing link leaves the history unknown.",
         1,
       )
       for (const [key, name, title, intro, note] of [
@@ -3884,12 +3881,12 @@ if (ids?.length) {
         ],
         [
           "classes", "classification_catalog", "Read a review label",
-          "Look up COIN_VESSEL from detection 1042. Its parent_id leads to a broader category.",
+          "Follow parent_id from COIN_VESSEL to REC_VESSEL, then VESSEL. This lets you group specific reviews under broader labels.",
           "Use this list as a dictionary. A detection’s classification field records the actual human review.",
         ],
         [
           "types", "source_type_catalog", "Identify the source ID provider",
-          "Look for VESSEL. Which identifier should you ask a colleague for?",
+          "Look up VESSEL to find the identifier to request. Use ext_id_name for a spreadsheet heading and citation to credit the provider.",
           "Use the public type and identifier together. Keep the provider’s credit with the data.",
         ],
       ]) example(key, title, intro,
@@ -3903,7 +3900,7 @@ if (ids?.length) {
       )
       example(
         "scene", "What else did the satellite see?",
-        "Find the image ID on the first record, then search for every curated slick from that image.",
+        "Use the scene ID from a detection to find other slicks in that image. The outlines share an observation time, even if they came from different events.",
         pageCode(slicks, 'ids: "{{id}}",\n  properties: "id,scene_id"', `const scene = data.features[0]?.properties.scene_id
 if (!scene) throw Error("Choose a detection with a scene ID.")
 url.searchParams.delete("ids")
@@ -3915,7 +3912,7 @@ console.log(await readPages(url))${paging}`),
       )
       example(
         "batch", "Check a list of detections",
-        "Add 1046 to the comma-separated IDs and send again.",
+        "Look up a spreadsheet of IDs in groups of up to 100. Add 1046 to the sample list and compare the returned IDs with the ones you sent.",
         pageCode(slicks, `ids: "{{ids}}",
   properties: "id,slick_timestamp,area_m2,source_ids",
   "geom-column": "none",
@@ -3937,7 +3934,7 @@ console.log(await readPages(url))${paging}`),
       )
       example(
         "size", "Compare large slicks with the total",
-        "Set km2 to the smallest area of interest. The search counts only outlines larger than that size.",
+        "Two of the six sample slicks exceed 5 km². Keep the search area the same and lower the size threshold to 3 km² to see which others qualify.",
         `const km2 = 5
 ${pageCode(slicks, countParams, `url.searchParams.set("filter", "area_m2 > " + km2 * 1000000)
 const filtered = await fetch(url)
@@ -3945,12 +3942,12 @@ if (!filtered.ok) throw Error("HTTP " + filtered.status)
 const large = await filtered.json()
 console.log({all: data.numberMatched, above_km2: km2,
   selected: large.numberMatched})`)}`,
-        "Area includes the part of each outline outside your rectangle. Overlapping outlines can cover the same water.",
+        "The code converts km² to square metres for area_m2. It counts the whole outline, including any part outside the search box.",
         1,
       )
       example(
         "rank", "Prioritize matches for review",
-        "Start with the highest scores. Look at max_source_score in Rows.",
+        "Sort positive matches by max_source_score to see the strongest candidates first. The score cannot tell you how likely a slick is to be oil.",
         pageCode(slicks, `${area},
   filter: "max_source_score > 0",
   sortby: "-max_source_score,id",
@@ -3993,7 +3990,7 @@ ${pageCode(slicks, `${area},
       )
       example(
         "screen", "Try the screening rules",
-        "Why can a slick with a strong shape score be left out? Change the zero in the second row to null.",
+        "A zero source score excludes a slick even if its shape looks convincing. Change zero to null in the second row to see when the shape matters.",
         `const tests = [
   // active, excluded class, best score, shape score
   [true, false, 0.1, 0.4],
@@ -4044,7 +4041,7 @@ const leads = records.features.map(({id, properties}) => {
 })`
       example(
         "origins", "Compare possible origins",
-        "Check why 1044 has two types of lead, while 1042 has a specific human review.",
+        "Detection 1044 has competing leads, while 1042 has a specific human review. Group the matches by detection to see how each conclusion was reached.",
         `${compare}
 console.log(leads.map(({id, properties: p, types}) => {
   const human = /^(NATURAL|INFRA|VESSEL|OLD_VESSEL|REC_VESSEL|COIN_VESSEL)$/.test(p.classification)
@@ -4088,7 +4085,7 @@ console.log({type: "FeatureCollection", features,
       )
       example(
         "inventory", "Estimate imagery coverage",
-        "Use full scene outlines, including images without detections. This calculation stays in your browser.",
+        "How much of the reserve did satellites observe? Use full scene outlines, including images without detections. This calculation stays in your browser.",
         `const period = "2025-05-01T00:00:00Z/2025-05-08T00:00:00Z"
 const boundary = studyArea()
 const [start, end] = period.split("/").map(Date.parse)
@@ -4112,7 +4109,7 @@ console.log(coverage({features}, boundary, period))`,
       )
       example(
         "export", "Download all matching records",
-        "Watch the cursor change in Requests. Save the combined result as CSV or GeoJSON.",
+        "Follow each next link to collect all six detections in three pages of two. Choose Requests to check the pages, then download the combined result.",
         `${address(slicks, `${area},
   limit: 2,
   sortby: "id"`)}
@@ -4791,7 +4788,7 @@ console.log(data)`,
         properties: ["results", "Fields", "Return only these fields for each record."],
         utm_medium: ["tags", "Access via", "Identify the tool sending the request. This guide uses api-guide."],
         utm_source: ["tags", "Your project", "Use a public project name so support can find your request."],
-        fetch: ["", "Send", "Send the completed URL and wait for the server to reply."],
+        fetch: ["", "Request", "Send the completed URL and wait for the server to reply."],
         check: ["", "Check reply", "Stop and show the HTTP status if the request failed."],
         json: ["", "Read data", "Read the JSON reply as a JavaScript value."],
         log: ["", "Show result", "The guide shows the last value printed here. Elsewhere it appears in the console."],
@@ -4833,6 +4830,37 @@ console.log(data)`,
         if (value.startsWith("console.log(")) return "log"
       }
       const studios = new Map()
+      // Both protected-area examples use the same boundary. Scenes only affect coverage.
+      const uploads = {}
+      const fileErrors = {}
+      const study = $("boundaries")
+      study.addEventListener("change", async event => {
+        const input = event.target
+        if (input.type !== "file") return
+        const name = input.dataset.ui
+        const controls = study.querySelectorAll('input[type=file],[data-ui="send"],[data-ui="clearFiles"]')
+        controls.forEach(el => el.disabled = true)
+        try {
+          uploads[name] = await readGeometry(input, name === "inventory")
+          delete fileErrors[name]
+        } catch (error) {
+          input.value = ""
+          delete uploads[name]
+          fileErrors[name] = error.message
+        } finally {
+          controls.forEach(el => el.disabled = false)
+          study.dispatchEvent(new CustomEvent("fileschange", {detail: name}))
+        }
+      })
+      study.addEventListener("click", event => {
+        if (!event.target.matches('[data-ui="clearFiles"]')) return
+        for (const input of study.querySelectorAll('input[type="file"]')) {
+          input.value = ""
+          delete uploads[input.dataset.ui]
+          delete fileErrors[input.dataset.ui]
+        }
+        study.dispatchEvent(new Event("fileschange"))
+      })
       // WebKit does not anchor a deep link as the sample results above it fill in.
       let initialHash = location.hash.slice(1)
       function alignInitialTarget() {
@@ -4847,12 +4875,11 @@ console.log(data)`,
       function createStudio(root) {
         root.append(document.getElementById("workbench").content.cloneNode(true))
         const $ = (name) => root.querySelector('[data-ui="' + name + '"]')
-        $("key").innerHTML = Object.entries(groupNames).map(([group, label]) =>
-          `<span data-group="${group}">${label}</span>`).join("")
+        const lesson = root.closest(".lesson")
         const items = root.dataset.examples.split(" ").map((key) => examples.find((e) => e.key === key))
-        const labels = root.dataset.labels?.split("|") || items.map((e) => e.title)
         const id = items[0].key
         root.classList.toggle("maps", items.some((item) => item.view === 0))
+        $("urlBar").open = id === "area"
         let active = items[0],
           live = false,
           job = null,
@@ -4862,53 +4889,17 @@ console.log(data)`,
           view = 0
         const drafts = new Map()
         const draftKey = (key) => [environment.value, live, key].join("/")
-        let boundary, inventory, fileError
-        if (id === "boundary") {
-          const clearFiles = () => {
-            $("boundary").value = $("inventory").value = ""
-            boundary = inventory = fileError = null
-            $("fileStatus").classList.remove("bad")
-            $("fileStatus").textContent = "Fictional boundary near Sicily"
+        const usesFiles = id === "boundary" || id === "inventory"
+        const fileError = () => fileErrors.boundary || (id === "inventory" && fileErrors.inventory)
+        if (usesFiles) {
+          study.addEventListener("fileschange", event => {
+            if (event.detail === "inventory" && id === "boundary") return
             drafts.clear()
-            show(active.key)
-          }
-          $("clearFiles").onclick = clearFiles
-          for (const name of ["boundary", "inventory"]) {
-            $(name).onchange = async () => {
-              clearRun()
-              const inputs = [$("send"), $("boundary"), $("inventory"), $("clearFiles")]
-              inputs.forEach((input) => (input.disabled = true))
-              try {
-                const geometry = await readGeometry($(name), name === "inventory")
-                if (name === "inventory") inventory = geometry
-                else boundary = geometry
-                drafts.clear()
-                $("code").value = codeFor(active, live, boundary, inventory)
-                paint()
-                if (fileError === name) fileError = null
-                if (!fileError) {
-                  $("fileStatus").classList.remove("bad")
-                  $("fileStatus").textContent = boundary
-                    ? "Local boundary loaded. Press Send to recalculate."
-                    : "Fictional boundary near Sicily"
-                }
-              } catch (error) {
-                $(name).value = ""
-                fileError = name
-                if (name === "inventory") inventory = null
-                else boundary = null
-                $("fileStatus").classList.add("bad")
-                $("fileStatus").textContent = error.message
-              } finally {
-                inputs.forEach((input) => (input.disabled = false))
-                run = result = null
-                $("urlBar").hidden = true
-                $("status").textContent = fileError ? "Check file" : "Ready"
-                root.dataset.state = "ready"
-                display(active.view)
-              }
-            }
-          }
+            const status = $("fileStatus")
+            status.classList.toggle("bad", !!fileError())
+            status.textContent = fileError() || (event.detail ? "Press Send to recalculate." : "Fictional data near Sicily")
+            show(id, false, Boolean(event.detail))
+          })
         }
         const boxes = root.querySelector(".boxes input")
         const boxOption = /^([ \t]*"bbox-only"\s*:\s*)(true|false)(?=\s*[,}])/m
@@ -4938,7 +4929,9 @@ console.log(data)`,
           structure: ["Structure ID", "text", source],
         }
         if (boxes) boxes.parentElement.before(caption)
-        else $("intro").after(caption)
+        else $("modes").before(caption)
+        if (!controls[id] && !lesson && items.length === 1)
+          $("modes").before($("intro"))
         input.required = true
         input.oninput = () => {
           if (!input.value || !input.validity.valid) return
@@ -4957,20 +4950,12 @@ console.log(data)`,
           input.pattern = control === detection ? "[0-9]+" : "[a-zA-Z0-9_.\\-]+"
           if (input.value !== match[2]) input.value = match[2]
         }
-        const press = (name, index) => buttonGroup($(name), index)
-        const select = items.length > 4 ? document.createElement("select") : null
+        const select = items.length > 1 ? document.createElement("select") : null
         if (select) {
           select.setAttribute("aria-label", "Historical example")
-          items.forEach((e, i) => select.append(new Option(labels[i], e.key)))
+          items.forEach((e) => select.append(new Option(e.title, e.key)))
           select.onchange = () => show(select.value)
           $("choices").append(select)
-        } else if (items.length > 1) {
-          items.forEach((item, i) => {
-            const btn = document.createElement("button")
-            btn.textContent = labels[i]
-            btn.onclick = () => show(item.key)
-            $("choices").append(btn)
-          })
         }
         function attributed(url) {
           for (const [k, v] of Object.entries(run.attribution)) url.searchParams.set(k, v)
@@ -4991,7 +4976,7 @@ console.log(data)`,
               `<span class="meaning">${escapeHtml(meaning)}</span></div>`
           }).join("")
           $("url").innerHTML = coloredUrl(entry.url)
-          $("summary").textContent = "Full URL"
+          $("summary").textContent = "Request URL"
           $("urlBar").hidden = false
           if (id === "area") {
             document.getElementById("snippetNotice").hidden = live
@@ -5149,10 +5134,11 @@ console.log(data)`,
             requests: [],
             attribution: {},
           }
-          if (id === "boundary") {
-            if (fileError) {
+          if (usesFiles) {
+            const {boundary, inventory} = uploads
+            if (fileError()) {
               root.dataset.state = "error"
-              run.error = "Replace the invalid " + fileError + " file or clear files to restore the example."
+              run.error = fileError()
               $("status").textContent = "Check file"
               display(1)
               return
@@ -5305,12 +5291,14 @@ ${run.code}
         function display(index) {
           mapView = null
           view = index
-          press("views", view)
+          $("views").selectedIndex = view
+          $("downloads").open = false
           const panel = $("viewport")
           panel.scrollTop = panel.scrollLeft = 0
           $("csv").disabled = result == null || !records().length
           $("json").disabled = result?.type !== "FeatureCollection"
           $("log").disabled = !run || !!job
+          $("downloads").hidden = $("log").disabled
           const message = (s, bad = false) => {
             panel.innerHTML = `<div class="message ${bad ? "bad" : ""}" ${bad ? 'role="alert"' : ""}>${escapeHtml(s)}</div>`
           }
@@ -5356,23 +5344,21 @@ ${run.code}
             }
           }
           const keys = [...new Set(list.flatMap(Object.keys))]
+          const cell = (r, k) => "<td>" + ((k === "slick_url" && evidence(r)) || escapeHtml(fmt(r[k]))) + "</td>"
+          if (list.length === 1) {
+            const [record] = list
+            panel.innerHTML = '<table class="record"><tbody>' + keys.map(k =>
+              '<tr><th scope="row">' + escapeHtml(k) + '</th>' + cell(record, k) + '</tr>'
+            ).join("") + '</tbody></table>'
+            return
+          }
           panel.innerHTML = `<table><thead><tr>${keys.map((k) => "<th>" + escapeHtml(k) + "</th>").join("")}</tr></thead><tbody>${list
             .slice(0, 200)
-            .map(
-              (r) =>
-                "<tr>" +
-                keys
-                  .map(
-                    (k) => "<td>" + ((k === "slick_url" && evidence(r)) || escapeHtml(fmt(r[k]))) + "</td>",
-                  )
-                  .join("") +
-                "</tr>",
-            )
-            .join(
-              "",
-            )}</tbody></table>${list.length > 200 ? "Showing 200 rows. Download all results below." : ""}`
+            .map(r => "<tr>" + keys.map(k => cell(r, k)).join("") + "</tr>").join("")}</tbody></table>${list.length > 200 ? "Showing 200 rows. Choose Download to save all results." : ""}`
         }
         function save(name, content, type = "application/json") {
+          $("downloads").open = false
+          $("downloads").querySelector("summary").focus({preventScroll: true})
           const link = document.createElement("a")
           const source = active.local ? "local" : live ? run.environment : "sample"
           link.download = source + "-" + run.example + "." + name
@@ -5412,7 +5398,6 @@ ${run.code}
             boxes.checked = match?.[2] === "true"
           }
           $("code").toggleAttribute("data-plain", text.length > 50000)
-          $("key").hidden = active.local || text.length > 50000
           if (text.length > 50000) {
             $("help").textContent = ""
             $("paint").textContent = ""
@@ -5490,10 +5475,7 @@ ${run.code}
           // Leave the full editor width for longer, multi-step programs.
           root.classList.toggle("annotated", !active.local && !active.code.includes(paging))
           if (select) select.value = key
-          else if (items.length > 1) press("choices", items.indexOf(active))
-          else
-            $("label").textContent = boxes ? "" : active.title
-          $("intro").textContent = live && !active.local ? "" : active.intro
+          $("intro").textContent = live || lesson ? "" : active.intro
           $("note").textContent = active.note
           if (reset) drafts.delete(draftKey(key))
           const test = environment.value === "test"
@@ -5504,15 +5486,15 @@ ${run.code}
           if (key === "structure")
             guidance = "Enter a structure ID from the infrastructure catalog. DEMO-07 only exists in the sample."
           $("target").textContent = "Send will contact " + environment.value.toUpperCase() + ". " + guidance
-          $("code").value = drafts.get(draftKey(key)) ?? codeFor(active, live, boundary, inventory)
+          $("code").value = drafts.get(draftKey(key)) ?? codeFor(active, live, uploads.boundary, uploads.inventory)
           $("viewport").setAttribute("aria-label", "Result for " + active.title)
           $("code").setAttribute("aria-label", "Edit JavaScript for " + active.title)
           $("code").scrollTop = $("code").scrollLeft = 0
           paint()
-          if (id === "boundary") $("inventory").parentElement.hidden = key !== "inventory"
           $("modes").hidden = active.local
           $("liveHelp").hidden = !live || active.local
-          press("modes", +live)
+          $("modes").selectedIndex = +live
+          $("reset").hidden = !drafts.has(draftKey(key))
           $("urlBar").hidden = true
           if (id === "area") renderSnippet("")
           run = result = null
@@ -5520,27 +5502,28 @@ ${run.code}
           $("status").textContent = (active.local ? "Local" : live ? environment.value.toUpperCase() : "Sample") + " · ready"
           $("dirty").textContent = "Edit code and send"
           root.dataset.state = "ready"
-          if ((!live || active.local) && !(switched && drafts.has(draftKey(key)))) send()
+          if ((!live || active.local) && !(switched && (usesFiles || drafts.has(draftKey(key))))) send()
           else display(active.view)
         }
         environment.addEventListener("change", () => {
           if (root.dataset.active && !active.local) show(active.key, false, true)
         })
-        $("inspectUrl").onclick = () => display(3)
         $("copyUrl").onclick = () => copy($("copyUrl"), run.requests[0].url)
-        events($("views"), display)
-        events($("modes"), (i) => {
-          if (live !== Boolean(i)) {
-            live = Boolean(i)
-            show(active.key)
-          }
-        })
-        $("reset").onclick = () => show(active.key, true)
+        $("views").onchange = () => display($("views").selectedIndex)
+        $("modes").onchange = () => {
+          live = $("modes").selectedIndex === 1
+          show(active.key)
+        }
+        $("reset").onclick = () => {
+          show(active.key, true)
+          $("code").focus({preventScroll: true})
+        }
         $("copy").onclick = () => copy($("copy"), $("code").value)
         $("send").onclick = send
         $("code").oninput = () => {
           paint()
           drafts.set(draftKey(active.key), $("code").value)
+          $("reset").hidden = false
           if (run) {
             clearRun()
             run = result = null
@@ -5565,17 +5548,46 @@ ${run.code}
         const activate = (key) => {
           if (root.dataset.active !== key) show(key)
         }
-        items.forEach((item) => studios.set(item.key, { root, activate }))
-        // Initialize every editor without sending live requests on page load.
+        if (!lesson)
+          items.forEach((item) => studios.set(item.key, { root, activate }))
         activate(items[0].key)
       }
       document.querySelectorAll(".lab").forEach(createStudio)
+      // Keep each explanation in the reading order. Only build its editor on first use.
+      for (const root of document.querySelectorAll(".lesson")) {
+        const key = root.dataset.examples
+        const {title, intro} = examples.find(item => item.key === key)
+        const lab = document.createElement("div")
+        lab.className = "lab"
+        lab.dataset.examples = key
+        lab.append(...root.children)
+        root.innerHTML = '<h3>' + escapeHtml(title) + '</h3><p>' + escapeHtml(intro) +
+          '</p><details><summary><span>Open example</span><span>Close example</span>' +
+          '<span class="sr-only"> for ' + escapeHtml(title) + '</span></summary></details>'
+        const details = root.querySelector("details")
+        details.append(lab)
+        details.ontoggle = () => {
+          if (details.open && !lab.dataset.active) createStudio(lab)
+        }
+        studios.set(key, {root, activate: () => { details.open = true }})
+      }
+      for (const type of ["click", "focusin", "keydown"]) {
+        document.addEventListener(type, event => {
+          if (type === "keydown" && event.key !== "Escape") return
+          for (const menu of document.querySelectorAll(".downloads[open]")) {
+            if (type !== "keydown" && menu.contains(event.target)) continue
+            menu.open = false
+            if (type === "keydown") menu.querySelector("summary").focus()
+          }
+        })
+      }
       function openExample(key) {
         const studio = studios.get(key)
         if (!studio) return
         studio.activate(key)
-        studio.root.tabIndex = -1
-        studio.root.focus({preventScroll: true})
+        const target = studio.root.matches(".lesson") ? studio.root.querySelector("summary") : studio.root
+        if (target === studio.root) target.tabIndex = -1
+        target.focus({preventScroll: true})
         studio.root.scrollIntoView({ block: "start" })
       }
       function events(node, action) {

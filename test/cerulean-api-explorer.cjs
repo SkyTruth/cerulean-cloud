@@ -47,6 +47,9 @@ async function check(browser) {
     })
   })
   const ui = (lab, name) => lab.locator(`[data-ui="${name}"]`)
+  const example = key => page.locator('.lab[data-examples="' + key + '"]')
+  const lesson = key => page.locator('.lesson[data-examples="' + key + '"] > details > summary')
+  const downloads = lab => ui(lab, "downloads").locator("summary")
   const waitForRun = async (lab, state = "complete") => {
     await lab.locator(`:scope[data-state="${state}"]`).waitFor({ state: "attached" })
   }
@@ -55,7 +58,9 @@ async function check(browser) {
   await blank.route("**/*", route => route.abort())
   async function replay(lab, key, output) {
     const download = page.waitForEvent("download")
+    await downloads(lab).click()
     await ui(lab, "log").click()
+    assert(await ui(lab, "log").isHidden())
     const log = JSON.parse(fs.readFileSync(await (await download).path(), "utf8"))
     assert.equal(log.code, await ui(lab, "code").inputValue(), key)
     const actual = await blank.evaluate(async ({code, requests}) => {
@@ -75,7 +80,7 @@ async function check(browser) {
   async function inspect(lab, key) {
     await waitForRun(lab)
     assert.equal(await lab.getAttribute("data-active"), key)
-    await ui(lab, "views").getByText("JSON", { exact: true }).click()
+    await ui(lab, "views").selectOption("JSON")
     const output = JSON.parse(await ui(lab, "viewport").innerText())
     assert(output, key)
     await replay(lab, key, output)
@@ -150,7 +155,7 @@ async function check(browser) {
         "INFRA + VESSEL": 1,
         "No positive public match": 2,
       })
-    await ui(lab, "views").getByText("Requests").click()
+    await ui(lab, "views").selectOption("Requests")
     for (const text of await lab.locator(".request code").allTextContents()) {
       const params = new URL(text).searchParams
       if (key === "count" || key === "size") assert.equal(params.get("count"), "exact")
@@ -170,11 +175,11 @@ async function check(browser) {
   }
   async function expectLive(lab, target = "TEST") {
     await waitForRun(lab, "ready")
-    assert.equal(await ui(lab, "modes").locator('[aria-pressed="true"]').innerText(), "Live API")
+    assert.equal(await ui(lab, "modes").inputValue(), "Live API")
     assert.equal(await ui(lab, "status").innerText(), target + " · ready")
     assert.equal(await ui(lab, "urlBar").isVisible(), false)
   }
-  const useSample = (lab) => ui(lab, "modes").getByText("Sample data").click()
+  const useSample = (lab) => ui(lab, "modes").selectOption("Sample data")
   await page.goto("https://explorer.test/v2")
   const quick = page.locator("#quickstart .lab")
   assert.equal(await page.inputValue("#environment"), "test")
@@ -197,7 +202,7 @@ async function check(browser) {
   const groups = ["Collection", "Filters", "Result options", "Project tags"]
   const labels = { bbox: "filters", datetime: "filters", "bbox-only": "results", limit: "results",
     sortby: "results", f: "results", utm_medium: "tags", utm_source: "tags" }
-  assert.deepEqual(await ui(quick, "key").locator("span").allTextContents(), groups)
+  assert.deepEqual(await page.locator("#requestGroups dt").allTextContents(), groups)
   assert.deepEqual(await quick.locator(".request-url .group-name").allTextContents(), groups)
   assert.deepEqual(await page.locator("#parameters [scope=rowgroup]").allTextContents(), groups.slice(1))
   assert.equal(await page.locator("#collections code[data-group=collection]").count(), 7)
@@ -224,7 +229,7 @@ async function check(browser) {
   }
   assert.match(await ui(quick, "help").innerText(), /UTC/)
   await ui(quick, "code").blur()
-  assert.equal(await ui(quick, "modes").locator('[aria-pressed="true"]').innerText(), "Sample data")
+  assert.equal(await ui(quick, "modes").inputValue(), "Sample data")
   assert.equal(requests.length, 0)
   const withParam = (code, param) => code.replace('  f: "geojson",', `  ${param},\n  f: "geojson",`)
   await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
@@ -270,7 +275,7 @@ async function check(browser) {
     await logo.waitFor()
     assert.equal(await logo.evaluate((el) => getComputedStyle(el).fill), ink)
     assert.equal(await footprint.evaluate((el) => getComputedStyle(el).fill), slick)
-    const colors = await ui(quick, "key").locator("span").evaluateAll(els => els.map(el => getComputedStyle(el).color))
+    const colors = await page.locator("#requestGroups dt").evaluateAll(els => els.map(el => getComputedStyle(el).color))
     assert.equal(new Set(colors).size, 4)
     assert.deepEqual(await quick.locator(".request-url .group-name").evaluateAll(els =>
       els.map(el => getComputedStyle(el).color)), colors)
@@ -326,9 +331,10 @@ async function check(browser) {
   await ui(quick, "copyUrl").click()
   assert.equal(await page.evaluate(() => window.copied), url.href)
   await ui(quick, "summary").click()
-  await ui(quick, "inspectUrl").click()
+  assert(await ui(quick, "parts").isHidden())
+  await ui(quick, "views").selectOption("Requests")
   assert.equal(await quick.locator(".request code").innerText(), url.href)
-  await ui(quick, "views").getByText("Map", { exact: true }).click()
+  await ui(quick, "views").selectOption("Map")
   const map = quick.locator(".chart > svg")
   const viewBox = async () => (await map.getAttribute("viewBox")).split(" ").map(Number)
   const initial = await viewBox()
@@ -413,6 +419,11 @@ console.log(data)`))
   await page.getByRole("button", { name: "JavaScript", exact: true }).click()
   assert.match(await page.innerText("#snippet"), /await fetch/)
   const download = page.waitForEvent("download")
+  await downloads(quick).press("Enter")
+  await ui(quick, "json").press("Escape")
+  assert(await ui(quick, "json").isHidden())
+  assert(await downloads(quick).evaluate(el => document.activeElement === el))
+  await downloads(quick).click()
   await ui(quick, "json").click()
   const geojson = JSON.parse(fs.readFileSync(await (await download).path(), "utf8"))
   assert.equal(geojson.features.length, 3)
@@ -430,19 +441,32 @@ console.log(data)`))
   await waitForRun(quick)
   assert.equal(await quick.locator("[data-point]").count(), 6)
   assert.equal(await page.locator("#retired").count(), 0)
+  // The guide explains every follow-up before the reader opens its editor.
   const seen = new Set()
+  assert.equal(await page.locator("article .lesson").count(), 16)
+  assert.equal(await page.locator("article .lesson textarea").count(), 0)
+  assert.equal(await page.locator("article .lab .choices button, .request-key").count(), 0)
+  assert.equal(await page.locator('#contents a[href="#refresh"]').count(), 1)
+  assert.deepEqual(await example("raw").locator(".record tr", {hasText: "exclusion_reason"})
+    .locator("th, td").allTextContents(), ["exclusion_reason", "inactive"])
+  assert(await ui(example("raw"), "reset").isHidden())
+  assert(await ui(example("raw"), "parts").isHidden())
+  await ui(example("raw"), "summary").click()
+  assert(await ui(example("raw"), "parts").isVisible())
   for (const lab of await page.locator("article .lab").all()) {
-    await lab.scrollIntoViewIfNeeded()
-    const keys = (await lab.getAttribute("data-examples")).split(" ")
-    for (const [i, key] of keys.entries()) {
-      if (keys.length > 1) await ui(lab, "choices").locator("button").nth(i).click()
-      if (key === "inventory" || key === "screen") {
-        assert(await ui(lab, "modes").isHidden())
-        assert(await ui(lab, "key").isHidden())
-      } else assert.equal(await ui(lab, "modes").locator('[aria-pressed="true"]').innerText(), "Sample data")
-      await inspect(lab, key)
-      seen.add(key)
+    const key = await lab.getAttribute("data-examples")
+    const section = page.locator('.lesson[data-examples="' + key + '"]')
+    if (await section.count()) {
+      assert(await section.locator("h3").isVisible(), key)
+      assert(await section.locator(":scope > p").isVisible(), key)
+      assert(await lab.isHidden())
+      await lesson(key).press("Enter")
     }
+    await waitForRun(lab)
+    if (key === "inventory" || key === "screen") assert(await ui(lab, "modes").isHidden())
+    else assert.equal(await ui(lab, "modes").inputValue(), "Sample data")
+    await inspect(lab, key)
+    seen.add(key)
   }
   assert.equal(seen.size, 29)
   for (const [section, field, value, literal, n] of [
@@ -450,16 +474,16 @@ console.log(data)`))
     ["raw", "Detection ID", "1039", 'ids: "1039"', 1],
     ["observations", "End date (UTC)", "2025-05-05", "2025-05-05T00:00:00Z", 4],
   ]) {
-    const lab = page.locator(`#${section} .lab`)
-    await ui(lab, "choices").locator("button").first().click()
+    const lab = page.locator(`#${section} > .lab`)
     await waitForRun(lab)
     await lab.getByLabel(field, {exact: true}).fill(value)
     assert((await ui(lab, "code").inputValue()).includes(literal))
     await ui(lab, "send").click()
     await waitForRun(lab)
-    await ui(lab, "views").getByText("JSON", {exact: true}).click()
+    await ui(lab, "views").selectOption("JSON")
     const output = JSON.parse(await ui(lab, "viewport").innerText())
     assert.equal(output.features.length, n)
+    if (section === "raw") assert.equal(output.features[0].properties.exclusion_reason, "not_oil")
     await replay(lab, field, output)
   }
   const contract = JSON.parse(
@@ -475,9 +499,10 @@ console.log(data)`))
   assert(await page.locator('#interpretation a[href*="cerulean-investigation/SKILL.md"]').count())
   // The full first footprint crosses this narrow strip, but its center is outside.
   // A hole in a second polygon excludes a different detection inside the overall bbox.
-  const boundary = page.locator("#boundaries .lab")
+  const boundary = example("boundary")
+  const inventory = example("inventory")
   const choose = (name, geojson) =>
-    ui(boundary, name).setInputFiles({
+    ui(example(name), name).setInputFiles({
       name: name + ".geojson",
       mimeType: "application/geo+json",
       buffer: Buffer.from(JSON.stringify(geojson)),
@@ -496,7 +521,6 @@ console.log(data)`))
       [rectangle(11.9, 36.8, 12.5, 37.5), rectangle(12, 37, 12.4, 37.4)],
     ],
   }
-  await ui(boundary, "choices").getByText("Boundary filter").click()
   await waitForRun(boundary)
   await choose("boundary", region)
   await waitForRun(boundary, "ready")
@@ -505,8 +529,9 @@ console.log(data)`))
   assert.equal(await boundary.locator("[data-point]").count(), 1)
   assert.match(await boundary.locator(".readout").innerText(), /1042/)
   assert.match(await ui(boundary, "url").textContent(), /bbox=11.9%2C36.8%2C15.75%2C37.75/)
-  await ui(boundary, "choices").getByText("Imagery coverage").click()
-  await waitForRun(boundary, "error")
+  await waitForRun(inventory, "ready")
+  await ui(inventory, "send").click()
+  await waitForRun(inventory, "error")
   await choose("inventory", {
     type: "FeatureCollection",
     features: [
@@ -517,13 +542,12 @@ console.log(data)`))
       },
     ],
   })
-  await waitForRun(boundary, "ready")
-  await ui(boundary, "send").click()
-  await waitForRun(boundary)
-  const coverage = JSON.parse(await ui(boundary, "viewport").innerText())
+  await waitForRun(inventory, "ready")
+  await ui(inventory, "send").click()
+  await waitForRun(inventory)
+  const coverage = JSON.parse(await ui(inventory, "viewport").innerText())
   assert.equal(coverage.estimated_percent_seen_once, 100)
   assert.deepEqual(coverage.gaps_hours, [72, 96])
-  await ui(boundary, "choices").getByText("Boundary filter").click()
   await waitForRun(boundary)
   await choose("boundary", { type: "Polygon", coordinates: [rectangle(-179, 1, 179, 3)] })
   await page.waitForSelector("#boundaries .files .bad")
@@ -543,11 +567,13 @@ console.log(data)`))
     [],
   )
   // Each editor owns its draft and selected result.
-  const filters = page.locator("#detections .lab")
-  await filters.getByText("Filter by area", { exact: true }).click()
+  const filters = example("size")
   await ui(filters, "code").fill("console.log({ edited: true })")
-  await filters.getByText("Rank by score", { exact: true }).click()
-  await filters.getByText("Filter by area", { exact: true }).click()
+  assert(await ui(filters, "reset").isVisible())
+  await lesson("size").click()
+  assert(await filters.isHidden())
+  assert(await example("rank").isVisible())
+  await lesson("size").click()
   assert.equal(await ui(filters, "code").inputValue(), "console.log({ edited: true })")
   assert.match(await editor.inputValue(), /api.curated_slicks/)
   await page.keyboard.press("Control+k")
@@ -572,24 +598,31 @@ console.log(data)`))
   await page.emulateMedia({ colorScheme: "dark" })
   await page.goto("https://explorer.test/#example-batch")
   await waitForRun(page.locator('#scenes .lab[data-active="batch"]'))
-  await checkTarget("#scenes .lab")
-  assert.equal(await page.locator("article .lab").count(), 12)
+  await checkTarget('#scenes .lesson[data-examples="batch"]')
+  assert.equal(await page.locator("article .lab").count(), 29)
+  assert.equal(await page.locator("article .lesson textarea").count(), 1)
+  assert(await example("one").isVisible())
   if (await page.locator("#enable").count()) {
     await page.click("#retired summary")
     await page.click("#enable")
     const legacy = page.locator("#retired .lab")
     await waitForRun(legacy)
     for (const key of (await legacy.getAttribute("data-examples")).split(" ")) {
-      await legacy.locator("select").selectOption(key)
+      await ui(legacy, "choices").locator("select").selectOption(key)
       await inspect(legacy, key)
     }
   }
   assert.equal(requests.length, 0)
   await useSample(quick)
   await waitForRun(quick)
+  await example("raw").getByLabel("Detection ID").fill("1039")
   for (const width of [320, 375, 655, 656, 728, 960, 1440, 1600]) {
     await page.setViewportSize({ width, height: 800 })
     assert.equal(await logo.count(), 1, "one visible Cerulean logo at " + width)
+    for (const lab of [example("raw"), quick]) {
+      assert(await lab.locator(".toolbar").evaluateAll(bars =>
+        bars.every(bar => bar.scrollWidth <= bar.clientWidth)), "toolbar at " + width)
+    }
     await page.waitForFunction(() => {
       const lab = document.querySelector("#quickstart .lab")
       const code = lab.querySelector("textarea")
@@ -622,7 +655,7 @@ console.log(data)`))
   await waitForRun(quick)
   const sampleDraft = (await editor.inputValue()).replace("2025-05-08", "2025-05-05")
   await editor.fill(sampleDraft)
-  await ui(quick, "modes").getByText("Live API").click()
+  await ui(quick, "modes").selectOption("Live API")
   await expectLive(quick)
   const live = await editor.inputValue()
   assert.match(live, /source_count > 0/)
@@ -669,7 +702,7 @@ console.log(data)`))
   assert((await page.innerText("#credit")).includes(stagingOrigin))
   assert.equal(requests.length, 2)
   requests.length = 0
-  await ui(quick, "reset").click()
+  assert(await ui(quick, "reset").isHidden())
   await boxes.check()
   assert.match(await editor.inputValue(), /"bbox-only": true/)
   assert.equal(requests.length, 0)
@@ -679,10 +712,14 @@ console.log(data)`))
   assert.equal(requests[0].searchParams.get("bbox-only"), "true")
   assert.equal(await ui(quick, "url").textContent(), requests[0].href)
   requests.length = 0
-  const exporting = page.locator("#pagination .lab")
-  await ui(exporting, "choices").getByText("Export every page").click()
-  await ui(exporting, "modes").getByText("Live API").click()
+  const exporting = example("export")
+  await lesson("export").click()
+  await ui(exporting, "modes").selectOption("Live API")
   await expectLive(exporting, "STAGING")
+  await lesson("export").click()
+  await lesson("export").click()
+  await expectLive(exporting, "STAGING")
+  assert.equal(requests.length, 0)
   await ui(exporting, "send").click()
   await waitForRun(exporting, "error")
   assert.match(await ui(exporting, "viewport").innerText(), /repeated ID/)
@@ -706,9 +743,9 @@ console.log(data)`))
   assert.equal(new URL(page.url()).searchParams.get("env"), "production")
   await page.goto("https://explorer.test/?env=staging#example-batch")
   await waitForRun(quick)
-  await ui(quick, "modes").getByText("Live API").click()
+  await ui(quick, "modes").selectOption("Live API")
   await expectLive(quick, "STAGING")
-  await ui(page.locator("#scenes .lab"), "modes").getByText("Live API").click()
+  await ui(example("batch"), "modes").selectOption("Live API")
   await expectLive(page.locator('#scenes .lab[data-active="batch"]'), "STAGING")
   assert.equal(await page.inputValue("#environment"), "staging")
   assert.equal(await page.innerText("#baseUrl"), stagingOrigin)
