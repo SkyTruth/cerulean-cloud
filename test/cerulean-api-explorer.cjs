@@ -79,7 +79,10 @@ async function check(browser) {
     const output = JSON.parse(await ui(lab, "viewport").innerText())
     assert(output, key)
     await replay(lab, key, output)
-    if (key === "size") assert.deepEqual(output, { all: 6, above_km2: 5, selected: 2 })
+    if (key === "size") {
+      assert.deepEqual(output, { all: 6, above_km2: 5, selected: 2 })
+      assert.equal(await ui(lab, "paint").locator("[data-key=filter]").getAttribute("data-group"), "filters")
+    }
     if (key === "count") assert.deepEqual(output, { total: 6, received: 1 })
     if (key === "first") assert.equal(output.numberMatched, null)
     if (key === "screen")
@@ -186,6 +189,18 @@ async function check(browser) {
     "server", "path", "search", "bbox", "datetime", "start", "end", "bbox-only",
     "limit", "sortby", "f", "utm_medium", "utm_source", "fetch", "check", "json", "log",
   ])
+  const groups = ["Collection", "Filters", "Result options", "Project tags"]
+  const labels = { bbox: "filters", datetime: "filters", "bbox-only": "results", limit: "results",
+    sortby: "results", f: "results", utm_medium: "tags", utm_source: "tags" }
+  assert.deepEqual(await ui(quick, "key").locator("span").allTextContents(), groups)
+  assert.deepEqual(await quick.locator(".request-url .group-name").allTextContents(), groups)
+  assert.deepEqual(await page.locator("#parameters [scope=rowgroup]").allTextContents(), groups.slice(1))
+  assert.equal(await page.locator("#collections code[data-group=collection]").count(), 7)
+  assert.equal(await paint.locator('[data-key="path"]').getAttribute("data-group"), "collection")
+  for (const [param, group] of Object.entries(labels)) {
+    assert.equal(await paint.locator(`[data-key="${param}"]`).getAttribute("data-group"), group, param)
+    assert.equal(await ui(quick, "parts").locator(`[data-param="${param}"]`).getAttribute("data-group"), group, param)
+  }
   assert(!first.includes("Shape detail"))
   assert.match(await ui(quick, "parts").innerText(), /West, south, east, north/)
   const bboxLine = paint.locator('[data-key="bbox"]')
@@ -195,7 +210,7 @@ async function check(browser) {
     el.setSelectionRange(el.value.indexOf("bbox:"), el.value.indexOf("bbox:"))
   })
   await ui(quick, "code").press("ArrowRight")
-  assert.match(await ui(quick, "help").innerText(), /West, south, east, north/)
+  assert.match(await ui(quick, "help").innerText(), /^Filters · West, south, east, north/)
   assert.equal(await ui(quick, "parts").locator(".related").getAttribute("data-param"), "bbox")
   // A long bounding box may wrap onto a second visual line.
   for (let i = 0; i < 2; i++) {
@@ -250,6 +265,10 @@ async function check(browser) {
     await logo.waitFor()
     assert.equal(await logo.evaluate((el) => getComputedStyle(el).fill), ink)
     assert.equal(await footprint.evaluate((el) => getComputedStyle(el).fill), slick)
+    const colors = await ui(quick, "key").locator("span").evaluateAll(els => els.map(el => getComputedStyle(el).color))
+    assert.equal(new Set(colors).size, 4)
+    assert.deepEqual(await quick.locator(".request-url .group-name").evaluateAll(els =>
+      els.map(el => getComputedStyle(el).color)), colors)
   }
   const hero = page.locator(".hero > svg")
   assert.equal(await page.locator(".use-bounds, .hero button, .hero circle").count(), 0)
@@ -289,7 +308,15 @@ async function check(browser) {
     utm_medium: "api-guide",
     utm_source: "unidentified-api-user",
   })
-  assert.match(await ui(quick, "address").innerText(), /api.curated_slicks/)
+  // Presentation must keep the actual order, all tags and the exact URL copied by clients.
+  assert.equal(await ui(quick, "address").innerText(), url.origin + url.pathname)
+  assert.deepEqual(await ui(quick, "parts").locator("[data-param]").evaluateAll(rows =>
+    rows.map(row => [row.dataset.param, row.querySelector("code:last-of-type").textContent])
+  ), [...url.searchParams])
+  assert.equal(await page.textContent("#requests .endpoint code"),
+    url.origin + url.pathname + "?ids=1042&f=geojson&utm_medium=api-guide&utm_source=coast-watch")
+  assert.equal(await page.textContent("#snippet"), `curl -fsS "${url.href}"`)
+  assert.equal(await page.locator("#snippet [data-group=tags]").count(), 2)
   assert.match(await ui(quick, "parts").innerText(), /11.6,35.55,17.25,39.1/)
   await ui(quick, "copyUrl").click()
   assert.equal(await page.evaluate(() => window.copied), url.href)
@@ -406,6 +433,7 @@ console.log(data)`))
       if (keys.length > 1) await ui(lab, "choices").locator("button").nth(i).click()
       if (key === "inventory" || key === "screen") {
         assert(await ui(lab, "modes").isHidden())
+        assert(await ui(lab, "key").isHidden())
       } else assert.equal(await ui(lab, "modes").locator('[aria-pressed="true"]').innerText(), "Sample data")
       await inspect(lab, key)
       seen.add(key)

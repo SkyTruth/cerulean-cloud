@@ -789,6 +789,28 @@
         overflow: hidden;
         text-overflow: ellipsis;
       }
+      /* The editor and snippets always use the dark palette, even in light mode. */
+      [data-group="collection"] { --accent: light-dark(#006973, #7bd6dc) }
+      [data-group="filters"] { --accent: light-dark(#276b34, #a6dfaf) }
+      [data-group="results"] { --accent: light-dark(#934608, #ffc47a) }
+      [data-group="tags"] { --accent: light-dark(#69429b, #d0b8ff) }
+      :is(code, span, dt, th, b)[data-group]:not(.code-line) { color: var(--accent) }
+      .request-key {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 20px;
+        font-size: .875rem;
+        line-height: 1.2;
+        font-weight: 500;
+        margin: 0 0 12px;
+      }
+      .request-key span, .group-name {
+        border-left: 3px solid;
+        padding-left: 7px;
+      }
+      @container (max-width: 420px) {
+        .request-key { display: grid; grid-template-columns: auto 1fr }
+      }
       .request-url {
         margin-top: 12px;
         border: 1px solid var(--line);
@@ -798,13 +820,13 @@
       }
       .request-url .row {
         padding: 8px 13px;
-        gap: 10px;
+        gap: 8px;
         align-items: baseline;
-        flex-wrap: wrap;
       }
-      .request-url b {
-        font: 700 12px var(--mono);
-        color: var(--link);
+      .request-url .row .group-name { flex: 0 0 8rem }
+      @container (max-width: 720px) {
+        .request-url .row .group-name { flex: 1 }
+        .request-url .row [data-ui="address"] { order: 1; flex-basis: 100% }
       }
       .request-url code {
         padding: 0;
@@ -821,31 +843,45 @@
         color: var(--muted);
       }
       [data-ui="address"] strong {
-        color: var(--link);
+        display: inline-block;
+        max-width: 100%;
+        color: var(--accent);
       }
       [data-ui="parts"] {
         padding: 0 13px 10px;
-        font-size: 0.875rem;
+        font-size: .875rem;
       }
       [data-ui="parts"] div {
         display: grid;
-        grid-template-columns: minmax(90px, 19%) minmax(0, 1fr);
-        gap: 6px;
-        padding: 4px 0;
+        grid-template-columns: minmax(96px, 19%) minmax(0, 1fr);
+        gap: 4px 8px;
+        padding: 6px 0;
         border-top: 1px solid var(--line);
       }
-      [data-ui="parts"] .meaning {
-        grid-column: 2;
-        color: var(--muted);
+      .group-name {
+        grid-column: 1 / -1;
+        color: var(--accent);
         font-size: .875rem;
+        font-weight: 500;
+        line-height: 1.3;
+        margin: 4px 0;
+      }
+      [data-ui="parts"] .meaning {
+        grid-column: 1 / -1;
+        color: var(--muted);
         line-height: 1.4;
       }
-      @container (width > 680px) {
-        [data-ui="parts"] div { grid-template-columns: 16% minmax(0, 1.2fr) minmax(0, 1fr); align-items: center }
-        [data-ui="parts"] .meaning { grid-column: 3; padding-left: 12px }
+      @container (width > 720px) {
+        [data-ui="parts"] div {
+          grid-template-columns: 8rem 15% minmax(0, 1fr) minmax(0, 1.2fr);
+          align-items: baseline;
+        }
+        .group-name { grid-column: 1; margin: 0 }
+        [data-ui="parts"] .param { grid-column: 2 }
+        [data-ui="parts"] .meaning { grid-column: 4; padding-left: 8px }
       }
-      [data-ui="parts"] .related { background: var(--highlight) }
-      [data-ui="parts"] code:first-child { color: var(--link) }
+      .request-url .related { background: var(--highlight) }
+      [data-ui="parts"] .param { color: var(--accent) }
       [data-ui="parts"] i { color: var(--muted); font-style: normal }
       .request-url button {
         font-size: 13px;
@@ -1192,7 +1228,7 @@
         width: 16px;
         height: 16px;
         padding: 0;
-        accent-color: var(--primary);
+        accent-color: var(--accent);
       }
       .example-label {
         font-size: 15px;
@@ -1278,6 +1314,7 @@
         font-weight: 500;
         margin: 12px 0;
       }
+      .example-input, .boxes { color: var(--accent) }
       .example-input input {
         padding: 6px 9px;
         font-size: max(16px, 1rem);
@@ -1309,8 +1346,11 @@
       .result-panel {
         min-width: 0;
       }
-      .editor-panel {
+      .editor-panel, .snippet {
         color-scheme: dark;
+        --accent: #bfced1;
+      }
+      .editor-panel {
         background: #0e171b;
         color: #edf5f6;
       }
@@ -1406,15 +1446,10 @@
         display: block;
         position: relative;
         min-height: 1lh;
-        --accent: #7bd6dc;
       }
-      .code-line[data-group="scope"] { --accent: #a6dfaf }
-      .code-line[data-group="output"] { --accent: #ffc47a }
-      .code-line[data-group="credit"] { --accent: #c5b0f3 }
-      .code-line[data-group="read"] { --accent: #84c9ff }
       .code-line .param { color: var(--accent) }
-      .code-line .method { color: #9fceff }
-      .code-line .keyword { color: #d3b8ff }
+      .code-line .method { color: #c8dcf4 }
+      .code-line .keyword { color: #bcc9dd }
       .code-line[data-label]::after {
         content: "";
         position: absolute;
@@ -1456,14 +1491,6 @@
           white-space: nowrap;
         }
         .annotated .code-line.current::after { color: #fff; opacity: 1 }
-      }
-      .code-line .string {
-        color: #a6e4d2;
-        font-style: normal;
-      }
-      .code-line .value {
-        color: #ffc266;
-        font-weight: 400;
       }
       .code-line .comment {
         color: #a7b8ba;
@@ -2225,10 +2252,11 @@
             <p>
               Set <strong>End date</strong> to <strong>May 5, 2025</strong> and press <strong>Send</strong>.
               You’ll see three detections from May 1 through May 4. The search stops at midnight
-              as May 5 begins. Watch the date change in the code. Select a line to see what it does.
+              as May 5 begins. Select a line of code to see how it fits into
+              <a href="#requests">the four parts of a request</a>.
             </p>
             <div class="lab" data-examples="area">
-              <label class="boxes" hidden><input type="checkbox" />Fast boxes</label>
+              <label class="boxes" data-group="results" hidden><input type="checkbox" />Fast boxes</label>
             </div>
             <h3>What did you find?</h3>
             <p>
@@ -2239,8 +2267,11 @@
             <p>
               Choose <strong>Rows</strong> for a table. <strong>JSON</strong> shows the data
               your code prints. Choose <strong>Requests</strong> for the exact web addresses used.
-              Try <strong>Fast boxes</strong> for a lighter map, then switch back to full outlines
-              before checking whether a slick touches a boundary.
+            </p>
+            <p>
+              Try <strong>Fast boxes</strong>. The same detections now appear as rectangles.
+              <code>bbox</code> filters by location. <code>bbox-only</code> changes the shape you
+              get back. Switch back to full outlines to check whether a slick touches a boundary.
             </p>
             <details>
               <summary>How do I try a live request?</summary>
@@ -2260,31 +2291,53 @@
           <section id="requests">
             <h2>Build a request</h2>
             <p>
-              A request is a web address that describes what you want. The browser sends it with
-              <code>GET</code>, which asks Cerulean to read records. You can paste the same address
-              into a browser or use it in your own application.
+              A <code>GET</code> request asks Cerulean to read records. The web address (URL)
+              tells Cerulean what you want. <strong>Live API</strong> sends the request to the
+              selected server. <strong>Sample data</strong> answers it in your browser.
             </p>
-            <div class="endpoint"><b>GET</b><code>/collections/api.curated_slicks/items</code></div>
             <h3>Where does the URL come from?</h3>
-            <ol>
-              <li><strong>Choose a server.</strong> The environment at the top sets the start of the address,
-                <code id="collectionBase"></code></li>
-              <li><strong>Choose the records.</strong> The <code>url.pathname</code> line puts the
-                collection name, such as <code>api.curated_slicks</code>, between
-                <code>/collections/</code> and <code>/items</code>.</li>
-              <li><strong>Narrow the search.</strong> A <code>?</code> starts the options. Join them with
-                <code>&amp;</code>. For example, <code>?ids=1042&amp;f=geojson</code> asks for a single
-                sample ID in a format that includes the map shape.</li>
-            </ol>
             <p>
-              In the <a href="#quickstart">first search</a>, <code>bbox</code> sets the west, south, east
-              and north edges of a rectangle. <code>datetime</code> sets the dates.
-              <code>URLSearchParams</code> turns the options on the <code>url.search</code> line
-              into the part after <code>?</code>.
-              A comma becomes <code>%2C</code> in the address. Type ordinary commas in the editor.
-              Under the result, <strong>Full URL</strong> includes the response format
-              (<code>f</code>) and usage tags (<code>utm_source</code> and <code>utm_medium</code>).
-              <strong>Copy URL</strong> copies that complete address.
+              The environment in the header selects the server. The rest of the address describes
+              the request. Here’s how a project called Coast Watch would look up fictional detection 1042.
+            </p>
+            <div class="endpoint">
+              <b>GET</b>
+              <code><span id="collectionBase"></span><wbr><span data-group="collection">api.curated_slicks</span>/items?<span data-group="filters">ids=1042</span>&amp;<span data-group="results">f=geojson</span>&amp;<span data-group="tags">utm_medium=api-guide&amp;utm_source=coast-watch</span></code>
+            </div>
+            <dl class="helpers" id="requestGroups">
+              <dt data-group="collection">Collection</dt>
+              <dd>
+                <strong>What do I want to search?</strong> Choose a <a href="#collections">collection</a>
+                such as <code>api.curated_slicks</code> for screened detections. Its name goes
+                between <code>/collections/</code> and <code>/items</code> on the <code>url.pathname</code> line.
+              </dd>
+              <dt data-group="filters">Filters</dt>
+              <dd>
+                <strong>Which records match?</strong> Use <code>ids</code> for a known detection.
+                To explore a coast, replace it with <code>bbox</code> for the map area and
+                <code>datetime</code> for the dates. Add <code>filter</code> to
+                <a href="#example-size">find slicks larger than 5 km²</a>.
+              </dd>
+              <dt data-group="results">Result options</dt>
+              <dd>
+                <strong>How should the results come back?</strong> Choose a format with <code>f</code>.
+                GeoJSON includes map shapes. Use <code>bbox-only</code> for simpler shapes and
+                <code>limit</code> to set the page size.
+              </dd>
+              <dt data-group="tags">Project tags</dt>
+              <dd>
+                <strong>Which project sent the request?</strong> The API accepts anonymous requests.
+                To identify your project, put a public name in <code>utm_source</code> and
+                the tool you’re using in <code>utm_medium</code>.
+                If you need help, share the tags and the request time in UTC so SkyTruth can
+                find your request. Keep personal details and credentials out of URLs.
+              </dd>
+            </dl>
+            <p>
+              A <code>?</code> starts the options. Use <code>&amp;</code> between them.
+              In JavaScript, <code>URLSearchParams</code> builds this part of the URL for you on the
+              <code>url.search</code> line. Type ordinary commas in the editor. <strong>Full URL</strong>
+              shows them as <code>%2C</code>. <strong>Copy URL</strong> copies the complete address.
             </p>
             <h3>Use the code in your application</h3>
             <p>
@@ -2296,8 +2349,7 @@
             <p>
               <strong>Sample data works only on this page.</strong> Here the browser answers the same
               request from fictional records. Copied code and URLs contact the displayed server, so
-              sample IDs may return different results or none at all. Replace <code>utm_source</code>
-              with a public project name. Never put credentials or personal details in a URL.
+              sample IDs may return different results or none at all.
             </p>
             <p>
               Prefer Python or a terminal? These examples use the first URL from your most recent
@@ -2386,7 +2438,7 @@
               The sample ship appears in three possible matches. Choose <strong>Linked detections</strong>
               to see their outlines. For an offshore platform, use <strong>Structure ID</strong> instead.
             </p>
-            <div class="endpoint"><b>GET</b><code>/collections/api.source_associations/items</code></div>
+            <div class="endpoint"><b>GET</b><code>/collections/<span data-group="collection">api.source_associations</span>/items</code></div>
             <div class="lab" data-examples="vessel structure linked" data-labels="Vessel MMSI|Structure ID|Linked detections"></div>
             <p>
               Read <code>slick_id</code> to find the <a href="#scenes">detection</a>. The row’s own
@@ -2503,7 +2555,10 @@
             <p>
               <code>count=exact</code> asks for the total. The service sends just one record with
               <code>limit=1</code>, but <code>numberMatched</code> still counts the entire search.
-              Area is in square metres, so multiply km² by one million.
+              In <strong>Filter by area</strong>, the second request adds <code>filter</code>
+              with <code data-group="filters">area_m2 &gt; 5000000</code>.
+              That tests the size of each slick in square metres. The <code>bbox</code> still sets
+              the part of the map you’re searching.
             </p>
             <p>
               To decide what to investigate first, try <strong>Rank by score</strong>. It shows
@@ -2761,23 +2816,27 @@
           </section>
           <section id="parameters">
             <h2>URL parameters</h2>
-            <p>Use <code>/items/{id}</code> to retrieve one feature, or <code>/items?ids=…</code> for a list.
-              To see the fields you can search, add <code>/queryables</code> to the collection address
-              in place of <code>/items</code>.</p>
+            <p>
+              Start with a <a href="#collections">collection</a> such as <code>api.curated_slicks</code>.
+              Use <code>/items/{id}</code> for one record. For a search, add the options below
+              after <code>/items?</code>. Replace <code>/items</code> with <code>/queryables</code>
+              to see the fields you can search.
+            </p>
             <div class="tablewrap">
               <table>
                 <thead>
                   <tr>
-                    <th>Parameter</th>
-                    <th>How to use it</th>
+                    <th scope="col">Parameter</th>
+                    <th scope="col">How to use it</th>
                   </tr>
                 </thead>
                 <tbody>
+                  <tr><th scope="rowgroup" colspan="2" data-group="filters">Filters</th></tr>
                   <tr>
                     <td><code>bbox</code></td>
                     <td>
                       West, south, east, north in WGS84 degrees. A footprint qualifies when it intersects the
-                      box. The API returns the entire footprint. Split crossings of the date line into two
+                      box, even if part of it lies outside. Split crossings of the date line into two
                       boxes and deduplicate results by ID.
                     </td>
                   </tr>
@@ -2798,12 +2857,21 @@
                   <tr>
                     <td><code>filter</code></td>
                     <td>
-                      A condition written in the CQL2 filter language, such as <code>area_m2 &gt; 5000000</code>. Combine conditions with
+                      Use a condition like <code data-group="filters">area_m2 &gt; 5000000</code> for slicks larger than
+                      5 km². Combine conditions in the CQL2 filter language with
                       <code>AND</code> or <code>OR</code>. Use single quotes for string values.
                       Older deployments can return the same rows for <code>IS NOT NULL</code> and
                       <code>IS NULL</code>. Until verified, check nulls locally on a complete, scoped result.
                     </td>
                   </tr>
+                  <tr>
+                    <td>Field name</td>
+                    <td>For an exact match, use a field as the parameter name. For example,
+                      <code data-group="filters">source_type=VESSEL</code> selects vessel matches in <code>api.source_associations</code>.</td>
+                  </tr>
+                </tbody>
+                <tbody>
+                  <tr><th scope="rowgroup" colspan="2" data-group="results">Result options</th></tr>
                   <tr>
                     <td><code>properties</code></td>
                     <td>Comma-separated fields. Include the ID you need for joins and duplicate checks.</td>
@@ -2846,6 +2914,20 @@
                       Request <code>geojson</code> explicitly to keep geometry and nested IDs, or
                       <code>csv</code> for a flat download. The editors request GeoJSON.
                     </td>
+                  </tr>
+                </tbody>
+                <tbody>
+                  <tr><th scope="rowgroup" colspan="2" data-group="tags">Project tags</th></tr>
+                  <tr>
+                    <td><code>utm_source</code></td>
+                    <td>Use a public organization or project name like <code>coast-watch</code>.
+                      Keep <code>unidentified-api-user</code> to omit your project name.</td>
+                  </tr>
+                  <tr>
+                    <td><code>utm_medium</code></td>
+                    <td>Use <code>api-guide</code> for this guide or <code>agentic</code> for an
+                      <a href="#interpretation">AI agent</a>. The editor includes both tags.
+                      They help with support and have no effect on which records you receive.</td>
                   </tr>
                 </tbody>
               </table>
@@ -2988,6 +3070,7 @@
       <div data-ui="liveHelp" hidden>
         <p data-ui="target"></p>
       </div>
+      <div class="request-key" data-ui="key" role="group" aria-label="Parts of a request"></div>
       <div class="studio">
         <div class="editor-panel">
           <div class="toolbar">
@@ -3031,8 +3114,8 @@
         </div>
       </div>
       <div class="request-url" data-ui="urlBar" hidden>
-        <div class="row">
-          <b>GET</b>
+        <div class="row" data-group="collection">
+          <span class="group-name">Collection</span>
           <code data-ui="address"></code>
           <button data-ui="copyUrl">Copy URL</button>
         </div>
@@ -3637,8 +3720,8 @@ const data = await response.json()`
   ${week},
   "geom-column": "none",
   limit: 100`
-      const testQuickstart = pageCode(slicks, `limit: 10,
-  filter: "source_count > 0",
+      const testQuickstart = pageCode(slicks, `filter: "source_count > 0",
+  limit: 10,
   sortby: "-slick_timestamp,-id",
   "bbox-only": false`)
 
@@ -4497,7 +4580,7 @@ if (!response.ok) throw new Error("HTTP " + response.status)
 const data = await response.json()
 console.log(data)`,
         ]
-        $("snippet").textContent = snippets[snippetLanguage]
+        $("snippet").innerHTML = snippets[snippetLanguage].split(url).map(escapeHtml).join(coloredUrl(url))
       }
       events($("languages"), (i) => {
         snippetLanguage = i
@@ -4644,41 +4727,73 @@ console.log(data)`,
           },
         }
       }
-      // Plain-language labels for the editable code and the decoded URL.
+      // Reuse the guide’s four labels in the editor, URL breakdown and spoken hints.
+      const groupNames = Object.fromEntries(
+        [...document.querySelectorAll("#requestGroups dt")].map(el => [el.dataset.group, el.textContent])
+      )
       const lineNotes = {
-        server: ["request", "Server", "The selected server answers the request. Change it in the header."],
-        path: ["request", "Collection", "The collection chooses the dataset. /items asks for its records."],
-        search: ["request", "Options", "URLSearchParams joins these options with & and encodes the values."],
-        bbox: ["scope", "Map area", "West, south, east, north in degrees. Include shapes that touch this box."],
-        datetime: ["scope", "Time range", "Use image times in UTC. A slash separates the start and end."],
-        start: ["scope", "Start at", "Include images taken at or after this time."],
-        end: ["scope", "Stop before", "An image taken at this exact time falls outside the search."],
-        "bbox-only": ["output", "Shape detail", "False draws the full outline. True sends a smaller rectangle."],
-        "geom-column": ["output", "Geometry", "Use none to omit shapes when you only need a table."],
-        limit: ["output", "Page size", "Maximum number of records to return on this page."],
-        sortby: ["output", "Order", "Sort by these fields in order. A minus sign puts larger or newer values first."],
-        count: ["output", "Total", "Ask for an exact count across all pages of this search."],
-        f: ["output", "File format", "GeoJSON carries both the shape and the details of each record."],
-        utm_medium: ["credit", "Access via", "Identifies the tool used to make this request."],
-        utm_source: ["credit", "Your project", "Replace this with a public project name. Keep personal details out."],
-        ids: ["scope", "Record IDs", "Choose one record or a comma-separated list of IDs."],
-        source_type: ["scope", "Source type", "Choose a type of source, such as a vessel or platform."],
-        source_ext_id: ["scope", "Source ID", "The provider’s identifier, including any leading zeros."],
-        properties: ["output", "Fields", "Return only these fields for each record."],
-        filter: ["scope", "Condition", "Keep records that meet this condition."],
-        processing_status: ["scope", "Processing", "Filter by the outcome of the most recent processing attempt."],
-        detection_count: ["scope", "Detections", "Filter by the number of retained detections in the whole scene."],
-        active: ["scope", "Active status", "True keeps only active detections."],
-        is_curated: ["scope", "Map checks", "False finds records excluded from the curated collection."],
-        fetch: ["read", "Send", "Send the completed URL and wait for the server to reply."],
-        check: ["read", "Check reply", "Stop and show the HTTP status if the request failed."],
-        json: ["read", "Read data", "Read the JSON reply as a JavaScript value."],
-        log: ["read", "Show result", "The guide shows the last value printed here. Elsewhere it appears in the console."],
+        server: ["", "Server", "The selected server answers the request. Change it in the header."],
+        path: ["collection", "Collection", "The collection chooses the dataset. /items asks for its records."],
+        search: ["", "Options", "URLSearchParams joins these options with & and encodes the values."],
+        bbox: ["filters", "Map area", "West, south, east, north in degrees. Include shapes that touch this box."],
+        "datetime-column": ["filters", "Time field", "Choose the field to use for the time range."],
+        "filter-lang": ["filters", "Filter syntax", "Tell the server how to read the filter expression."],
+        scene_id: ["filters", "Scene ID", "Keep records from this satellite image."],
+        datetime: ["filters", "Time range", "Use image times in UTC. A slash separates the start and end."],
+        start: ["filters", "Start at", "Include images taken at or after this time."],
+        end: ["filters", "Stop before", "An image taken at this exact time falls outside the search."],
+        ids: ["filters", "Record IDs", "Choose one record or a comma-separated list of IDs."],
+        source_type: ["filters", "Source type", "Choose a type of source, such as a vessel or platform."],
+        source_ext_id: ["filters", "Source ID", "The provider’s identifier, including any leading zeros."],
+        filter: ["filters", "Condition", "Keep records that meet a condition, such as a minimum slick area."],
+        processing_status: ["filters", "Processing", "Filter by the outcome of the most recent processing attempt."],
+        detection_count: ["filters", "Detections", "Filter by the number of retained detections in the whole scene."],
+        active: ["filters", "Active status", "True keeps only active detections."],
+        is_curated: ["filters", "Map checks", "False finds records excluded from the curated collection."],
+        "bbox-only": ["results", "Shape detail", "True returns a rectangle around each match. False keeps the full shape."],
+        "geom-column": ["results", "Geometry", "Use none to omit shapes when you only need a table."],
+        limit: ["results", "Page size", "Maximum number of records to return on this page."],
+        cursor: ["results", "Resume", "Continue after the last ID on the previous page."],
+        offset: ["results", "Skip rows", "Skip this many records before returning a page."],
+        simplify: ["results", "Simplify", "Reduce the detail in the returned shapes."],
+        sortby: ["results", "Order", "Sort by these fields in order. A minus sign puts larger or newer values first."],
+        count: ["results", "Total", "Use exact to count matches across all pages. Use none to skip the count."],
+        f: ["results", "File format", "GeoJSON carries both the shape and the details of each record."],
+        properties: ["results", "Fields", "Return only these fields for each record."],
+        utm_medium: ["tags", "Access via", "Identify the tool sending the request. This guide uses api-guide."],
+        utm_source: ["tags", "Your project", "Use a public project name so support can find your request."],
+        fetch: ["", "Send", "Send the completed URL and wait for the server to reply."],
+        check: ["", "Check reply", "Stop and show the HTTP status if the request failed."],
+        json: ["", "Read data", "Read the JSON reply as a JavaScript value."],
+        log: ["", "Show result", "The guide shows the last value printed here. Elsewhere it appears in the console."],
       }
-      function noteFor(line) {
+      // A collection field used as a query parameter is an equality filter.
+      const fieldFilter = ["filters", "Match field", "Keep records with this exact field value."]
+      const note = key => Object.hasOwn(lineNotes, key) ? lineNotes[key] : fieldFilter
+      for (const code of document.querySelectorAll("article code")) {
+        const key = code.textContent.split("=")[0]
+        if (key.startsWith("api.")) code.dataset.group = "collection"
+        else if (requestKeys.has(key) || ["f", "utm_medium", "utm_source"].includes(key))
+          code.dataset.group = note(key)[0]
+      }
+      // Keep the URL byte-for-byte copyable, including parameter order and percent encoding.
+      function coloredUrl(url) {
+        const separator = url.indexOf("?")
+        const path = separator < 0 ? url : url.slice(0, separator)
+        const base = escapeHtml(path).replace(/\/collections\/([^/]+)\/items/,
+          '/collections/<span data-group="collection">$1</span>/items')
+        if (separator < 0) return base
+        return base + "?" + url.slice(separator + 1).split("&").map(pair => {
+          const [group] = note(pair.split("=")[0])
+          return `<span data-group="${group}">${escapeHtml(pair)}</span>`
+        }).join("&amp;")
+      }
+      function noteFor(line, inOptions) {
         const value = line.trim()
-        const param = value.match(/^"?([\w-]+)"?\s*:/)?.[1]
-        if (param && Object.hasOwn(lineNotes, param)) return param
+        const set = value.match(/\.searchParams\.set\(\s*["']([\w-]+)["']/)
+        if (set) return set[1]
+        const param = value.match(/^(["']?)([a-zA-Z_][\w-]*)\1\s*:/)?.[2]
+        if (param && inOptions) return param
         if (/^"https:\/\//.test(value)) return "server"
         if (value.includes('.pathname = "/collections/')) return "path"
         if (value.includes(".search = new URLSearchParams(")) return "search"
@@ -4703,6 +4818,8 @@ console.log(data)`,
       function createStudio(root) {
         root.append(document.getElementById("workbench").content.cloneNode(true))
         const $ = (name) => root.querySelector('[data-ui="' + name + '"]')
+        $("key").innerHTML = Object.entries(groupNames).map(([group, label]) =>
+          `<span data-group="${group}">${label}</span>`).join("")
         const items = root.dataset.examples.split(" ").map((key) => examples.find((e) => e.key === key))
         const labels = root.dataset.labels?.split("|") || items.map((e) => e.title)
         const id = items[0].key
@@ -4779,6 +4896,7 @@ console.log(data)`,
         const input = document.createElement("input")
         const caption = document.createElement("label")
         caption.className = "example-input"
+        caption.dataset.group = "filters"
         caption.append(document.createTextNode(""), input)
         const date = ["End date (UTC)", "date", /^([ \t]*datetime:\s*"\d{4}-\d\d-\d\dT00:00:00Z\/(?:"\s*\+\s*")?)(\d{4}-\d\d-\d\d)(?=T00:00:00Z")/m]
         const detection = ["Detection ID", "text", /^(\s*ids:\s*")(\d+)(?=")/m]
@@ -4832,16 +4950,19 @@ console.log(data)`,
         function showUrl(entry) {
           const url = new URL(entry.url)
           const path = url.pathname.split("/")
-          $("address").innerHTML = "<span>" + escapeHtml(url.origin) + "</span>/collections/<strong>" +
+          $("address").innerHTML = "<span>" + escapeHtml(url.origin) + '</span>/collections/<strong data-group="collection">' +
             escapeHtml(path[2]) + "</strong>/items"
-          const parts = [...url.searchParams].filter(([key]) => !["f", "utm_source", "utm_medium"].includes(key))
-          $("parts").hidden = !parts.length
-          $("parts").innerHTML = parts.map(([key, value], i) =>
-            `<div data-param="${escapeHtml(key)}"><code><i>${i ? "&amp;" : "?"}</i>${escapeHtml(key)}=</code><code>${escapeHtml(value)}</code>` +
-            `<span class="meaning">${escapeHtml(lineNotes[key]?.[2] || "")}</span></div>`
-          ).join("")
-          $("url").textContent = entry.url
-          $("summary").textContent = "Full URL with format and usage tags"
+          let previous
+          $("parts").innerHTML = [...url.searchParams].map(([key, value], i) => {
+            const [group, , meaning] = note(key)
+            const heading = group === previous ? "" : `<span class="group-name">${groupNames[group]}</span>`
+            previous = group
+            return `<div data-param="${escapeHtml(key)}" data-group="${group}">${heading}` +
+              `<code class="param"><i>${i ? "&amp;" : "?"}</i>${escapeHtml(key)}=</code><code>${escapeHtml(value)}</code>` +
+              `<span class="meaning">${escapeHtml(meaning)}</span></div>`
+          }).join("")
+          $("url").innerHTML = coloredUrl(entry.url)
+          $("summary").textContent = "Full URL"
           $("urlBar").hidden = false
           if (id === "area") {
             document.getElementById("snippetNotice").hidden = live
@@ -5170,7 +5291,7 @@ ${run.code}
             panel.innerHTML = run.requests
               .map(
                 (r, i) =>
-                  `<div class="request"><div class="row spread"><b>${i + 1} · ${escapeHtml(r.status)} ${r.ms != null ? "· " + r.ms + " ms · " + r.returned + (r.matched == null ? " returned" : " of " + r.matched) : ""}</b><button data-url="${i}">Copy URL</button><button data-curl="${i}">Copy curl</button></div><code>${escapeHtml(r.url)}</code>${r.utc}</div>`,
+                  `<div class="request"><div class="row spread"><b>${i + 1} · ${escapeHtml(r.status)} ${r.ms != null ? "· " + r.ms + " ms · " + r.returned + (r.matched == null ? " returned" : " of " + r.matched) : ""}</b><button data-url="${i}">Copy URL</button><button data-curl="${i}">Copy curl</button></div><code>${coloredUrl(r.url)}</code>${r.utc}</div>`,
               )
               .join("")
             panel.querySelectorAll("[data-url]").forEach((btn) =>
@@ -5262,15 +5383,19 @@ ${run.code}
             boxes.checked = match?.[2] === "true"
           }
           $("code").toggleAttribute("data-plain", text.length > 50000)
+          $("key").hidden = active.local || text.length > 50000
           if (text.length > 50000) {
             $("help").textContent = ""
             $("paint").textContent = ""
             return
           }
           const token = /\/\/.*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b[\w-]+(?=\s*:)|\b(?:return|const|new|let|if|else|for|of|await|async|function|throw|true|false|null|[0-9]+(?:\.[0-9]+)?|[a-zA-Z]\w*(?=\())\b/g
+          let inOptions = false
           $("paint").innerHTML = text.split("\n").map(line => {
-            const key = noteFor(line)
-            const [group, label] = lineNotes[key] ?? []
+            const key = noteFor(line, inOptions)
+            if (key === "search") inOptions = true
+            if (line.trim().startsWith("}")) inOptions = false
+            const [group, label] = key ? note(key) : []
             const attrs = key ? ` data-group="${group}" data-key="${key}" data-label="${label}"` : ""
             let html = "", at = 0
             for (const match of line.matchAll(token)) {
@@ -5278,11 +5403,12 @@ ${run.code}
               const end = match.index + s.length
               const kind = s.startsWith("//") ? "comment"
                 : /^\s*:/.test(line.slice(end)) ? "param"
+                : key === s.slice(1, -1) && line.includes(".searchParams.set(") ? "param"
                 : /^['"]/.test(s) ? "string"
                 : /^(true|false|null|\d)/.test(s) ? "value"
                 : line[end] === "(" ? "method" : "keyword"
-              html += escapeHtml(line.slice(at, match.index)) +
-                `<span class="${kind}">${escapeHtml(s)}</span>`
+              const content = key === "path" && kind === "string" ? coloredUrl(s) : escapeHtml(s)
+              html += escapeHtml(line.slice(at, match.index)) + `<span class="${kind}">${content}</span>`
               at = end
             }
             return `<span class="code-line"${attrs}>${html}${escapeHtml(line.slice(at))}</span>`
@@ -5299,7 +5425,10 @@ ${run.code}
           if (key) line.classList.add("current")
           const param = key === "start" || key === "end" ? "datetime" : key
           for (const row of $("parts").children) row.classList.toggle("related", row.dataset.param === param)
-          $("help").textContent = lineNotes[key]?.[2] || ""
+          $("address").classList.toggle("related", key === "path")
+          const [group, , meaning] = key ? note(key) : []
+          $("help").dataset.group = group || ""
+          $("help").textContent = group ? groupNames[group] + " · " + meaning : meaning || ""
         }
         function explainCaret() {
           const code = $("code")
@@ -5448,7 +5577,7 @@ ${run.code}
               .includes(term),
           )
           if (matches.length)
-            html += `<div class="toolbar spread"><b>api.${name}</b><button data-target="${target}">Try it ↗</button></div><table>${matches.map(([k, v]) => `<tr><td><code>${k}</code></td><td>${v}</td></tr>`).join("")}</table>`
+            html += `<div class="toolbar spread"><b data-group="collection">api.${name}</b><button data-target="${target}">Try it ↗</button></div><table>${matches.map(([k, v]) => `<tr><td><code>${k}</code></td><td>${v}</td></tr>`).join("")}</table>`
         }
         $("dictionary").innerHTML = html || '<p class="message">No fields match. Try “score” or “time”.</p>'
         $("dictionary")
