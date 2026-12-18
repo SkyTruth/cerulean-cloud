@@ -1,6 +1,6 @@
 # Cerulean API v2 with curl
 
-Start with screened detections or go straight to a vessel or structure. The [interactive explorer](https://skytruth.github.io/cerulean-cloud/) is a **draft for review and testing only**. Use its fictional data to inspect each request and response. Check which v2 collections your deployment lists before querying it.
+Start with screened detections or go straight to a vessel or structure. The [interactive explorer](https://skytruth.github.io/cerulean-cloud/) is a **draft for review and testing only**. Check the selected server and its v2 collections before pressing **Send**. You can inspect each request and response in the explorer.
 
 ## Quick start
 

@@ -56,9 +56,9 @@ cd docs/agent-skills && zip -r -X /tmp/cerulean-investigation.zip cerulean-inves
 
 ### Check a deployment
 
-The draft explorer opens request examples in **Live API** mode on TEST.
+The draft explorer defaults to TEST.
 Use the header to select TEST, STAGING or PROD for requests and copyable URLs.
-Only **Send** makes a live request. Choose **Sample data** for offline examples.
+Reading and editing make no API calls. **Send** runs the example against the selected server.
 
 ```bash
 checker=docs/agent-skills/cerulean-investigation-maintenance/check_contract.py

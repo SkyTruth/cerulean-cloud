@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Exercise offline examples and mocked live requests in Chrome
+      - name: Check API requests and interactive results in Chrome
         run: |
           npm install --prefix "$RUNNER_TEMP/explorer" --no-save --ignore-scripts playwright-core@1.56.1
           CHROME_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/explorer/node_modules" node test/cerulean-api-explorer.cjs

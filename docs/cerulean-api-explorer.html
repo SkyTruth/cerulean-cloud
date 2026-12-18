@@ -1265,13 +1265,10 @@
       .downloads button:enabled:hover,
       .lab select:hover { background: var(--highlight) }
       .example-head {
-        margin-bottom: 12px;
         flex-wrap: wrap;
         gap: 8px 16px;
       }
-      .example-head:has([data-ui="modes"][hidden]) { display: none }
-      .example-head .intro { flex: 1 1 20rem; margin: 0 }
-      .example-head [data-ui="modes"] { margin-left: auto; min-height: 40px }
+      .example-head:has(> :not([hidden])) { margin-bottom: 12px }
       .boxes {
         display: inline-flex;
         align-items: center;
@@ -1303,18 +1300,6 @@
       .note {
         margin-top: 12px;
       }
-      [data-ui="liveHelp"] {
-        margin: 12px 0;
-        background: rgb(255 163 0 / 12%);
-        color: var(--text);
-        border-left: 3px solid var(--slick);
-        padding: 12px 15px;
-        border-radius: 8px;
-        font-size: 14px;
-      }
-      [data-ui="liveHelp"] p {
-        margin-bottom: 7px;
-      }
       .example-input {
         display: flex;
         gap: 8px;
@@ -1338,7 +1323,6 @@
         .example-input input { width: 9.5em }
         .example-input input[type=text] { width: 7em }
         .example-head { justify-content: space-between; gap: 8px }
-        .example-head [data-ui="modes"] { margin-left: 0 }
       }
       .studio {
         display: grid;
@@ -1589,6 +1573,15 @@
       [data-ui="viewport"]:focus-visible {
         outline-offset: -3px;
       }
+      .map-preview {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        background: var(--ocean);
+        fill: var(--land);
+      }
+      .map-preview + .message { position: relative }
       [data-ui="viewport"] pre {
         padding: 15px;
         white-space: pre-wrap;
@@ -2175,7 +2168,7 @@
       <nav id="contents" aria-label="Table of contents">
         <p><svg class="icon"><use href="#i-book" /></svg>Start here</p>
         <a href="#overview">Overview</a>
-        <a href="#quickstart">Find slicks near Sicily</a>
+        <a href="#quickstart">Find slicks</a>
         <a href="#requests">Build a request</a>
         <a href="#collections">Choose a collection</a>
         <p><svg class="icon"><use href="#i-radar" /></svg>Explore the data</p>
@@ -2261,16 +2254,16 @@
             </div>
           </section>
           <section id="quickstart">
-            <h2>Find slicks near Sicily</h2>
+            <h2>Find slicks</h2>
             <p>
-              What did satellites see off Sicily in the first week of May? The map shows six
-              <strong>fictional detections</strong>. Each orange outline marks a patch of water that
-              looks like a possible oil slick in a radar image.
+              Check the server in the header and press <strong>Send</strong>. TEST searches worldwide for
+              up to ten recent detections with possible sources. Use the dates and IDs you find in later examples.
+              Even on TEST, locations and identifiers can be real.
             </p>
             <p>
-              Set <strong>End date</strong> to <strong>May 5, 2025</strong> and press <strong>Send</strong>.
-              You’ll see three detections from May 1 through May 4. The search stops at midnight
-              as May 5 begins. Select a line of code to see how it fits into
+              On STAGING and PROD, start near Sicily in the first week of May 2025.
+              Set <strong>End date</strong> to May 5 and send again to stop at midnight as May 5 begins.
+              Select a line of code to see how it fits into
               <a href="#requests">the four parts of a request</a>.
             </p>
             <div class="lab" data-examples="area">
@@ -2278,8 +2271,8 @@
             </div>
             <h3>What did you find?</h3>
             <p>
-              Select an outline or use the arrows below the map. Detection <strong>1042</strong> covers
-              7.42 km² and has two possible source matches. A detection is a reason to look closer.
+              Select an orange outline or use the arrows below the map. Check the area, then look
+              for <code>source_count</code> in Rows. A detection is a reason to look closer.
               Several outlines can come from the same event, and radar alone cannot confirm oil.
             </p>
             <p>
@@ -2288,21 +2281,19 @@
               or <strong>Requests</strong> for the exact web addresses used.
             </p>
             <p>
-              Try <strong>Fast boxes</strong>. The same detections now appear as rectangles.
+              Select <strong>Fast boxes</strong> and send again to see rectangles.
               <code>bbox</code> filters by location. <code>bbox-only</code> changes the shape you
               get back. Switch back to full outlines to check whether a slick touches a boundary.
             </p>
             <details>
-              <summary>How do I try a live request?</summary>
+              <summary>When does the guide contact the server?</summary>
               <p>
-                Select <strong>Live API</strong> and check the environment in the header before you press
-                <strong>Send</strong>. TEST has a limited set of records, so its first search looks worldwide
-                for ten recent detections with matches. Use the dates and IDs you find there in later searches.
-                TEST can include real identifiers and locations. Only Sample data is fictional.
+                Reading and editing make no API requests. <strong>Send</strong> runs the code
+                against the selected server. Some examples request several pages.
+                STAGING and PROD may not offer v2 yet.
               </p>
               <p>
-                STAGING and PROD may not offer v2 yet. Switching environments clears the results.
-                The guide keeps your edits separately for each environment and mode in this tab.
+                Switching servers clears results and keeps edits separately for each server in this tab.
                 Sharing the page link shares the section and environment only.
               </p>
             </details>
@@ -2311,17 +2302,16 @@
             <h2>Build a request</h2>
             <p>
               A <code>GET</code> request asks Cerulean to read records. The web address (URL)
-              tells Cerulean what you want. <strong>Live API</strong> sends the request to the
-              selected server. <strong>Sample data</strong> answers it in your browser.
+              tells the selected server what you want.
             </p>
             <h3>Where does the URL come from?</h3>
             <p>
               The environment in the header selects the server. The rest of the address describes
-              the request. Here’s how a project called Coast Watch would look up fictional detection 1042.
+              the request. Here’s how a project called Coast Watch would look up a detection by ID.
             </p>
             <div class="endpoint">
               <b>GET</b>
-              <code><span id="collectionBase"></span><wbr><span data-group="collection">api.curated_slicks</span>/items?<span data-group="filters">ids=1042</span>&amp;<span data-group="results">f=geojson</span>&amp;<span data-group="tags">utm_medium=api-guide&amp;utm_source=coast-watch</span></code>
+              <code><span id="collectionBase"></span><wbr><span data-group="collection">api.curated_slicks</span>/items?<span data-group="filters">ids=4111397</span>&amp;<span data-group="results">f=geojson</span>&amp;<span data-group="tags">utm_medium=api-guide&amp;utm_source=coast-watch</span></code>
             </div>
             <dl class="helpers" id="requestGroups">
               <dt data-group="collection">Collection</dt>
@@ -2367,13 +2357,8 @@
               value as a map, table or JSON. Longer examples include their own paging and analysis steps.
             </p>
             <p>
-              <strong>Sample data works only on this page.</strong> Here the browser answers the same
-              request from fictional records. Copied code and URLs contact the displayed server, so
-              sample IDs may return different results or none at all.
-            </p>
-            <p>
               Prefer Python or a terminal? These examples use the first URL from your most recent
-              <a href="#quickstart">Sicily search</a>. They retrieve one page.
+              <a href="#quickstart">quickstart</a>. They retrieve one page.
             </p>
             <div class="snippet">
               <div class="toolbar">
@@ -2392,7 +2377,6 @@
               </div>
               <pre id="snippet" tabindex="0"></pre>
             </div>
-            <p id="snippetNotice">Copied requests contact the selected server. Sample IDs can return different records or none at all.</p>
             <p>For more options, see the <a href="#parameters">URL parameter list</a>.</p>
           </section>
           <section id="collections">
@@ -2435,7 +2419,7 @@
             <p>
               Your search came back empty. Did a satellite pass over the area? Check
               <code>api.scene_inventory</code> for the same place and dates. Each radar image is called
-              a <strong>scene</strong>. In the sample, seven scenes overlap the search area.
+              a <strong>scene</strong>.
             </p>
             <div class="lab" data-examples="observations"></div>
             <p>
@@ -2459,7 +2443,7 @@
             <h2>Find slicks in a named area</h2>
             <p>
               Which slicks touched a Mediterranean sea area in the first week of May 2025? Start with its name.
-              The search below finds two sample areas. Look at the names and save the <code>id</code>
+              Look at the names in the results and save the <code>id</code>
               of each area you want to include.
             </p>
             <div class="lab" data-examples="places"></div>
@@ -2483,7 +2467,6 @@
             <p>
               A port authority has supplied a ship’s nine-digit radio identifier (MMSI).
               Search <code>api.source_associations</code> for that number and the dates in the report.
-              The sample ship appears in three possible matches.
             </p>
             <div class="endpoint"><b>GET</b><code>/collections/<span data-group="collection">api.source_associations</span>/items</code></div>
             <div class="lab" data-examples="vessel"></div>
@@ -2504,7 +2487,7 @@
             <h2>Open a detection from a report</h2>
             <p>
               A colleague sent you a detection ID. Look it up to see when the image was taken and
-              how large the outline was. The sample opens detection 1042 off the coast of Sicily.
+              how large the outline was.
             </p>
             <div class="lab" data-examples="one"></div>
             <p>
@@ -2524,9 +2507,8 @@
             <h2>Find a missing ID</h2>
             <p>
               A slick in last month’s spreadsheet is missing from today’s map. Look up its ID in
-              <code>api.raw_detections</code> and check <code>exclusion_reason</code>. Sample detection
-              <strong>1038</strong> became inactive. Try <strong>1039</strong> and press <strong>Send</strong>
-              to see what a human review changed.
+              <code>api.raw_detections</code> and check <code>exclusion_reason</code>.
+              Use an ID from the same server as your spreadsheet.
             </p>
             <div class="lab" data-examples="raw"></div>
             <p>
@@ -2571,7 +2553,7 @@
           <section id="detections">
             <h2>Count and filter slicks</h2>
             <p>
-              For a weekly coastal report, count the detections near Sicily. The sample has six.
+              For a weekly coastal report, count the detections near Sicily.
               Use <code>api.curated_slicks</code> for ordinary counts. This excludes inactive records
               and detections that failed Cerulean’s checks.
             </p>
@@ -2636,9 +2618,8 @@
             </p>
             <div class="lab" data-examples="matches"></div>
             <p>
-              For detection <code>1043</code>, a reviewer verified a vessel association with a negative score.
-              It remains visible because the API includes active, non-rejected matches that are positive or
-              verified. A null verification flag means undecided.
+              A verified match can have a negative score. The API includes active, non-rejected
+              matches that are positive or verified. A null verification flag means undecided.
             </p>
             <h3>Describe the strength of the evidence</h3>
             <ol>
@@ -2675,14 +2656,14 @@
             <h2>Check a protected area for slicks</h2>
             <p>
               A rectangular search can pick up slicks just outside a reserve. Check the actual
-              boundary before counting them. In this example, six detections touch the rectangle
-              and five touch the reserve. Even a small overlap counts. The result keeps the whole slick.
+              boundary before counting them. Start with the Sicily search box, then load a reserve
+              boundary below. Even a small overlap counts. The result keeps the whole slick.
             </p>
             <div class="lab" data-examples="boundary">
               <div class="files">
                 <label>Boundary <input type="file" data-ui="boundary" accept=".geojson,.json" /></label>
                 <button data-ui="clearFiles">Clear files</button>
-                <span role="status" data-ui="fileStatus">Fictional boundary near Sicily</span>
+                <span role="status" data-ui="fileStatus">Sicily search box</span>
               </div>
             </div>
             <h3>Use your own boundary</h3>
@@ -2699,14 +2680,14 @@
               Multiple polygons form a single study area. The browser tests straight edges in longitude
               and latitude. Split crossings of the date line first and check complex edges in a GIS.
               <code>boundary</code> contains the outline. The supplied filter sends its bounding box and
-              dates in Live API mode. The full file data appears in the editor, copied code and run log.
+              dates to the server. The full file data appears in the editor, copied code and run log.
               Check the code before sending a request or sharing your work.
             </p>
             <div class="lesson" data-examples="inventory">
               <div class="files">
                 <label>Scenes <input type="file" data-ui="inventory" accept=".geojson,.json" /></label>
                 <button data-ui="clearFiles">Clear files</button>
-                <span role="status" data-ui="fileStatus"></span>
+                <span role="status" data-ui="fileStatus">Choose a boundary and a scene file.</span>
               </div>
             </div>
             <p>
@@ -2725,7 +2706,7 @@
             <p>
               Open <strong>Download</strong> on a result and choose <strong>CSV</strong> for a spreadsheet
               or <strong>GeoJSON</strong> for a map. The file contains only the records in that result.
-              This example returns two of the six matches.
+              This example requests up to two records.
             </p>
             <div class="lab" data-examples="first"></div>
             <div class="lesson" data-examples="export"></div>
@@ -2769,7 +2750,6 @@
             <p>
               A new review or vessel match can change an old slick. Search <code>api.raw_detections</code>
               by <code>updated_at</code> to find changes in the last hour, including IDs that left the map.
-              Sample slick 1042 gained a match and a human label five days after the image.
             </p>
             <div class="lab" data-examples="refresh"></div>
             <p>
@@ -2846,7 +2826,7 @@
               <a href="https://skytruth.org/terms-of-service">SkyTruth’s terms</a> and the
               <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0 license</a>. Retain any
               additional provider credits. The overview shows simplified outlines of selected 2025 SkyTruth
-              Cerulean detections near Sicily. The exercises use fictional samples. Coastlines come from
+              Cerulean detections near Sicily. Coastlines come from
               NOAA GLOBE near Sicily and Natural Earth 1:110m land elsewhere.
             </p>
           </section>
@@ -3076,14 +3056,11 @@
               </table>
             </div>
             <details>
-              <summary>What does sample mode support?</summary>
+              <summary>How precise is the map?</summary>
               <p>
-                Sample mode uses a small fictional dataset near Sicily. It supports the demonstrated fields,
-                ID lookups, comparisons, <code>IN</code>, <code>AND</code>, <code>OR</code>,
-                <code>IS NULL</code>, <code>IS NOT NULL</code>, sorting and paging. Spatial tests use bounding rectangles. When you zoom
-                far out, small result sets appear as points at the centers of those rectangles.
-                Generalized coastlines can omit small islands. Use the
-                live service for full spatial filtering.
+                When you zoom far out, small result sets appear as points at the centers of their
+                bounding rectangles. Generalized coastlines can omit small islands. Use full
+                outlines and check detailed boundaries in a GIS.
               </p>
             </details>
             <details>
@@ -3107,15 +3084,7 @@
     </span>
     <template id="workbench">
       <p data-ui="intro" class="intro"></p>
-      <div class="example-head">
-        <div class="choices" data-ui="choices"></div>
-        <select data-ui="modes" aria-label="Data source" autocomplete="off">
-          <option>Sample data</option><option>Live API</option>
-        </select>
-      </div>
-      <div data-ui="liveHelp" hidden>
-        <p data-ui="target"></p>
-      </div>
+      <div class="example-head choices" data-ui="choices"></div>
       <div class="studio">
         <div class="editor-panel">
           <div class="toolbar">
@@ -3371,15 +3340,9 @@
         vessel_analyzed_at: fields.curated_slicks.vessel_analyzed_at,
         infrastructure_analyzed_at: fields.curated_slicks.infrastructure_analyzed_at,
       }
-      const data = {},
-        examples = [],
-        oldNames = {}
-      const feature = (properties, geometry = null) => ({
-        type: "Feature",
-        id: properties.id,
-        properties,
-        geometry,
-      })
+      const collections = new Set(Object.keys(fields).map(name => "api." + name))
+      const examples = []
+      const oldNames = {}
       const poly = (points) => ({ type: "Polygon", coordinates: [[...points, points[0]]] })
       const box = ([w, s, e, n]) =>
         poly([
@@ -3527,212 +3490,7 @@
           gaps_hours: times.slice(1).map((t, i) => +((t - times[i]) / 36e5).toFixed(2)),
         }
       }
-      const classNames = {
-        ANTHRO: "Anthropogenic",
-        NATURAL: "Natural",
-        INFRA: "Infrastructure",
-        VESSEL: "Vessel",
-        OLD_VESSEL: "Vessel, old",
-        REC_VESSEL: "Vessel, recent",
-        COIN_VESSEL: "Vessel, coincident",
-        AMBIGUOUS: "Ambiguous",
-        NOT_OIL: "Not Oil",
-      }
-      data["api.classification_catalog"] = Object.entries(classNames).map(([id, name]) =>
-        feature({
-          id,
-          name,
-          parent_id:
-            id === "COIN_VESSEL"
-              ? "REC_VESSEL"
-              : id.endsWith("_VESSEL")
-                ? "VESSEL"
-                : ["VESSEL", "INFRA"].includes(id)
-                  ? "ANTHRO"
-                  : null,
-          description: null,
-        }),
-      )
-      data["api.source_type_catalog"] = ["VESSEL", "INFRA", "NATURAL"].map((id, i) =>
-        feature({
-          id,
-          name: classNames[id],
-          ext_id_name: ["MMSI", "Structure ID", "Natural source ID"][i],
-          citation: "Fictional sample",
-        }),
-      )
-      data["api.source_catalog"] = [
-        feature(
-          { id: "DEMO-07", source_type: "INFRA", source_ext_id: "DEMO-07" },
-          { type: "Point", coordinates: [12.26, 37.21] },
-        ),
-      ]
-      const demo = [
-        [15.73, 37.7, 2, 7.42, "COIN_VESSEL", 0.91, 0.94],
-        [12.17, 37.17, 3, 2.68, "INFRA", 0.84, 0.73],
-        [14.18, 38.78, 4, 6.41, null, 0.69, 0.63],
-        [16.68, 36.65, 5, 4.53, "AMBIGUOUS", 0.83, 0.35],
-        [13.34, 36.37, 6, 1.24, null, 0.87, null],
-        [15.22, 35.94, 7, 3.78, "VESSEL", 0.82, 0.44],
-      ]
-      function sampleFootprint(x, y, i) {
-        const angle = [27, -10, -64, 8, 45, -26][i] * Math.PI / 180
-        const cos = Math.cos(angle), sin = Math.sin(angle)
-        const shape = [
-          [-66, -3], [-60, -5], [-46, -2], [-34, -3], [-23, 1], [-5, 2],
-          [12, 0], [21, 1], [38, -3], [65, -3], [42, -1], [22, 4], [4, 5],
-          [-13, 9], [-25, 8], [-37, 3], [-52, 4], [-60, 1],
-        ]
-        return poly(shape.map(([a, b]) => [
-          x + (a * cos - b * sin) / 1000,
-          y + (a * sin + b * cos) / 1260,
-        ]))
-      }
-      const detections = (data["api.curated_slicks"] = demo.map(
-        ([x, y, day, area, classification, slick_confidence, max_source_score], i) => {
-          const time = "2025-05-0" + day + "T04:56:00Z",
-            later = time.replace("04:", "08:"),
-            updated = i === 0 ? "2025-05-07T23:30:00Z" : later
-          return feature(
-            {
-              id: 1042 + i,
-              slick_timestamp: time,
-              area_m2: Math.round(area * 1e6),
-              classification,
-              classification_name: classNames[classification] ?? null,
-              max_source_score,
-              slick_confidence,
-              scene_id: "DEMO-S1-" + day,
-              created_at: later,
-              updated_at: updated,
-              processing_git_tag: "demo",
-              sea_ice_date: null,
-              vessel_analyzed_at: i === 4 ? null : later,
-              infrastructure_analyzed_at: later,
-              length_m: 13400 - i * 420,
-              perimeter_m: 30240 - i * 310,
-              polsby_popper: 0.08,
-              fill_factor: 0.37,
-              aspect_ratio_factor: null,
-              review_confidence: null,
-              reviewed_at: classification ? updated : null,
-              is_event_fragment: classification ? i === 5 : null,
-              slick_url: null,
-              source_count: 0,
-              verified_source_count: 0,
-              source_ids: {},
-            },
-            sampleFootprint(x, y, i),
-          )
-        },
-      ))
-      const associations = (data["api.source_associations"] = [
-        [0, "VESSEL", "000000042", 0.94, 1, true],
-        [0, "VESSEL", "000000013", 0.52, 2],
-        [1, "INFRA", "DEMO-07", 0.73, 1],
-        [1, "VESSEL", "000000042", -0.02, 4, true],
-        [2, "INFRA", "DEMO-07", 0.63, 1],
-        [2, "VESSEL", "000000042", 0.22, 2],
-        [5, "VESSEL", "000000013", 0.38, 2],
-      ].map(([index, source_type, source_ext_id, source_score, source_rank, source_verified = null], i) => {
-        const { properties: p, geometry } = detections[index]
-        p.source_count++
-        if (source_verified) p.verified_source_count++
-        ;(p.source_ids[source_type] ??= []).push(source_ext_id)
-        p.source_ids[source_type].sort()
-        const shared = Object.fromEntries(Object.entries(p).filter(([k]) => k in fields.source_associations))
-        return feature(
-          {
-            ...shared,
-            id: 201 + i,
-            slick_id: p.id,
-            source_type,
-            source_ext_id,
-            source_score,
-            source_rank,
-            source_verified,
-            source_reviewed_at: source_verified ? p.reviewed_at : null,
-            source_review_confidence: null,
-            association_created_at: i === 0 ? p.updated_at : p.created_at,
-            source_git_hash: null,
-            source_git_tag: "demo",
-          },
-          geometry,
-        )
-      }))
-      const raw = (data["api.raw_detections"] = detections.map(({properties: p, geometry}, i) =>
-        feature({
-          ...p, active: true, is_curated: true, automatic_classification: "VESSEL",
-          exclusion_reason: null, run_id: i + 21, precursor_ids: i === 0 ? [1038] : null,
-          revision: i === 0 ? 2 : 1,
-        }, geometry),
-      ))
-      const reasons = ["inactive", "not_oil", "nonpositive_score", "low_or_missing_confidence"]
-      reasons.forEach((reason, i) => {
-        const [x, y] = demo[i]
-        const p = raw[i].properties
-        raw.push(feature({
-          ...p, id: 1038 + i, active: i !== 0, is_curated: false, exclusion_reason: reason,
-          run_id: i === 0 ? 20 : p.run_id, precursor_ids: null, revision: 2,
-          classification: i === 1 ? "NOT_OIL" : null, classification_name: i === 1 ? "Not Oil" : null,
-          reviewed_at: i === 1 ? p.reviewed_at : null, is_event_fragment: null,
-          max_source_score: [0.9, 0.4, 0, null][i], slick_confidence: i === 3 ? 0.8 : 0.91,
-          source_count: null, verified_source_count: null, source_ids: null,
-        }, sampleFootprint(x + 0.1, y - 0.08, i)))
-      })
-      data["api.area_type_catalog"] = [
-        ["EEZ", "Exclusive Economic Zone"], ["IHO", "IHO Sea Areas"], ["MPA", "Marine Protected Area"],
-      ].map(([id, name]) => feature({id, name, citation: "Fictional sample", source_url: null, area_version: "1"}))
-      const places = data["api.area_catalog"] = [
-        [301, "Central Mediterranean", "IHO", {MRGID: "401"}],
-        [302, "Western Mediterranean", "IHO", {MRGID: "402"}],
-        [303, "French Exclusive Economic Zone", "EEZ", {MRGID: "5677"}],
-        [304, "Sicily Reserve", "MPA", {WDPAID: "5677"}],
-      ].map(([id, name, area_type, identifiers]) => feature({id, name, area_type, identifiers, area_version: "1"}))
-      const memberships = data["api.area_associations"] = detections.flatMap(({id, properties: p}, i) =>
-        places.filter((_, j) => [i !== 1, i === 1 || i === 2, false, i !== 3][j]).map(({properties: a}) =>
-          feature({id: id + ":" + a.id, slick_id: id, area_id: a.id, area_name: a.name,
-            area_type: a.area_type, area_version: a.area_version, match_type: "intersection",
-            distance_m: 0, slick_timestamp: p.slick_timestamp})))
-      const sampleScenes = demo.map(([x, y, day], i) =>
-        feature(
-          {
-            id: i + 1,
-            scene_id: "DEMO-S1-" + day,
-            start_time: detections[i].properties.slick_timestamp,
-            end_time: detections[i].properties.slick_timestamp.replace("56", "57"),
-            absolute_orbit_number: 400 + i,
-          },
-          box([x - 1, y - 0.85, x + 1, y + 0.85]),
-        ),
-      )
-      // Include one successful acquisition without detections in both coverage examples.
-      sampleScenes.push(
-        feature(
-          { id: 7, scene_id: "DEMO-S1-EMPTY", start_time: "2025-05-01T14:00:00Z" },
-          box([13, 36.8, 15, 37.8]),
-        ),
-      )
-      data["api.scene_inventory"] = sampleScenes.map(({properties: p, geometry}, i) => {
-        const run_id = i + 21
-        const t = detections[i]?.properties
-        return feature({
-          ...p, run_id, mode: "IW", polarization: "VV VH", processing_git_tag: "demo",
-          end_time: p.end_time ?? "2025-05-01T14:01:00Z", absolute_orbit_number: 400 + i,
-          processing_status: "succeeded", processed_at: t?.created_at ?? "2025-05-01T18:00:00Z",
-          detection_count: raw.filter(f => f.properties.run_id === run_id).length,
-          analysis_status: !t ? "unrecorded" : t.vessel_analyzed_at ? "complete" : "partial",
-          vessel_analyzed_at: t?.vessel_analyzed_at ?? null,
-          infrastructure_analyzed_at: t?.infrastructure_analyzed_at ?? null,
-        }, geometry)
-      })
-      const outline = poly([
-        [11.6, 35.55],
-        [15.8, 35.55],
-        [17.25, 38],
-        [17.25, 39.1],
-        [11.6, 39.1],
-      ])
+      const sicily = [11.6, 35.55, 17.25, 39.1]
       // These templates produce the editable program. The runner executes the resulting text verbatim.
       function address(collection, params, name = "url") {
         return `const ${name} = new URL(
@@ -3806,10 +3564,10 @@ const data = await response.json()`
       const week = `datetime:
     "2025-05-01T00:00:00Z/" +
     "2025-05-08T00:00:00Z"`
-      const area = `bbox: "11.6,35.55,17.25,39.1",
+      const area = `bbox: "${sicily}",
   ${week}`
       const vessel = `source_type: "VESSEL",
-  source_ext_id: "{{mmsi}}",
+  source_ext_id: "215371000",
   ${week},
   "geom-column": "none",
   limit: 100`
@@ -3818,33 +3576,21 @@ const data = await response.json()`
   sortby: "-slick_timestamp,-id",
   "bbox-only": false`)
 
-      function codeFor(item, live, boundary, inventory) {
-        const demo = !live || item.local
-        const values = {
-          server: environments[environment.value],
-          id: demo ? 1042 : 4111397,
-          areas: demo ? "301,302" : "",
-          oldId: demo ? 1038 : 4111397,
-          ids: demo ? "1042,1043,1044,1045" : "4111397,4112995",
-          pair: demo ? "1042,1043" : "4111397,4112995",
-          mmsi: demo ? "000000042" : "215371000",
-          now: demo ? 'new Date("2025-05-08T00:00:00Z")' : "new Date()",
-        }
-        const source = live && environment.value === "test" && item.key === "area"
-          ? testQuickstart : item.code
-        let code = source.replace(/\{\{(\w+)\}\}/g, (_, name) => values[name])
+      function codeFor(item) {
+        const source = environment.value === "test" && item.key === "area" ? testQuickstart : item.code
+        let code = source.replaceAll("{{server}}", environments[environment.value])
         // Uploaded inputs travel with copied geometry examples, never as implicit variables.
-        if (item.key === "boundary" || item.key === "inventory") {
-          code += item.key === "inventory" ? withCoverage : spatial
-          code += "\n\nfunction studyArea() {\n  return " + JSON.stringify(boundary || outline) + "\n}"
-          if (item.key === "inventory")
-            code += "\n\nfunction sceneFile() {\n  return " +
-              JSON.stringify(inventory || {features: sampleScenes}) + "\n}"
+        if (item.key === "boundary" || item.local) {
+          code += item.local ? withCoverage : spatial
+          const shape = uploads.boundary || (item.local ? null : box(sicily))
+          code += "\n\nfunction studyArea() {\n  return " + JSON.stringify(shape) + "\n}"
+          if (item.local)
+            code += "\n\nfunction sceneFile() {\n  return " + JSON.stringify(uploads.inventory || null) + "\n}"
         }
         return code
       }
       function example(key, title, intro, code, note, view = 0) {
-        examples.push({ key, title, intro, code, note, view, local: key === "screen" || key === "inventory" })
+        examples.push({ key, title, intro, code, note, view, local: key === "inventory" })
       }
 
       example(
@@ -3866,7 +3612,7 @@ const data = await response.json()`
       )
       example(
         "empty", "Which images had no detections?",
-        "The sample has one image with zero detections after successful processing. Choose Rows to check when the satellite passed.",
+        "Choose Rows to check when the satellite passed and confirm that processing succeeded.",
         pageCode("api.scene_inventory", `${area},
   processing_status: "succeeded",
   detection_count: 0,
@@ -3881,34 +3627,34 @@ const data = await response.json()`
       )
       example(
         "byArea", "Map slicks in one or more areas",
-        "Enter the Cerulean IDs from your search, separated by commas. Try 301 alone, then 301,302. A slick touching both areas appears once.",
-        pageCode(slicks, `area_id: "{{areas}}",
+        "Enter the Cerulean IDs from your search, separated by commas. A slick touching both areas appears once.",
+        pageCode(slicks, `area_id: "",
   ${week},
   limit: 100`),
-        "Even a small overlap counts. The map shows the entire slick. Sample IDs only work in Sample data.",
+        "Even a small overlap counts. The map shows the entire slick.",
       )
       example(
         "memberships", "Which areas did one slick touch?",
-        "Look up a detection by slick_id. Sample 1042 touches a sea area and a reserve. Count distinct slick IDs if you combine results.",
-        pageCode("api.area_associations", 'slick_id: "{{id}}",\n  limit: 100'),
+        "Look up a detection by slick_id. Count distinct slick IDs if you combine results.",
+        pageCode("api.area_associations", 'slick_id: "4111397",\n  limit: 100'),
         "These are recorded intersections. A missing match cannot establish that an area was observed or was free of oil.",
         1,
       )
       example(
         "vessel", "Check a vessel’s MMSI",
-        "Try vessel 000000013 and press Send. The leading zeros are part of the identifier.",
+        "Enter the full nine-digit identifier, including any leading zeros.",
         pageCode(matches, vessel),
         "The dates refer to the satellite images. Look at source_rank to see how each candidate ranked for its slick.",
         1,
       )
       example(
         "structure", "Check an offshore structure",
-        "See which slicks have a possible link to platform DEMO-07. Compare its position in the infrastructure catalog.",
+        "Find the source_ext_id in the infrastructure catalog, then enter it here.",
         pageCode(matches, `source_type: "INFRA",
-  source_ext_id: "DEMO-07",
+  source_ext_id: "",
   ${week},
   limit: 100`),
-        "Replace DEMO-07 with the source_ext_id from the infrastructure catalog. The outlined shapes are slicks.",
+        "The outlines show slicks linked to the structure. Use the catalog for the structure’s position.",
       )
       example(
         "linked", "Map each linked slick once",
@@ -3931,7 +3677,7 @@ console.log({type: "FeatureCollection", features})${paging}`,
       example(
         "raw", "Check a missing detection",
         "",
-        pageCode(rawView, `ids: "{{oldId}}",
+        pageCode(rawView, `ids: "4111397",
   properties: "id,is_curated,exclusion_reason,active,classification,automatic_classification,run_id,precursor_ids,revision,updated_at"`),
         "",
         1,
@@ -3939,7 +3685,7 @@ console.log({type: "FeatureCollection", features})${paging}`,
       example(
         "refresh", "Which records changed in the last hour?",
         "",
-        `const end = {{now}}
+        `const end = new Date()
 const start = new Date(end.getTime() - 3600000)
 ${address(rawView, `"datetime-column": "updated_at",
   datetime: start.toISOString() + "/" + end.toISOString(),
@@ -3947,12 +3693,12 @@ ${address(rawView, `"datetime-column": "updated_at",
   "geom-column": "none",
   limit: 100`)}
 console.log(await readPages(url))${paging}`,
-        "In the sample, update 1042 and its matches and remove inactive 1038 from your curated copy. Live mode checks the past 60 minutes.",
+        "The search covers the past 60 minutes. Use is_curated to decide which records to keep.",
         1,
       )
       example(
         "exclusions", "Which active records were excluded?",
-        "Three active detections off Sicily failed the checks that week. One was classified as Not Oil. The other two failed the score checks.",
+        "Compare exclusion_reason with the classification and scores for each active detection.",
         pageCode(rawView, `${area},
   active: true,
   is_curated: false,
@@ -3963,8 +3709,8 @@ console.log(await readPages(url))${paging}`,
       )
       example(
         "precursors", "Find earlier versions of a detection",
-        "If you have the new ID, look for a link to the old one. In the sample, detection 1042 lists 1038 as its predecessor.",
-        pageCode(rawView, `ids: "{{id}}",
+        "If you have the new ID, look for a link to the old one.",
+        pageCode(rawView, `ids: "4111397",
   properties: "id,precursor_ids"`, `const ids = data.features[0]?.properties.precursor_ids
 if (ids?.length) {
   url.searchParams.set("ids", ids.join(","))
@@ -3984,7 +3730,7 @@ if (ids?.length) {
         ],
         [
           "sites", "source_catalog", "Find an offshore structure",
-          "Select the point for DEMO-07. Use its source_ext_id in the structure search above.",
+          "Select a point and use its source_ext_id in the structure search above.",
           "This catalog includes infrastructure with public matches. A missing point does not rule out a structure.",
         ],
         [
@@ -4002,14 +3748,14 @@ if (ids?.length) {
         note, key === "sites" ? 0 : 1)
       example(
         "one", "Open a single detection",
-        "Enter 1043 and press Send to compare it with detection 1042.",
-        pageCode(slicks, 'ids: "{{id}}"'),
+        "Enter an ID from your first search and press Send.",
+        pageCode(slicks, 'ids: "4111397"'),
         "If an ID is missing, check raw detections for a reason.",
       )
       example(
         "scene", "What else did the satellite see?",
         "Use the scene ID from a detection to find other slicks in that image. The outlines share an observation time, even if they came from different events.",
-        pageCode(slicks, 'ids: "{{id}}",\n  properties: "id,scene_id"', `const scene = data.features[0]?.properties.scene_id
+        pageCode(slicks, 'ids: "4111397",\n  properties: "id,scene_id"', `const scene = data.features[0]?.properties.scene_id
 if (!scene) throw Error("Choose a detection with a scene ID.")
 url.searchParams.delete("ids")
 url.searchParams.delete("properties")
@@ -4020,8 +3766,8 @@ console.log(await readPages(url))${paging}`),
       )
       example(
         "batch", "Check a list of detections",
-        "Look up a spreadsheet of IDs in groups of up to 100. Add 1046 to the sample list and compare the returned IDs with the ones you sent.",
-        pageCode(slicks, `ids: "{{ids}}",
+        "Look up a spreadsheet of IDs in groups of up to 100. Compare the returned IDs with the ones you sent.",
+        pageCode(slicks, `ids: "4111397,4112995",
   properties: "id,slick_timestamp,area_m2,source_ids",
   "geom-column": "none",
   limit: 100`),
@@ -4037,12 +3783,12 @@ console.log(await readPages(url))${paging}`),
         "count", "Count detections",
         "Ask for the total while downloading just one small record.",
         pageCode(slicks, countParams, "console.log({total: data.numberMatched, received: data.numberReturned})"),
-        "The sample total is six. The service counts every match even if you request a single row.",
+        "The service counts every match even if you request a single row.",
         1,
       )
       example(
         "size", "Compare large slicks with the total",
-        "Two of the six sample slicks exceed 5 km². Keep the search area the same and lower the size threshold to 3 km² to see which others qualify.",
+        "Keep the search area the same and lower the size threshold from 5 to 3 km². How does the count change?",
         `const km2 = 5
 ${pageCode(slicks, countParams, `url.searchParams.set("filter", "area_m2 > " + km2 * 1000000)
 const filtered = await fetch(url)
@@ -4063,12 +3809,12 @@ console.log({all: data.numberMatched, above_km2: km2,
         "The strongest candidate can be hidden from public results. Scores are relative, not percentages.",
         1,
       )
-      const rolling = `const end = {{now}}
+      const rolling = `const end = new Date()
 const start = new Date(end.getTime() - 72 * 3600000)
 const period = start.toISOString() + "/" + end.toISOString()`
       example(
         "recent", "Review the last 72 hours",
-        "The sample clock stops on May 8, 2025. Live mode uses the current time.",
+        "The search period ends when you send the request.",
         `${rolling}
 ${address(slicks, `datetime: period,
   bbox: "11,35,20,43",
@@ -4097,28 +3843,18 @@ ${pageCode(slicks, `${area},
         1,
       )
       example(
-        "screen", "Try the screening rules",
-        "A zero source score excludes a slick even if its shape looks convincing. Change zero to null in the second row to see when the shape matters.",
-        `const tests = [
-  // active, excluded class, best score, shape score
-  [true, false, 0.1, 0.4],
-  [true, false, 0,   0.99],
-  [true, false, null,0.8],
-  [true, false, null,0.81],
-  [true, true,  0.9, 1]
-]
-console.log(tests.map(([active, excluded, best, shape]) => ({
-  active, excluded, best, shape,
-  included: active && !excluded &&
-    (best === null ? shape > 0.8 : best > 0)
-})))`,
-        "This small calculation runs in your browser and makes no requests.",
+        "screen", "Inspect the screening results",
+        "Compare the server’s decision with the scores. Check what happens when the best score is zero or missing.",
+        pageCode(rawView, `${area},
+  properties: "id,is_curated,exclusion_reason,active,classification,max_source_score,slick_confidence",
+  limit: 100`),
+        "The server reports the first failed check. A blank exclusion reason means the detection passed.",
         1,
       )
       example(
         "matches", "Compare a score with a review",
-        "Look for the verified vessel match on 1043. Its score is negative.",
-        pageCode(matches, `filter: "slick_id IN ({{pair}})",
+        "Use IDs from your first search. Compare source_verified with the sign of each score.",
+        pageCode(matches, `filter: "slick_id IN (4111397,4112995)",
   sortby: "slick_id,source_rank,id",
   "geom-column": "none",
   limit: 100`, `console.log(data.features.map(({properties: p}) => ({
@@ -4149,7 +3885,7 @@ const leads = records.features.map(({id, properties}) => {
 })`
       example(
         "origins", "Compare possible origins",
-        "Detection 1044 has competing leads, while 1042 has a specific human review. Group the matches by detection to see how each conclusion was reached.",
+        "Group the matches by detection to see how each conclusion was reached.",
         `${compare}
 console.log(leads.map(({id, properties: p, types}) => {
   const human = /^(NATURAL|INFRA|VESSEL|OLD_VESSEL|REC_VESSEL|COIN_VESSEL)$/.test(p.classification)
@@ -4198,7 +3934,9 @@ console.log({type: "FeatureCollection", features,
 const boundary = studyArea()
 const [start, end] = period.split("/").map(Date.parse)
 if (!(start < end)) throw Error("Use a UTC start/end interval.")
-const features = sceneFile().features.filter(f => {
+const scenes = sceneFile()
+if (!boundary || !scenes) throw Error("Choose a boundary and a scene file first.")
+const features = scenes.features.filter(f => {
   const time = Date.parse(f.properties.start_time)
   return time >= start && time < end &&
     intersects(f.geometry, boundary)
@@ -4217,7 +3955,7 @@ console.log(coverage({features}, boundary, period))`,
       )
       example(
         "export", "Download all matching records",
-        "Follow each next link to collect all six detections in three pages of two. Choose Requests to check the pages, then download the combined result.",
+        "Follow each next link until there are no more pages. Choose Requests to check the pages, then download the combined result.",
         `${address(slicks, `${area},
   limit: 2,
   sortby: "id"`)}
@@ -4259,18 +3997,8 @@ console.log(data)${paging}`,
 
         const legacyScreen =
           "max_source_collated_score > 0 OR (max_source_collated_score IS NULL AND slick_confidence > 0.8)"
-        const classes = [
-          "",
-          "NOT_OIL",
-          "ANTHRO",
-          "NATURAL",
-          "INFRA",
-          "VESSEL",
-          "OLD_VESSEL",
-          "REC_VESSEL",
-          "COIN_VESSEL",
-          "AMBIGUOUS",
-        ]
+        for (const name of ["slick_plus", "source_plus", "sentinel1_grd", "aoi", "aoi_eez", "aoi_iho", "aoi_mpa"])
+          collections.add("public." + name)
         Object.assign(oldNames, {
           s1_scene_id: "scene_id",
           area: "area_m2",
@@ -4280,49 +4008,6 @@ console.log(data)${paging}`,
           max_source_collated_score: "max_source_score",
           source_collated_score: "source_score",
           mmsi_or_structure_id: "source_ext_id",
-        })
-        data["public.slick_plus"] = detections.map(({ properties: p, geometry }, i) =>
-          feature(
-            {
-              id: p.id,
-              slick_timestamp: p.slick_timestamp,
-              s1_scene_id: p.scene_id,
-              area: p.area_m2,
-              length: p.length_m,
-              hitl_cls: p.classification ? classes.indexOf(p.classification) : null,
-              hitl_cls_name: p.classification_name,
-              max_source_collated_score: p.max_source_score,
-              slick_confidence: p.slick_confidence,
-              machine_confidence: i === 2 ? 0.65 : 0.87,
-              slick_url: null,
-              aoi_type_1_ids: i === 3 ? [] : [224],
-              aoi_type_2_ids: [225],
-              aoi_type_3_ids: [226],
-            },
-            geometry,
-          ),
-        )
-        data["public.source_plus"] = [
-          ...associations,
-          ...[3, 5].map((i) =>
-            feature({ slick_id: 1042 + i, source_type: "DARK", source_score: demo[i][6], source_rank: 1 }),
-          ),
-        ].map(({ properties: p }, i) =>
-          feature({
-            slick_id: p.slick_id,
-            source_id: 701 + i,
-            source_collated_score: p.source_score,
-            source_type: p.source_type,
-            source_rank: p.source_rank,
-            mmsi_or_structure_id: p.source_ext_id ?? null,
-          }),
-        )
-        data["public.sentinel1_grd"] = sampleScenes
-        data["public.aoi"] = ["eez", "iho", "mpa"].map((type, i) => {
-          data["public.aoi_" + type] = [
-            feature({ id: 1, [i === 2 ? "wdpaid" : "mrgid"]: 5682, aoi_id: 224 + i }),
-          ]
-          return feature({ id: 224 + i }, i ? box([11, 35, 18, 40]) : outline)
         })
         const loadSlicks = `${address("public.slick_plus", `${area},
   filter: "${legacyScreen}",
@@ -4420,7 +4105,7 @@ console.log(coverage(scenes, shape, datetime))${paging}${withCoverage}`
           "Measure inventory coverage",
           "Estimate the fraction covered at least once and list gaps between distinct acquisition starts.",
           `const bbox = "11.6,35.55,17.25,39.1"
-const shape = ${JSON.stringify(box([11.6, 35.55, 17.25, 39.1]))}
+const shape = ${JSON.stringify(box(sicily))}
 const datetime = "2025-05-01T00:00:00Z/2025-05-08T00:00:00Z"
 ${sceneCoverage}`,
           "An equal-area sampling grid approximates the union inside the area. Check exact intersections for publication. Footprints do not establish successful processing. Overlapping slices can belong to one visit.",
@@ -4453,7 +4138,7 @@ const result = await readPages(slickURL)
 const features = result.features.filter(f =>
   f.properties[key]?.some(value => value == id))
 console.log({type:"FeatureCollection", features})${paging}\n\n${sourceText(bounds)}`,
-          "The bbox reduces the download. Precomputed membership is the final test. A slick can intersect several areas. Sample outlines are fictional.",
+          "The bbox reduces the download. Precomputed membership is the final test. A slick can intersect several areas.",
         )
         example(
           "areaCoverage",
@@ -4486,189 +4171,11 @@ console.log({type:"FeatureCollection", features})${paging}\n\n${sourceText(bound
         const n = Number(v)
         if (!Number.isInteger(n) || n < min || n > max)
           throw Error("Expected a whole number from " + min + " to " + max + ".")
-        return n
-      }
-      function condition(input, checkField) {
-        const tokens = input.match(/'(?:[^']|'')*'|[a-z_]\w*|[+-]?\d*\.?\d+|>=|<=|<>|!=|\S/gi) || []
-        const accept = (t) => tokens[0]?.toUpperCase() === t && tokens.shift()
-        const expect = (t) => {
-          if (!accept(t)) throw Error("Expected " + t + " in the sample filter.")
-        }
-        function value() {
-          const v = tokens.shift()
-          if (/^'.*'$/.test(v)) return v.slice(1, -1).replaceAll("''", "'")
-          if (/^(true|false)$/i.test(v)) return v.toLowerCase() === "true"
-          if (Number.isFinite(Number(v))) return Number(v)
-          throw Error("Quote strings with single quotes in your filter.")
-        }
-        function test() {
-          if (accept("(")) {
-            const inner = or()
-            expect(")")
-            return inner
-          }
-          const k = checkField(tokens.shift())
-          if (accept("IS")) {
-            const negate = Boolean(accept("NOT"))
-            expect("NULL")
-            return (r) => (r[k] == null) !== negate
-          }
-          if (accept("IN")) {
-            expect("(")
-            const values = [value()]
-            while (accept(",")) values.push(value())
-            expect(")")
-            return (r) => values.includes(r[k])
-          }
-          const op = tokens.shift(),
-            v = value()
-          const compare = {
-            "=": (x) => x === v,
-            ">": (x) => x > v,
-            "<": (x) => x < v,
-            ">=": (x) => x >= v,
-            "<=": (x) => x <= v,
-            "<>": (x) => x !== v,
-            "!=": (x) => x !== v,
-          }
-          if (!Object.hasOwn(compare, op)) throw Error("Unsupported sample comparison.")
-          return (r) => r[k] != null && compare[op](r[k])
-        }
-        const and = () => {
-          const list = [test()]
-          while (accept("AND")) list.push(test())
-          return (r) => list.every((fn) => fn(r))
-        }
-        const or = () => {
-          const list = [and()]
-          while (accept("OR")) list.push(and())
-          return (r) => list.some((fn) => fn(r))
-        }
-        const predicate = or()
-        if (tokens.length) throw Error("Unsupported sample filter near " + tokens[0])
-        return predicate
       }
       const requestKeys = new Set([
         "bbox", "datetime", "datetime-column", "ids", "filter", "sortby", "q", "area_id",
         "properties", "limit", "offset", "cursor", "count", "bbox-only", "geom-column",
       ])
-      function samplePage(name, p, url) {
-        let list = data[name].slice()
-        const check = (k) => {
-          if (!Object.hasOwn(listFields, k)) throw Error("Unknown sample field “" + k + "” in " + name)
-          return k
-        }
-        const listFields = list[0].properties
-        if (name === "api.area_catalog" && p.identifiers != null)
-          throw Error("Use q to search for a provider ID.")
-        if (p.area_type != null && !data["api.area_type_catalog"].some(t => t.id === p.area_type))
-          throw Error("Choose one code from api.area_type_catalog.")
-        if (p.q != null) {
-          const term = p.q.trim()
-          if (name !== "api.area_catalog" || !term) throw Error("Use q with a name or ID on api.area_catalog.")
-          list = list.filter(({properties: a}) => a.name.toLowerCase().includes(term.toLowerCase()) ||
-            Object.values(a.identifiers).includes(term))
-        }
-        if (p.area_id != null) {
-          const ids = p.area_id.split(",")
-          if (ids.some(id => !places.some(a => String(a.id) === id)))
-            throw Error("Choose a current Cerulean ID from the area catalog.")
-          if (name === slicks) {
-            const selected = new Set(memberships.filter(f => ids.includes(String(f.properties.area_id)))
-              .map(f => f.properties.slick_id))
-            list = list.filter(f => selected.has(f.id))
-          } else if (name === "api.area_associations" && ids.length === 1)
-            list = list.filter(f => String(f.properties.area_id) === p.area_id)
-          else throw Error("Use one area ID for associations or a list for curated slicks.")
-        }
-        if (p.ids) list = list.filter((f) => p.ids.split(",").includes(String(f.id)))
-        if (p.bbox) {
-          const [w, s, e, n] = p.bbox.split(",").map(Number)
-          if (!(
-            w < e &&
-            s < n &&
-            s >= -90 &&
-            n <= 90 &&
-            w >= -180 &&
-            e <= 180 &&
-            p.bbox.split(",").length === 4
-          ))
-            throw Error("Use west,south,east,north in degrees.")
-          list = list.filter((f) => {
-            if (!f.geometry) throw Error("This collection has no sample geometry.")
-            const [a, b, c, d] = bounds(f.geometry)
-            return a <= e && c >= w && b <= n && d >= s
-          })
-        }
-        if (p.datetime) {
-          const [a, b] = p.datetime.split("/").map(Date.parse)
-          if (!(a < b)) throw Error("Use a UTC start/end interval.")
-          const k = check(p["datetime-column"] || (name === "api.scene_inventory" ? "start_time" : "slick_timestamp"))
-          list = list.filter((f) => {
-            const t = Date.parse(f.properties[k])
-            return t >= a && t < b
-          })
-        }
-        if (p.filter) {
-          const where = condition(p.filter, check)
-          list = list.filter((f) => where(f.properties))
-        }
-        for (const [k, v] of Object.entries(p)) {
-          if (requestKeys.has(k)) continue
-          check(k)
-          list = list.filter((f) => String(f.properties[k]) === v)
-        }
-        const sort = p.sortby || (name === "api.area_associations" ? "slick_id,area_id" :
-          name.startsWith("api.") ? "id" : "")
-        const exact = !name.startsWith("api.") || p.count === "exact"
-        const byId = !exact && ["id", "+id"].includes(sort) && typeof data[name][0].id === "number"
-        if (p.cursor != null) {
-          if (!byId || !/^\d+$/.test(p.cursor)) throw Error("Cursor requires ascending numeric ID order.")
-          list = list.filter(f => f.id > Number(p.cursor))
-        }
-        if (sort)
-          for (const key of sort.split(",").reverse()) {
-            const k = check(key.replace(/^[+-]/, "")),
-              dir = key.startsWith("-") ? -1 : 1
-            list.sort((a, b) => {
-              const x = a.properties[k],
-                y = b.properties[k]
-              return dir * (x === y ? 0 : x == null ? 1 : y == null ? -1 : x < y ? -1 : 1)
-            })
-          }
-        const columns = p.properties?.split(",").map(check)
-        const start = Number(p.offset || 0), end = start + Number(p.limit)
-        const features = list.slice(start, end).map((f) => ({
-          ...f,
-          properties: columns ? Object.fromEntries(columns.map((k) => [k, f.properties[k]])) : f.properties,
-          geometry:
-            p["geom-column"] === "none"
-              ? null
-              : p["bbox-only"] === "true" && f.geometry
-                ? box(bounds(f.geometry))
-                : f.geometry,
-        }))
-        const links = []
-        let href
-        if (end < list.length) {
-          const next = new URL(url)
-          next.searchParams.set("offset", end)
-          links.push({rel: "next", href: next.href})
-          if (byId) {
-            next.searchParams.delete("offset")
-            next.searchParams.set("cursor", features.at(-1).id)
-          }
-          href = next.href
-        }
-        const response = {
-          type: "FeatureCollection", links,
-          numberMatched: exact ? list.length : null,
-          numberReturned: features.length,
-          features,
-        }
-        return {response, href}
-      }
-
       const buttonGroup = (node, index) =>
         Array.from(node.children).forEach((el, i) => {
           el.classList.toggle("on", i === index)
@@ -4995,17 +4502,6 @@ console.log(data)`,
         }
         study.dispatchEvent(new Event("fileschange"))
       })
-      // WebKit does not anchor a deep link as the sample results above it fill in.
-      let initialHash = location.hash.slice(1)
-      function alignInitialTarget() {
-        if (!initialHash || document.querySelector('.lab[data-state="running"]')) return
-        const hash = initialHash
-        initialHash = ""
-        if (location.hash !== "#" + hash) return
-        const target = hash.startsWith("example-") ? studios.get(hash.slice(8))?.root
-          : hash.startsWith("field-") ? $("reference") : $(hash)
-        target?.scrollIntoView({block: "start"})
-      }
       function createStudio(root) {
         root.append(document.getElementById("workbench").content.cloneNode(true))
         const $ = (name) => root.querySelector('[data-ui="' + name + '"]')
@@ -5015,14 +4511,13 @@ console.log(data)`,
         root.classList.toggle("maps", items.some((item) => item.view === 0))
         $("urlBar").open = id === "area"
         let active = items[0],
-          live = false,
           job = null,
           result = null,
           run = null,
           selected = 0,
           view = 0
         const drafts = new Map()
-        const draftKey = (key) => [environment.value, live, key].join("/")
+        const draftKey = (key) => active.local ? key : environment.value + "/" + key
         const usesFiles = id === "boundary" || id === "inventory"
         const fileError = () => fileErrors.boundary || (id === "inventory" && fileErrors.inventory)
         if (usesFiles) {
@@ -5031,19 +4526,19 @@ console.log(data)`,
             drafts.clear()
             const status = $("fileStatus")
             status.classList.toggle("bad", !!fileError())
-            status.textContent = fileError() || (event.detail ? "Press Send to recalculate." : "Fictional data near Sicily")
-            show(id, false, Boolean(event.detail))
+            status.textContent = fileError() || (id === "inventory" && (!uploads.inventory || !uploads.boundary)
+              ? "Choose a boundary and a scene file." : event.detail ? "Press Send to recalculate." : "Sicily search box")
+            show(id)
           })
         }
         const boxes = root.querySelector(".boxes input")
         const boxOption = /^([ \t]*"bbox-only"\s*:\s*)(true|false)(?=\s*[,}])/m
         if (boxes) {
-          $("modes").before(boxes.parentElement)
+          $("choices").append(boxes.parentElement)
           boxes.onchange = () => {
             const code = $("code")
             code.value = code.value.replace(boxOption, "$1" + boxes.checked)
             code.dispatchEvent(new Event("input"))
-            if (!live && !job) send()
           }
         }
         // A control only edits a simple, unambiguous literal. Free-form JavaScript stays editable.
@@ -5054,7 +4549,7 @@ console.log(data)`,
         caption.append(document.createTextNode(""), input)
         const date = ["End date (UTC)", "date", /^([ \t]*datetime:\s*"\d{4}-\d\d-\d\dT00:00:00Z\/(?:"\s*\+\s*")?)(\d{4}-\d\d-\d\d)(?=T00:00:00Z")/m]
         const detection = ["Detection ID", "text", /^(\s*ids:\s*")(\d+)(?=")/m]
-        const source = /^(\s*source_ext_id:\s*")([\w.-]+)(?=")/m
+        const source = /^(\s*source_ext_id:\s*")([\w.-]*)(?=")/m
         const controls = {
           area: date, observations: date, empty: date,
           places: ["Name or ID", "text", /^(\s*q:\s*")((?:[^"\\\x00-\x1f]|\\["\\])*)(?=")/m],
@@ -5065,10 +4560,7 @@ console.log(data)`,
           linked: ["Vessel MMSI", "text", source],
           structure: ["Structure ID", "text", source],
         }
-        if (boxes) boxes.parentElement.before(caption)
-        else $("modes").before(caption)
-        if (!controls[id] && !lesson && items.length === 1)
-          $("modes").before($("intro"))
+        if (controls[id]) $("choices").prepend(caption)
         input.required = true
         input.oninput = () => {
           if (!input.value || !input.validity.valid) return
@@ -5117,10 +4609,7 @@ console.log(data)`,
           $("url").innerHTML = coloredUrl(entry.url)
           $("summary").textContent = "Request URL"
           $("urlBar").hidden = false
-          if (id === "area") {
-            document.getElementById("snippetNotice").hidden = live
-            renderSnippet(entry.url)
-          }
+          if (id === "area") renderSnippet(entry.url)
         }
         async function request(task, { address, seq }) {
           if (active.local) throw Error("Choose a collection example to make a request.")
@@ -5129,65 +4618,51 @@ console.log(data)`,
           const url = new URL(address)
           const collection = url.pathname.split("/")[2]
           if (url.origin !== environments[run.environment] || url.username || url.password || url.hash ||
-              url.pathname !== "/collections/" + collection + "/items" || !Object.hasOwn(data, collection))
+              url.pathname !== "/collections/" + collection + "/items" || !collections.has(collection))
             throw Error("Use a collection URL on the server selected in the header.")
-          const p = Object.create(null)
-          for (const [k, v] of url.searchParams) {
-            if (url.searchParams.getAll(k).length !== 1) throw Error("Repeated parameter “" + k + "”.")
+          const params = url.searchParams
+          for (const k of params.keys()) {
+            if (params.getAll(k).length !== 1) throw Error("Repeated parameter “" + k + "”.")
             if (["utm_medium", "utm_source", "f"].includes(k)) continue
-            if (!/^[a-z][a-z0-9_-]*$/i.test(k) || (live && collection.startsWith("api.") &&
+            if (!/^[a-z][a-z0-9_-]*$/i.test(k) || (collection.startsWith("api.") &&
                 !requestKeys.has(k) && !["filter-lang", "simplify"].includes(k) &&
                 !Object.hasOwn(fields[collection.slice(4)], k)))
               throw Error("Unknown parameter “" + k + "” for " + collection + ". Check the field reference.")
-            p[k] = v
           }
-          const tags = url.searchParams
-          if (p.bbox && collection.startsWith("api.area_"))
-            throw Error("Use bbox with area_id on api.curated_slicks.")
-          if (tags.get("f") !== "geojson") throw Error('Use f: "geojson" in the editor.')
-          if (!["utm_medium", "utm_source"].every(k => /^[\w.-]{1,64}$/.test(tags.get(k) || "")))
+          if (params.get("f") !== "geojson") throw Error('Use f: "geojson" in the editor.')
+          if (!["utm_medium", "utm_source"].every(k => /^[\w.-]{1,64}$/.test(params.get(k) || "")))
             throw Error("Include utm_medium and utm_source. Use letters, numbers, dots, dashes or underscores.")
-          if (p.bbox && p["geom-column"]?.toLowerCase() === "none")
+          if (params.has("bbox") && collection.startsWith("api.area_"))
+            throw Error("Use bbox with area_id on api.curated_slicks.")
+          if (params.has("bbox") && params.get("geom-column")?.toLowerCase() === "none")
             throw Error("Keep the area filter by replacing geom-column: none with bbox-only: true.")
-          p.limit = String(numeric(p.limit ?? 10, 1, 1000))
-          if (p.offset != null) p.offset = String(numeric(p.offset, 0, 1e7))
-          if (p.count != null && !["none", "exact"].includes(p.count)) throw Error("Use count=none or exact.")
-          const entry = {
-            url: url.href,
-            utc: new Date().toISOString(),
-            status: live ? "Sending" : "Sample",
-          }
+          if (params.has("limit")) numeric(params.get("limit"), 1, 1000)
+          if (params.has("offset")) numeric(params.get("offset"), 0, 1e7)
+          if (params.has("count") && !["none", "exact"].includes(params.get("count"))) throw Error("Use count=none or exact.")
+          const entry = {url: url.href, utc: new Date().toISOString(), status: "Sending"}
           run.requests.push(entry)
           if (run.requests.length === 1) {
-            run.attribution = {utm_medium: tags.get("utm_medium"), utm_source: tags.get("utm_source")}
+            run.attribution = {utm_medium: params.get("utm_medium"), utm_source: params.get("utm_source")}
             showUrl(entry)
           } else $("summary").textContent = "First URL of " + run.requests.length + " requests"
-          $("status").textContent = (live ? run.environment.toUpperCase() : "Sample") + " · request " + run.requests.length
+          $("status").textContent = run.environment.toUpperCase() + " · request " + run.requests.length
           const before = performance.now()
-          let response, link
-          if (live) {
-            const res = await fetch(entry.url, {
-              signal: task.abort.signal,
-              credentials: "omit",
-              redirect: "error",
-              referrerPolicy: "no-referrer",
-            })
-            entry.status = res.status
-            entry.raw = await res.text()
-            link = res.headers.get("Link")
-            if (res.ok) response = JSON.parse(entry.raw)
-          } else {
-            const sample = samplePage(collection, p, url)
-            response = sample.response
-            if (sample.href) link = `<${sample.href}>; rel="next"`
-            entry.raw = JSON.stringify(response)
-          }
+          const res = await fetch(entry.url, {
+            signal: task.abort.signal,
+            credentials: "omit",
+            redirect: "error",
+            referrerPolicy: "no-referrer",
+          })
+          entry.status = res.status
+          entry.raw = await res.text()
+          const link = res.headers.get("Link")
+          const response = res.ok ? JSON.parse(entry.raw) : null
           entry.ms = Math.round(performance.now() - before)
           entry.link = link
           entry.matched = response?.numberMatched
           entry.returned = response?.numberReturned
           if (task === job) task.frame.contentWindow.postMessage({
-            seq, raw: entry.raw, status: live ? entry.status : 200, link
+            seq, raw: entry.raw, status: entry.status, link
           }, "*")
         }
         function clearRun() {
@@ -5219,14 +4694,13 @@ console.log(data)`,
           run.ms = ms
           $("status").classList.toggle("bad", Boolean(problem))
           const n = output?.features?.length ?? (Array.isArray(output) ? output.length : null)
-          const source = run.requests.length ? (live ? run.environment.toUpperCase() : "Sample") : "Local"
+          const source = run.requests.length ? run.environment.toUpperCase() : "Local"
           $("status").textContent =
             source + " · " + (problem ? "Stopped" : (n === null ? "" : n === 1 ? "1 row · " : n + " rows · ") +
               (output?.links?.some?.(link => link.rel === "next") ? "More available" : ms + " ms"))
           $("dirty").textContent = active.local ? "Local calculation"
-            : live ? run.environment.toUpperCase() + " · GET only" : "Fictional data · offline"
+            : run.environment.toUpperCase() + " · GET only"
           display(problem ? 1 : active.view)
-          alignInitialTarget()
         }
         window.addEventListener("message", async (event) => {
           const task = job
@@ -5270,31 +4744,22 @@ console.log(data)`,
           run = {
             example: active.key,
             environment: environment.value,
-            mode: active.local ? "Local" : live ? "Live" : "Fictional sample",
+            mode: active.local ? "Local" : "Live",
             code: $("code").value,
             requests: [],
             attribution: {},
           }
           if (usesFiles) {
-            const {boundary, inventory} = uploads
-            if (fileError()) {
+            const missing = active.local && (!uploads.boundary || !uploads.inventory)
+            if (fileError() || missing) {
               root.dataset.state = "error"
-              run.error = fileError()
-              $("status").textContent = "Check file"
+              run.error = fileError() || "Choose both a boundary and a scene inventory to calculate coverage."
+              $("status").textContent = "Check files"
               display(1)
               return
             }
-            run.boundary = boundary || outline
-            if (active.key === "inventory") {
-              run.inventory = inventory || {features: sampleScenes}
-              if (Boolean(boundary) !== Boolean(inventory)) {
-                root.dataset.state = "error"
-                run.error = "For your own coverage analysis, choose both a boundary and a scene inventory. Clear files for the fictional example."
-                $("status").textContent = "Files needed"
-                display(1)
-                return
-              }
-            }
+            run.boundary = uploads.boundary || box(sicily)
+            if (active.local) run.inventory = uploads.inventory
           }
           const source = `"use strict";
 ${document.getElementById("engine").textContent}
@@ -5318,7 +4783,7 @@ ${run.code}
           document.body.append(frame)
         }
         function evidence(p) {
-          if (!live || run.environment !== "production" || !p.slick_url) return ""
+          if (run.environment !== "production" || !p.slick_url) return ""
           try {
             const url = new URL(p.slick_url)
             if (url.origin === "https://cerulean.skytruth.org" && !url.username && !url.password)
@@ -5449,7 +4914,7 @@ ${run.code}
             panel.innerHTML = run.requests
               .map(
                 (r, i) =>
-                  `<div class="request"><div class="row spread"><b>${i + 1} · ${escapeHtml(r.status)} ${r.ms != null ? "· " + r.ms + " ms · " + r.returned + (r.matched == null ? " returned" : " of " + r.matched) : ""}</b><button data-url="${i}">Copy URL</button><button data-curl="${i}">Copy curl</button></div><code>${coloredUrl(r.url)}</code>${r.utc}</div>`,
+                  `<div class="request"><div class="row spread"><b>${i + 1} · ${escapeHtml(r.status)} ${r.ms != null ? "· " + r.ms + " ms" : ""}${r.returned != null ? " · " + r.returned + (r.matched == null ? " returned" : " of " + r.matched) : ""}</b><button data-url="${i}">Copy URL</button><button data-curl="${i}">Copy curl</button></div><code>${coloredUrl(r.url)}</code>${r.utc}</div>`,
               )
               .join("")
             panel.querySelectorAll("[data-url]").forEach((btn) =>
@@ -5460,7 +4925,14 @@ ${run.code}
             return
           }
           if (job) return message("Running your code…")
-          if (!run) return message("Press Send to see the result.")
+          if (!run) {
+            message(active.local ? "Choose your files and press Send to calculate coverage."
+              : "Press Send to see results from " + environment.value.toUpperCase() + ".")
+            if (view === 0 && id === "area")
+              panel.insertAdjacentHTML("afterbegin",
+                '<svg class="map-preview" aria-hidden="true" viewBox="-19100 -6350 36000 22680"><use href="#world"/></svg>')
+            return
+          }
           if (run.error) return message(run.error, true)
           if (view === 2) {
             const pre = document.createElement("pre")
@@ -5501,7 +4973,7 @@ ${run.code}
           $("downloads").open = false
           $("downloads").querySelector("summary").focus({preventScroll: true})
           const link = document.createElement("a")
-          const source = active.local ? "local" : live ? run.environment : "sample"
+          const source = active.local ? "local" : run.environment
           link.download = source + "-" + run.example + "." + name
           link.href = URL.createObjectURL(new Blob([content], { type }))
           link.click()
@@ -5609,53 +5081,39 @@ ${run.code}
           if ($("code").clientWidth) paint()
         }).observe($("code"))
 
-        function show(key, reset = false, switched = false) {
-          clearRun()
+        function show(key, reset = false) {
           active = items.find((item) => item.key === key)
           root.dataset.active = key
           // Leave the full editor width for longer, multi-step programs.
           root.classList.toggle("annotated", !active.local && !active.code.includes(paging))
           if (select) select.value = key
-          $("intro").textContent = live || lesson ? "" : active.intro
+          $("intro").textContent = select ? active.intro : ""
           $("note").textContent = active.note
           if (reset) drafts.delete(draftKey(key))
-          const test = environment.value === "test"
-          let guidance = test ? "TEST has limited data. Use IDs and dates from a live search."
-                              : "This server may not have v2 yet."
-          if (key === "area" && test)
-            guidance = "This search finds up to ten recent detections with possible sources, worldwide."
-          if (key === "structure")
-            guidance = "Enter a structure ID from the infrastructure catalog. DEMO-07 only exists in the sample."
-          if (key === "byArea") guidance = "Enter area IDs from a live catalog search on this server."
-          $("target").textContent = "Send will contact " + environment.value.toUpperCase() + ". " + guidance
-          $("code").value = drafts.get(draftKey(key)) ?? codeFor(active, live, uploads.boundary, uploads.inventory)
+          $("code").value = drafts.get(draftKey(key)) ?? codeFor(active)
           $("viewport").setAttribute("aria-label", "Result for " + active.title)
           $("code").setAttribute("aria-label", "Edit JavaScript for " + active.title)
           $("code").scrollTop = $("code").scrollLeft = 0
           paint()
-          $("modes").hidden = active.local
-          $("liveHelp").hidden = !live || active.local
-          $("modes").selectedIndex = +live
-          $("reset").hidden = !drafts.has(draftKey(key))
+          ready()
+        }
+        function ready() {
+          clearRun()
+          $("reset").hidden = !drafts.has(draftKey(active.key))
           $("urlBar").hidden = true
           if (id === "area") renderSnippet("")
           run = result = null
           $("status").classList.remove("bad")
-          $("status").textContent = (active.local ? "Local" : live ? environment.value.toUpperCase() : "Sample") + " · ready"
-          $("dirty").textContent = "Edit code and send"
+          $("status").textContent = (active.local ? "Local" : environment.value.toUpperCase()) + " · ready"
+          $("dirty").textContent = active.local ? "Local calculation" : "Send to " + environment.value.toUpperCase()
           root.dataset.state = "ready"
-          if ((!live || active.local) && !(switched && (usesFiles || drafts.has(draftKey(key))))) send()
-          else display(active.view)
+          display(active.view)
         }
         environment.addEventListener("change", () => {
-          if (root.dataset.active && !active.local) show(active.key, false, true)
+          if (!active.local) show(active.key)
         })
         $("copyUrl").onclick = () => copy($("copyUrl"), run.requests[0].url)
         $("views").onchange = () => display($("views").selectedIndex)
-        $("modes").onchange = () => {
-          live = $("modes").selectedIndex === 1
-          show(active.key)
-        }
         $("reset").onclick = () => {
           show(active.key, true)
           $("code").focus({preventScroll: true})
@@ -5665,18 +5123,9 @@ ${run.code}
         $("code").oninput = () => {
           paint()
           drafts.set(draftKey(active.key), $("code").value)
-          $("reset").hidden = false
-          if (run) {
-            clearRun()
-            run = result = null
-            root.dataset.state = "ready"
-            $("status").classList.remove("bad")
-            $("status").textContent = "Ready"
-            display(active.view)
-          }
+          if (run) ready()
+          else $("reset").hidden = false
           $("dirty").textContent = "Edited · send to refresh"
-          $("urlBar").hidden = true
-          if (id === "area") renderSnippet("")
         }
         $("code").onkeydown = (e) => {
           if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
