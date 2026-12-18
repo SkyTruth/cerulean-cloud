@@ -69,6 +69,7 @@
       "slick_url",
       "source_count",
       "source_ids",
+      "updated_at",
       "verified_source_count",
       "vessel_analyzed_at"
     ],
@@ -94,7 +95,8 @@
       "source_reviewed_at",
       "source_score",
       "source_type",
-      "source_verified"
+      "source_verified",
+      "updated_at"
     ],
     "api.raw_detections": [
       "active",

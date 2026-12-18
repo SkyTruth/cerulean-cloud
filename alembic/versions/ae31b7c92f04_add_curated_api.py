@@ -112,7 +112,12 @@ def upgrade() -> None:
               )
               SELECT id FROM excluded
           );
+    """)
+    _create_source_views()
 
+
+def _create_source_views() -> None:
+    op.execute("""
         CREATE VIEW api.source_associations AS
         SELECT a.id, a.slick_id, s.slick_timestamp, a.source_type, a.source_ext_id,
                a.source_rank, a.source_score, a.source_verified, a.source_reviewed_at,

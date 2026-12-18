@@ -246,6 +246,19 @@ class AgentDiscoveryMiddleware:
             nonlocal start
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
+                # Revalidate refresh windows and subsequent detail and match lookups.
+                if request.path_params.get("collectionId") in (
+                    "api.raw_detections",
+                    "api.curated_slicks",
+                    "api.source_associations",
+                ) and (
+                    request.query_params.get("datetime-column") == "updated_at"
+                    or "ids" in request.query_params
+                    or "/items/" in scope["path"]
+                    or "slick_id" in request.query_params
+                    or "slick_id" in request.query_params.get("filter", "")
+                ):
+                    headers.setdefault("Cache-Control", "no-cache")
                 if message["status"] == 200 and (
                     url := getattr(request.state, "next_page", None)
                 ):

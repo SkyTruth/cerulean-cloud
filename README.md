@@ -444,11 +444,13 @@ If you want to look at common operations with `alembic` make sure to check out t
 
 During the deployment process with GitHub Actions, migrations will be automatically run when new revisions are included in the branch/commit.
 
-**API v2 ships before shared-datasets.** The seven collections through `ca73c419f852`
+**API v2 ships before shared-datasets.** The seven collections through `bc45a70eb891`
 use the existing schema. A later shared-datasets migration must preserve the public
 `sea_ice_date` field and update both `api.raw_detections` and the revision trigger
 on `orchestrator_run` before dropping the original column. Test that upgrade from a
 populated v2 database. Public area lookup can ship independently of shared-datasets.
+Track additions and removals separately by stable dataset ID and version so boundary
+edits don't force a refresh of every slick.
 
 ## Authentication
 

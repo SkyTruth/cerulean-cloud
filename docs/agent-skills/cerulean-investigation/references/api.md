@@ -100,7 +100,7 @@ cerulean_get api.source_type_catalog/items types.geojson --data-urlencode f=geoj
 ## Query rules
 
 - Scope by time, bbox or IDs. `bbox=west,south,east,north` uses WGS84 degrees and selects intersections without clipping. Split antimeridian crossings into two boxes and deduplicate IDs. For a polygon use a closed ring in CQL2, such as `S_INTERSECTS(geometry, POLYGON((14 36, 15 36, 15 37, 14 37, 14 36)))`.
-- `datetime` on both main collections uses image time with full UTC timestamps. Include the start and exclude the end. For a whole day, end at the following midnight. Use `sortby=-slick_timestamp,-id` for newest first.
+- `datetime` defaults to image time. For [refreshes](#refreshes), add `datetime-column=updated_at`. Use full UTC timestamps. Include the start and exclude the end. For a whole day, end at the following midnight. Use `sortby=-slick_timestamp,-id` for newest first.
 - `filter` accepts CQL2 comparisons, `IN`, `AND` and `OR`. For positive matches use `source_score > 0`. Keep verified-only pairs distinct. Older deployments can return the same rows for `IS NOT NULL` as for `IS NULL`. Until you verify the deployment, check nulls locally on a complete, scoped result.
 - `limit` defaults to 10 and tops out at 50,000. Start with 100. With the default `count=none`, GeoJSON reports `numberMatched: null`. For a total, repeat the original scope without a cursor using `count=exact`, `limit=1`, `bbox-only=true` and `properties=id`. Read `numberMatched`. A global count can time out. Keep geometry enabled for `bbox` queries. For small ID batches use `ids=`.
 - For downloads keep ascending `id` order. Save each page separately and follow the HTTP `Link` with `rel="next"` in the saved headers. For numeric IDs it resumes after the last returned ID using `cursor`. Text IDs and other sorts use offsets. GeoJSON also provides an offset fallback in `links`, relative to any cursor. With `count=exact`, use the GeoJSON links. Keep a stable sort ending in `id`.
@@ -133,9 +133,14 @@ Excluded detections have null source counts and IDs. Never infer an association 
 
 ## Refreshes
 
-Report the most recent seven days of images separately as provisional. Query a rolling window again for late matches. A null `vessel_analyzed_at` or `infrastructure_analyzed_at` means no completion time is recorded. `created_at` and `association_created_at` are creation times. Rescoring, review and deactivation can change results without advancing them. Periodically reconcile earlier windows, replace removed associations and account for new IDs after reprocessing. Record `processing_git_tag`, `source_git_tag` and `source_git_hash` when present.
+Report the most recent seven days of images separately as provisional. A null `vessel_analyzed_at` or `infrastructure_analyzed_at` means no completion time is recorded. Record `processing_git_tag`, `source_git_tag` and `source_git_hash` when present.
 
-For a known raw ID, `revision` counts tracked writes to the detection, reviews, matches and related processing or identifier fields. `updated_at` gives the latest such write in UTC. Older untouched rows start at revision 0 with null time. These values are local to the detection. A write can leave its public values unchanged, and changes to vocabulary definitions are outside this counter. Do not use it as a global cursor.
+Raw detections, curated slicks and all their current matches share the detection’s `updated_at`. A human review or a match added, rescored or removed today can update an old image. Creation times stay unchanged. Raw `revision` counts tracked writes per ID, including writes that leave visible values unchanged.
+
+1. Record the UTC start of the initial full download. Older untouched rows have null `updated_at` and revision 0.
+2. Poll `api.raw_detections/items` with `datetime-column=updated_at`, `datetime=start/end` and `sortby=id`. Start each UTC window before the previous successful end, for example by one hour. A transaction that commits later than this overlap can still be missed. Apply your selection locally so records leaving it remain visible.
+3. Remove excluded IDs (`is_curated=false`) and their matches from a curated cache. For each included ID, update the slick and replace **all** its matches from `api.source_associations/items?slick_id=ID`, including an empty result. Advance the window only after every page succeeds.
+4. Periodically reconcile against a full download. Hard deletes, vocabulary edits and screening changes can escape timestamp filters.
 
 ## Coverage context
 

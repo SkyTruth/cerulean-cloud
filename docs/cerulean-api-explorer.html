@@ -2481,8 +2481,8 @@
               original ID in <code>api.raw_detections</code>. This collection keeps inactive records
               and false positives. For ordinary counts, use <code>api.curated_slicks</code>.
             </p>
-            <div class="lab" data-examples="raw exclusions precursors"
-              data-labels="Check an ID|Audit exclusions|Trace predecessors"></div>
+            <div class="lab" data-examples="raw refresh exclusions precursors"
+              data-labels="Check an ID|Refresh saved data|Audit exclusions|Trace predecessors"></div>
             <p>
               Sample ID 1038 dropped off the map when it became inactive. You can still read its
               original record. Choose <strong>Trace predecessors</strong> to see how detection 1042
@@ -2511,12 +2511,23 @@
               </p>
             </details>
             <details>
-              <summary>Has a saved record changed?</summary>
+              <summary>How do I keep a saved copy up to date?</summary>
               <p>
-                For a saved raw ID, compare <code>revision</code> and <code>updated_at</code>.
-                These track writes to the detection and its related review, matching and processing
-                records. Older untouched records have revision zero and no timestamp. A write can leave
-                visible values unchanged. Revisions apply to one ID and do not preserve previous versions.
+                Choose <strong>Refresh saved data</strong>. A new review or vessel match can change
+                an old slick. Search raw detections by <code>datetime-column=updated_at</code>
+                to find those changes, including IDs that left the curated map.
+              </p>
+              <p>
+                If <code>is_curated</code> is false, remove the slick and its matches from your
+                curated copy. Otherwise, update the slick and fetch <code>api.source_associations</code>
+                by <code>slick_id</code>. Replace its saved matches after every page succeeds,
+                even if there are now zero matches.
+              </p>
+              <p>
+                Start with a full copy. Older untouched records have no update time and
+                <code>revision</code> zero. To catch late writes, try starting each refresh an hour
+                before the previous one ended. Periodically compare against a fresh copy to catch
+                longer delays, permanent deletions and rule changes.
               </p>
             </details>
           </section>
@@ -2844,7 +2855,8 @@
                     <td><code>datetime</code></td>
                     <td>
                       Two UTC timestamps separated by <code>/</code>. The interval includes the start and
-                      excludes the end. Detections and matches use <code>slick_timestamp</code>.
+                      excludes the end. Detections and matches default to <code>slick_timestamp</code>.
+                      Use <a href="#example-refresh"><code>datetime-column=updated_at</code></a> for changes.
                       Scene inventory uses acquisition <code>start_time</code>.
                     </td>
                   </tr>
@@ -3210,6 +3222,7 @@
         },
         curated_slicks: {
           id: "Slick ID. Reprocessing can replace this ID.",
+          updated_at: "Latest tracked write to this detection, its reviews, matches or processing. UTC, null before tracking.",
           created_at: "Slick record creation time in UTC.",
           processing_git_tag: "Detection software release, if recorded.",
           sea_ice_date: "Sea ice mask date, if recorded.",
@@ -3239,6 +3252,7 @@
         },
         source_associations: {
           id: "Unique match ID.",
+          updated_at: "Shared update time for the slick and all its matches. UTC, null before tracking.",
           slick_id: "ID in curated_slicks.",
           source_type: "Code in source_type_catalog.",
           source_ext_id: "Text ID within source_type, e.g. MMSI for VESSEL.",
@@ -3271,7 +3285,6 @@
         run_id: "Processing attempt that produced this detection.",
         precursor_ids: "Explicitly recorded prior detection IDs. Null means unknown.",
         revision: "Write counter for this ID since tracking began. Zero for untouched older rows.",
-        updated_at: "Latest tracked write in UTC, null before tracking. Vocabulary edits are separate.",
         source_ids: "Public IDs by type. Null for excluded detections.",
         source_count: "Public match count. Null for excluded detections.",
         verified_source_count: "Verified public match count. Null for excluded detections.",
@@ -3514,7 +3527,8 @@
       const detections = (data["api.curated_slicks"] = demo.map(
         ([x, y, day, area, classification, slick_confidence, max_source_score], i) => {
           const time = "2025-05-0" + day + "T04:56:00Z",
-            later = time.replace("04:", "08:")
+            later = time.replace("04:", "08:"),
+            updated = i === 0 ? "2025-05-07T23:30:00Z" : later
           return feature(
             {
               id: 1042 + i,
@@ -3526,6 +3540,7 @@
               slick_confidence,
               scene_id: "DEMO-S1-" + day,
               created_at: later,
+              updated_at: updated,
               processing_git_tag: "demo",
               sea_ice_date: null,
               vessel_analyzed_at: i === 4 ? null : later,
@@ -3536,7 +3551,7 @@
               fill_factor: 0.37,
               aspect_ratio_factor: null,
               review_confidence: null,
-              reviewed_at: classification ? later : null,
+              reviewed_at: classification ? updated : null,
               is_event_fragment: classification ? i === 5 : null,
               slick_url: null,
               source_count: 0,
@@ -3574,7 +3589,7 @@
             source_verified,
             source_reviewed_at: source_verified ? p.reviewed_at : null,
             source_review_confidence: null,
-            association_created_at: p.created_at,
+            association_created_at: i === 0 ? p.updated_at : p.created_at,
             source_git_hash: null,
             source_git_tag: "demo",
           },
@@ -3585,7 +3600,7 @@
         feature({
           ...p, active: true, is_curated: true, automatic_classification: "VESSEL",
           exclusion_reason: null, run_id: i + 21, precursor_ids: i === 0 ? [1038] : null,
-          updated_at: p.created_at, revision: 1,
+          revision: i === 0 ? 2 : 1,
         }, geometry),
       ))
       const reasons = ["inactive", "not_oil", "nonpositive_score", "low_or_missing_confidence"]
@@ -3819,6 +3834,20 @@ console.log({type: "FeatureCollection", features})${paging}`,
         pageCode(rawView, `ids: "{{oldId}}",
   properties: "id,is_curated,exclusion_reason,active,classification,automatic_classification,run_id,precursor_ids,revision,updated_at"`),
         "A blank exclusion reason means this detection passes the current checks.",
+        1,
+      )
+      example(
+        "refresh", "Which records changed in the last hour?",
+        "Compare the image date with updated_at. Sample slick 1042 gained a match and a human label five days after the image.",
+        `const end = {{now}}
+const start = new Date(end.getTime() - 3600000)
+${address(rawView, `"datetime-column": "updated_at",
+  datetime: start.toISOString() + "/" + end.toISOString(),
+  properties: "id,slick_timestamp,updated_at,revision,is_curated,classification,source_count",
+  "geom-column": "none",
+  limit: 100`)}
+console.log(await readPages(url))${paging}`,
+        "In the sample, update 1042 and its matches and remove inactive 1038 from your curated copy. Live mode checks the past 60 minutes.",
         1,
       )
       example(
@@ -4739,7 +4768,7 @@ console.log(data)`,
         "datetime-column": ["filters", "Time field", "Choose the field to use for the time range."],
         "filter-lang": ["filters", "Filter syntax", "Tell the server how to read the filter expression."],
         scene_id: ["filters", "Scene ID", "Keep records from this satellite image."],
-        datetime: ["filters", "Time range", "Use image times in UTC. A slash separates the start and end."],
+        datetime: ["filters", "Time range", "Use UTC times for the selected field. A slash separates the start and end."],
         start: ["filters", "Start at", "Include images taken at or after this time."],
         end: ["filters", "Stop before", "An image taken at this exact time falls outside the search."],
         ids: ["filters", "Record IDs", "Choose one record or a comma-separated list of IDs."],

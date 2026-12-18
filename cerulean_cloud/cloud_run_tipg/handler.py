@@ -160,15 +160,22 @@ async def _collection_access(request: Request):
     if not request.path_params.get("collectionId", "").startswith("api."):
         yield
         return
+    # TiPG silently ignores unknown parameters, falling back to acquisition time.
+    params = request.query_params
+    if any(
+        key.lower().replace("_", "-") in {"updated-since", "datetime-column"}
+        for key in params
+        if key != "datetime-column"
+    ) or (params.get("datetime-column") == "updated_at" and not params.get("datetime")):
+        raise HTTPException(
+            422, "Use datetime-column=updated_at with datetime=start/end."
+        )
     # TiPG 1.0 skips the spatial predicate entirely when geometry is disabled.
-    if (
-        "bbox" in request.query_params
-        and request.query_params.get("geom-column", "").lower() == "none"
-    ):
+    if "bbox" in params and params.get("geom-column", "").lower() == "none":
         raise HTTPException(
             422, "Use bbox-only=true with bbox instead of geom-column=none."
         )
-    if "mmsi_or_structure_id" in request.query_params:
+    if "mmsi_or_structure_id" in params:
         raise HTTPException(
             422,
             "Use source_type=VESSEL or INFRA with source_ext_id on api.source_associations.",
@@ -197,6 +204,14 @@ class _PagedCollection(PgCollection):
     """Use TiPG's feature query without its unconditional full count."""
 
     _id_window: Optional[tuple[int, int]] = None
+
+    def _datetime_filter_to_sql(self, interval, dt_name):
+        try:
+            return super()._datetime_filter_to_sql(interval, dt_name)
+        except ValueError as exc:
+            raise HTTPException(
+                422, "Use RFC 3339 timestamps with Z or a UTC offset."
+            ) from exc
 
     def _where(self, **filters):
         where = super()._where(**filters)

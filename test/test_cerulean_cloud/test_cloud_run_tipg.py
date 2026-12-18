@@ -167,6 +167,7 @@ async def test_curated_collections(postgresql, monkeypatch):
         UNION ALL (TABLE previous_curated EXCEPT TABLE api.curated_slicks)
     """).fetchall()
     postgresql.commit()
+    command.upgrade(config, "bc45a70eb891")
     monkeypatch.setenv("DATABASE_URL", url)
     monkeypatch.setenv("DB_MAX_CONN_SIZE", "1")
     monkeypatch.setenv("TIPG_DB_SCHEMAS", '["public","api"]')
@@ -367,16 +368,19 @@ async def test_curated_collections(postgresql, monkeypatch):
         await asyncio.to_thread(check_contract.main, "test")
         postgresql.execute("UPDATE slick SET active=false WHERE id=1")
         postgresql.commit()
-        assert (await client.get("api.curated_slicks/items?ids=1")).json()[
-            "numberReturned"
-        ] == 0
-        hidden = (await client.get("api.raw_detections/items/1")).json()["properties"]
+        result = await client.get("api.curated_slicks/items?ids=1")
+        assert result.headers["cache-control"] == "no-cache"
+        assert result.json()["numberReturned"] == 0
+        result = await client.get("api.raw_detections/items/1")
+        assert result.headers["cache-control"] == "no-cache"
+        hidden = result.json()["properties"]
         assert hidden["exclusion_reason"] == "inactive" and hidden["source_ids"] is None
         assert hidden["updated_at"] and hidden["revision"] == 1
         assert (await client.get(path + "?slick_id=1")).json()["numberReturned"] == 0
         assert (await client.get("api.source_catalog/items")).json()[
             "numberReturned"
         ] == 0
+        await check_refresh(client, postgresql)
     postgresql.execute("""
         UPDATE slick_to_source SET active=false WHERE id=16;
         UPDATE hitl_slick SET slick=2 WHERE id=3;
@@ -408,6 +412,68 @@ async def test_curated_collections(postgresql, monkeypatch):
     assert postgresql.execute("SELECT id FROM api.curated_slicks").fetchall() == [(3,)]
     postgresql.commit()
     command.downgrade(config, "9c73b5c1d2e4")
+
+
+async def check_refresh(client, db):
+    path = "api.raw_detections/items"
+    for query in (
+        "updated_since=2025-05-01",
+        "updated-since=2025-05-01",
+        "datetime_column=updated_at",
+        "Datetime-Column=updated_at&datetime=2025-05-01T00:00:00Z/..",
+        "datetime-column=updated_at",
+        "datetime-column=updated_at&datetime=2025-05-01T00:00:00/..",
+    ):
+        assert (await client.get(f"{path}?{query}")).status_code == 422
+
+    # A new match and a human label on an old image share one detection clock.
+    start = db.execute("SELECT clock_timestamp()").fetchone()[0]
+    db.execute("""
+        INSERT INTO slick_to_source (id,slick,source,active,collated_score,geometry,geojson_fc)
+        VALUES (21,3,2,true,0.4,'POINT(0 0)','{}');
+        UPDATE slick_to_source SET rank=1 WHERE id=21;
+        INSERT INTO hitl_slick (id,slick,"user",cls,update_time)
+        SELECT 4,3,"user",cls,now() FROM hitl_slick WHERE id=2;
+    """)
+    db.commit()
+    end = db.execute("SELECT clock_timestamp()").fetchone()[0]
+    params = {
+        "datetime-column": "updated_at",
+        "datetime": f"{start.isoformat()}/{end.isoformat()}",
+    }
+    stamps = set()
+    ids = {"raw_detections": 3, "curated_slicks": 3, "source_associations": 21}
+    for view, key in ids.items():
+        response = await client.get(f"api.{view}/items", params=params)
+        assert response.headers["cache-control"] == "no-cache"
+        (feature,) = response.json()["features"]
+        assert feature["id"] == key
+        props = feature["properties"]
+        assert props["classification"] == "VESSEL"
+        stamps.add(props["updated_at"])
+        if view == "raw_detections":
+            assert props["revision"] == 3 and props["source_count"] == 1
+    assert len(stamps) == 1 and None not in stamps
+
+    # A later human review removes the slick and its match from curated results.
+    db.execute(
+        "UPDATE hitl_slick SET cls=(SELECT id FROM cls WHERE short_name='LAND') WHERE id=4"
+    )
+    db.commit()
+    params["datetime"] = f"{end.isoformat()}/.."
+    (changed,) = (await client.get(path, params=params)).json()["features"]
+    assert changed["id"] == 3 and changed["properties"]["is_curated"] is False
+    matches = await client.get("api.source_associations/items?slick_id=3")
+    assert matches.headers["cache-control"] == "no-cache"
+    assert matches.json()["features"] == []
+
+    # Removing the last match still signals the parent, even with no pairs left.
+    db.execute("DELETE FROM hitl_slick WHERE id=4")
+    db.execute("DELETE FROM slick_to_source WHERE id=21")
+    db.commit()
+    (changed,) = (await client.get(path, params=params)).json()["features"]
+    assert changed["properties"]["revision"] == 6
+    assert changed["properties"]["source_count"] == 0
 
 
 async def check_pagination(client, handler, monkeypatch):

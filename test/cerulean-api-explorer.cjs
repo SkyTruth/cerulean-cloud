@@ -103,6 +103,11 @@ async function check(browser) {
       assert.equal(output.features[0].properties.exclusion_reason, "inactive")
       assert.equal(output.features[0].properties.is_curated, false)
     }
+    if (key === "refresh")
+      assert.deepEqual(
+        output.features.map(({id, properties: p}) => [id, p.is_curated, p.source_count]),
+        [[1038, false, null], [1042, true, 2]],
+      )
     if (key === "exclusions")
       assert.deepEqual(
         output.features.map((f) => f.properties.exclusion_reason),
@@ -439,7 +444,7 @@ console.log(data)`))
       seen.add(key)
     }
   }
-  assert.equal(seen.size, 28)
+  assert.equal(seen.size, 29)
   for (const [section, field, value, literal, n] of [
     ["sources", "Vessel MMSI", "000000013", 'source_ext_id: "000000013"', 2],
     ["raw", "Detection ID", "1039", 'ids: "1039"', 1],
