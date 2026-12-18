@@ -172,16 +172,18 @@ async def test_curated_collections(postgresql, monkeypatch):
         SELECT n, t.id, label, ST_Multi(ST_MakeEnvelope(0,0,6,6,4326))
         FROM (VALUES (101,'EEZ','French EEZ'), (102,'IHO','Mediterranean Sea'),
                      (103,'MPA','French reserve'), (104,'USER','Private'),
-                     (105,'EEZ','Owned'), (106,'EEZ','Unmatched')) v(n,code,label)
+                     (105,'EEZ','Owned'), (106,'EEZ','Shared zone 205677')) v(n,code,label)
         JOIN aoi_type t ON t.short_name=code;
-        INSERT INTO aoi_eez (aoi_id,mrgid) VALUES (101,5677);
+        INSERT INTO aoi_eez (aoi_id,mrgid,sovereigns) VALUES
+            (101,5677,ARRAY['France']), (105,12,ARRAY['France']),
+            (106,14,ARRAY['Monaco','France']);
         INSERT INTO aoi_iho (aoi_id,mrgid) VALUES (102,5677);
         INSERT INTO aoi_mpa (aoi_id,wdpaid) VALUES (103,765);
         INSERT INTO slick_to_aoi (slick,aoi) VALUES
             (1,101),(1,102),(1,104),(1,105),(3,102),(6,101);
     """)
     postgresql.commit()
-    command.upgrade(config, "d924ccf6b031")
+    command.upgrade(config, "e327b85fc4d6")
     postgresql.execute("INSERT INTO aoi_user (aoi_id) VALUES (105)")
     postgresql.commit()
     monkeypatch.setenv("DATABASE_URL", url)
@@ -273,6 +275,9 @@ async def test_curated_collections(postgresql, monkeypatch):
         )
         postgresql.commit()
         assert (await client.get("api.area_catalog/items/101")).status_code == 404
+        assert not (await client.get("api.area_catalog/items?q=france")).json()[
+            "features"
+        ]
         assert (
             await client.get("api.area_associations/items/1:101")
         ).status_code == 404
@@ -526,6 +531,12 @@ async def check_areas(client, version="1"):
     assert await ids("area_type_catalog") == ["EEZ", "IHO", "MPA"]
     assert await ids("area_catalog") == [101, 102, 103, 106]
     assert await ids("area_catalog", q="fRENch") == [101, 103]
+    assert await ids("area_catalog", q=" fRaNcE ") == [101, 106]
+    assert await ids("area_catalog", q="fra", area_type="MPA") == []
+    assert await ids("area_catalog", q="monaco") == [106]
+    assert await ids("area_catalog", q="205677") == []
+    assert await ids("area_catalog", q="zone 205677") == [106]
+    assert await ids("area_catalog", q="101") == []
     assert await ids("area_catalog", q="mediterranean", area_type="IHO") == [102]
     assert await ids("area_catalog", q="5677") == [101, 102]
     assert await ids("area_catalog", q="5677", area_type="EEZ") == [101]

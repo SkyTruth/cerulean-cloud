@@ -436,6 +436,8 @@ console.log(data)`))
   assert(await ui(example("raw"), "parts").isVisible())
   for (const [key, field, value, parameter] of [
     ["places", "Name or ID", "French", "q"],
+    ["places", "Name or ID", "France", "q"],
+    ["places", "Name or ID", "05677", "q"],
     ["places", "Name or ID", "5677", "q"],
     ["vessel", "Vessel MMSI", "000000013", "source_ext_id"],
     ["raw", "Detection ID", "1039", "ids"],

@@ -269,8 +269,15 @@ class _PagedCollection(PgCollection):
         if "q" in params:
             term = params["q"].strip()
             values = Func("jsonb_path_query_array", V("identifiers"), "$.*")
-            position = Func("strpos", Func("lower", V("name")), Func("lower", term))
-            self._area_filter = (position > 0) | Func("jsonb_exists", values, term)
+            self._area_filter = Func("jsonb_exists", values, term)
+            if not term.isdecimal():
+                name = Func("strpos", Func("lower", V("name")), Func("lower", term)) > 0
+                extra = clauses.Clauses(
+                    clauses.Select(["id"]),
+                    clauses.From("api_private.area_search_terms"),
+                    clauses.Where(name),
+                )
+                self._area_filter |= name | (V("id") == Func("ANY", extra))
         if "area_id" in params:
             parts = params["area_id"].split(",")
             if (self.id == "api.area_associations" and len(parts) != 1) or any(

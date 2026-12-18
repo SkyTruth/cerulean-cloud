@@ -56,7 +56,9 @@ cerulean_get api.area_catalog/items areas.geojson \
   --data-urlencode q=mediterranean --data-urlencode area_type=IHO
 ```
 
-Search any part of a name in any case, or enter an exact provider ID as text, including leading zeros. Try `q=french` or `q=5677` with `area_type=EEZ`. Omit the type to search across datasets. Check every page and confirm the intended names, types and `identifiers` before selecting. Multiple areas can share a provider ID.
+Text matches any part of an area name or EEZ sovereign name, ignoring case. Try `q=french` or `q=france` with `area_type=EEZ`. The latter can include shared claims. Omit the type to search across datasets. Digits alone, such as `q=5677`, search only for an exact provider ID. Preserve leading zeros.
+
+Check every page. Multiple areas can share a provider ID. Confirm the names, types and `identifiers`, then pass the selected Cerulean `id` values as `area_id`. To reopen a saved area, use `api.area_catalog/items/{id}`.
 
 ```sh
 # Set area_ids to the selected Cerulean IDs, separated by commas.

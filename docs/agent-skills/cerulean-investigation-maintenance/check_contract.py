@@ -130,8 +130,11 @@ def main(environment):
         raise ValueError("No public area match to verify. Check the sample.")
     link = links[0]["properties"]
     check("published area version", link["area_version"], versions[link["area_type"]])
-    areas = items(api, "area_catalog", ids=link["area_id"], q=link["area_name"])
-    check("area by name", [a["id"] for a in areas], [link["area_id"]])
+    # Digits alone target provider IDs, even when the area's name is numeric.
+    name = (link["area_name"] or "").strip()
+    search = {"q": name} if name and not name.isdecimal() else {}
+    areas = items(api, "area_catalog", ids=link["area_id"], **search)
+    check("area lookup", [a["id"] for a in areas], [link["area_id"]])
     hits = items(api, "curated_slicks", area_id=link["area_id"], ids=link["slick_id"])
     check("slick by area", [s["id"] for s in hits], [link["slick_id"]])
     for slick in slicks:

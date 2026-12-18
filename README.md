@@ -444,7 +444,7 @@ If you want to look at common operations with `alembic` make sure to check out t
 
 During the deployment process with GitHub Actions, migrations will be automatically run when new revisions are included in the branch/commit.
 
-**API v2 ships before shared-datasets.** The collections through `d924ccf6b031`
+**API v2 ships before shared-datasets.** The migrations through `e327b85fc4d6`
 use the existing schema. A later shared-datasets migration must preserve the public
 `sea_ice_date` field and update both `api.raw_detections` and the revision trigger
 on `orchestrator_run` before dropping the original column. Test that upgrade from a
@@ -455,7 +455,9 @@ and MPA rows. Preserve `api_private.area_identity.id` across imports. Register n
 areas explicitly, retain retired IDs and never reuse them. Review ambiguous matches,
 splits and mergers individually. Provider identifiers can repeat. When changing
 providers, map the same IDs to verified release and feature keys before replacing
-the catalog and `api_private.area_matches` views. Keep the public contract intact.
+the catalog, `api_private.area_search_terms` and `api_private.area_matches` views.
+See [Which area ID should I use?](docs/area-identifiers.md) and the
+[shared-datasets implementation handoff](docs/shared-datasets-area-handoff.md).
 Before downgrading past `d924ccf6b031`, back up `api_private.area_identity` and
 `api_private.area_publication`. Restore both after upgrading to retain remapped IDs
 and published versions.

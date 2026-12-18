@@ -2448,10 +2448,16 @@
             </p>
             <div class="lab" data-examples="places"></div>
             <p>
-              Try <code>french</code> or a provider ID such as <code>5677</code>. To narrow the search
-              to exclusive economic zones, add <code data-group="filters">area_type: "EEZ",</code>
-              below the <code>q</code> line. Use <code>IHO</code> for sea areas or <code>MPA</code>
-              for marine protected areas. Several areas can share a provider ID.
+              Try <code>french</code> to find names containing that word. Try <code>france</code>
+              to also find exclusive economic zones where France is listed as a sovereign,
+              including shared claims. Add <code data-group="filters">area_type: "EEZ",</code>
+              below the <code>q</code> line to limit results to those zones. Use <code>IHO</code>
+              for sea areas or <code>MPA</code> for marine protected areas.
+            </p>
+            <p>
+              Know a provider ID? Enter just the digits in <code>q</code>, for example <code>5677</code>.
+              This searches only for that exact identifier. Several areas may share it.
+              Choose the rows you want and use their Cerulean <code>id</code> values below.
             </p>
             <div class="lesson" data-examples="byArea"></div>
             <div class="lesson" data-examples="memberships"></div>
@@ -2867,7 +2873,8 @@
                   </tr>
                   <tr>
                     <td><code>q</code> and <code data-group="filters">area_type</code></td>
-                    <td>Search <a href="#areas">public areas</a> by part of a name or an exact provider ID.
+                    <td>Search <a href="#areas">public areas</a> by area name or EEZ sovereign.
+                      Digits alone search only for an exact provider ID.
                       Optionally restrict results to one type, such as <code>EEZ</code>.</td>
                   </tr>
                   <tr>
@@ -3622,7 +3629,7 @@ const data = await response.json()`
       example(
         "places", "Search public areas", "Try a name or provider ID and press Send.",
         pageCode("api.area_catalog", 'q: "mediterranean",\n  limit: 20'),
-        "Names match part of a word in any case. Provider IDs match exactly, including any leading zeros.",
+        "Text matches part of an area or EEZ sovereign name in any case. Digits alone match a provider ID exactly, including leading zeros.",
         1,
       )
       example(
@@ -4407,7 +4414,7 @@ console.log(data)`,
         start: ["filters", "Start at", "Include images taken at or after this time."],
         end: ["filters", "Stop before", "An image taken at this exact time falls outside the search."],
         ids: ["filters", "Record IDs", "Choose one record or a comma-separated list of IDs."],
-        q: ["filters", "Name or ID", "Search part of an area name or a complete provider ID."],
+        q: ["filters", "Name or ID", "Search an area name, EEZ sovereign or exact provider ID."],
         area_type: ["filters", "Area type", "Use a code from api.area_type_catalog."],
         area_id: ["filters", "Area IDs", "Use Cerulean IDs from api.area_catalog."],
         source_type: ["filters", "Source type", "Choose a type of source, such as a vessel or platform."],
@@ -4722,7 +4729,7 @@ console.log(data)`,
             if (task === job)
               finish(
                 null,
-                error.message === "Failed to fetch"
+                error.message === "Failed to fetch" || error.message === "Load failed"
                   ? "Could not reach the live service. Check your connection and browser access or try the curl command in Requests."
                   : error.message,
               )

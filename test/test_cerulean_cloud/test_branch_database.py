@@ -17,7 +17,7 @@ from scripts.branch_db import cutover, deploy, restore, snapshot
 from stack.branch_database import BACKUP, LIVE, NEXT
 
 BASE = "9c73b5c1d2e4"  # Last revision before mandatory column labels.
-V2 = "d924ccf6b031"
+V2 = "e327b85fc4d6"
 BRANCH = "ceru_test_123_1"
 TILER = "https://test123.execute-api.eu-central-1.amazonaws.com"
 STAGING_TILER = "https://stage123.execute-api.eu-central-1.amazonaws.com"
@@ -349,6 +349,7 @@ def test_disposable_schema_permissions(
         db.execute("SELECT * FROM api.source_associations LIMIT 1")
         db.execute("SELECT * FROM api.scene_inventory LIMIT 1")
         assert db.execute("SELECT count(*) FROM api.area_catalog").fetchone() == (3,)
+        db.execute("SELECT * FROM api_private.area_search_terms LIMIT 1")
         # Restoring a migrated database must preserve its DDL, but start a
         # fresh revision history after the sanitized rows have been loaded.
         assert not db.execute("SELECT 1 FROM api_private.detection_version").fetchone()
