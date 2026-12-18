@@ -25,6 +25,9 @@ api_tables = {
     "source_catalog": {"pk": "id", "geomcol": "geometry"},
     "classification_catalog": {"pk": "id"},
     "source_type_catalog": {"pk": "id"},
+    "area_type_catalog": {"pk": "id"},
+    "area_catalog": {"pk": "id"},
+    "area_associations": {"pk": "id", "datetimecol": "slick_timestamp"},
 }
 
 # Service account for Cloud SQL access

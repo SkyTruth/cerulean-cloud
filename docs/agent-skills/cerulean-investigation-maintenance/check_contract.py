@@ -122,6 +122,18 @@ def main(environment):
     first = get(api, "/api.curated_slicks/items", f="geojson", limit=1, **selection)
     check("default skips count", first["numberMatched"], None)
     check("same first curated ID", first["features"][0]["id"], slicks[0]["id"])
+    versions = {t["id"]: t["area_version"] for t in items(api, "area_type_catalog")}
+    check("private areas excluded", "USER" in versions, False)
+    # The first curated slick may be in open water. Start with a recorded match.
+    links = get(api, "/api.area_associations/items", f="geojson", limit=1)["features"]
+    if not links:
+        raise ValueError("No public area match to verify. Check the sample.")
+    link = links[0]["properties"]
+    check("published area version", link["area_version"], versions[link["area_type"]])
+    areas = items(api, "area_catalog", ids=link["area_id"], q=link["area_name"])
+    check("area by name", [a["id"] for a in areas], [link["area_id"]])
+    hits = items(api, "curated_slicks", area_id=link["area_id"], ids=link["slick_id"])
+    check("slick by area", [s["id"] for s in hits], [link["slick_id"]])
     for slick in slicks:
         best = slick["max_source_score"]
         passes = (

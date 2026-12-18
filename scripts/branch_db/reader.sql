@@ -25,6 +25,9 @@ DO $$ BEGIN
         IF to_regclass('api_private.detection_version') IS NOT NULL THEN
             GRANT SELECT ON api_private.detection_version TO cerulean_snapshot_reader;
         END IF;
+        IF to_regclass('api_private.area_identity') IS NOT NULL THEN
+            GRANT SELECT ON api_private.area_identity, api_private.area_publication TO cerulean_snapshot_reader;
+        END IF;
     END IF;
 END $$;
 

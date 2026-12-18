@@ -238,7 +238,7 @@ TEST databases only.
 
 During Alembic upgrades, the TEST administrator grants `cerulean_test_branch` permission
 to create schemas in the new database and revokes it before validation, even on failure.
-TiPG uses the same login for v1 and v2. Its allowlist publishes the seven v2 views in
+TiPG uses the same login for v1 and v2. Its allowlist publishes the v2 views in
 `api` and excludes the helpers in `api_private`. V2 requests run read-only.
 
 **Test and Deploy.** Sync older branches with main before dispatching. Older
@@ -444,13 +444,27 @@ If you want to look at common operations with `alembic` make sure to check out t
 
 During the deployment process with GitHub Actions, migrations will be automatically run when new revisions are included in the branch/commit.
 
-**API v2 ships before shared-datasets.** The seven collections through `bc45a70eb891`
+**API v2 ships before shared-datasets.** The collections through `d924ccf6b031`
 use the existing schema. A later shared-datasets migration must preserve the public
 `sea_ice_date` field and update both `api.raw_detections` and the revision trigger
 on `orchestrator_run` before dropping the original column. Test that upgrade from a
-populated v2 database. Public area lookup can ship independently of shared-datasets.
-Track additions and removals separately by stable dataset ID and version so boundary
-edits don't force a refresh of every slick.
+populated v2 database.
+
+**Publishing public areas.** The first release registers existing public EEZ, IHO
+and MPA rows. Preserve `api_private.area_identity.id` across imports. Register new
+areas explicitly, retain retired IDs and never reuse them. Review ambiguous matches,
+splits and mergers individually. Provider identifiers can repeat. When changing
+providers, map the same IDs to verified release and feature keys before replacing
+the catalog and `api_private.area_matches` views. Keep the public contract intact.
+Before downgrading past `d924ccf6b031`, back up `api_private.area_identity` and
+`api_private.area_publication`. Restore both after upgrading to retain remapped IDs
+and published versions.
+
+Verify historical and incoming intersections, including evaluated zeroes, before
+publishing. Switch definitions and matches together and advance the type’s
+`api_private.area_publication.area_version` in that transaction. Leave detection
+`updated_at` alone. Withdraw a type by removing its publication row. Rerun
+`scripts/branch_db/reader.sql` before building the next TEST snapshot.
 
 ## Authentication
 

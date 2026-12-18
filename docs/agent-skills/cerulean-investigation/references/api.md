@@ -42,8 +42,30 @@ Check status and [completeness](#query-rules) before interpreting results. Remov
 | `api.source_catalog` | One infrastructure location with a public match | Text `id` equals the structure’s `source_ext_id`. Geometry is the structure point. |
 | `api.classification_catalog` | One review class | Text `id` joins to `classification`. Follow `parent_id` for broader groups. |
 | `api.source_type_catalog` | One public source type | Text `id` joins to `source_type`. Keep `ext_id_name` and `citation` with exports. |
+| `api.area_type_catalog` | One public boundary type | Use `id` as `area_type`. Keep the citation and version. |
+| `api.area_catalog` | One named public area | Use the numeric Cerulean `id` as `area_id`. |
+| `api.area_associations` | One recorded area match for a curated detection | Join on `slick_id` and `area_id`. |
 
-Both main collections carry the detection footprint, `scene_id`, `slick_timestamp`, `area_m2`, `slick_confidence`, human review fields and `slick_url`. Geometry on an association describes the slick. Length and perimeter on a detection are in metres. `source_ids` groups public text IDs by type. `source_count` counts visible matches and `verified_source_count` counts their verified subset. Preserve the object with GeoJSON.
+Curated slicks and source associations carry the detection footprint, `scene_id`, `slick_timestamp`, `area_m2`, `slick_confidence`, human review fields and `slick_url`. Length and perimeter on a detection are in metres. `source_ids` groups public text IDs by type. `source_count` counts visible matches and `verified_source_count` counts their verified subset. Preserve the object with GeoJSON.
+
+## Named areas
+
+```sh
+cerulean_get api.area_type_catalog/items types.geojson --data-urlencode limit=100
+cerulean_get api.area_catalog/items areas.geojson \
+  --data-urlencode q=mediterranean --data-urlencode area_type=IHO
+```
+
+Search any part of a name in any case, or enter an exact provider ID as text, including leading zeros. Try `q=french` or `q=5677` with `area_type=EEZ`. Omit the type to search across datasets. Check every page and confirm the intended names, types and `identifiers` before selecting. Multiple areas can share a provider ID.
+
+```sh
+# Set area_ids to the selected Cerulean IDs, separated by commas.
+cerulean_get api.curated_slicks/items regional.geojson \
+  --data-urlencode "area_id=${area_ids:?Choose IDs from areas.geojson}" --data-urlencode "datetime=$week"
+cerulean_get api.area_associations/items matches.geojson --data-urlencode "slick_id=${slick_id:?Choose a detection ID}"
+```
+
+The first query returns each slick once across all selected areas. The second returns one row per match. Current matches record intersections (`distance_m=0`) and slicks keep their full outlines. Save the area IDs, `area_version` and provider credit. Refresh matches when a version changes, independently of detection timestamps. Recheck an unavailable ID in the catalog. Missing matches cannot establish coverage. For a specific edition or coverage calculation, obtain the dated boundary separately.
 
 ## Quality screen
 
@@ -135,7 +157,7 @@ Excluded detections have null source counts and IDs. Never infer an association 
 
 Report the most recent seven days of images separately as provisional. A null `vessel_analyzed_at` or `infrastructure_analyzed_at` means no completion time is recorded. Record `processing_git_tag`, `source_git_tag` and `source_git_hash` when present.
 
-Raw detections, curated slicks and all their current matches share the detection’s `updated_at`. A human review or a match added, rescored or removed today can update an old image. Creation times stay unchanged. Raw `revision` counts tracked writes per ID, including writes that leave visible values unchanged.
+Raw detections, curated slicks and their current source matches share the detection’s `updated_at`. A human review or a source match added, rescored or removed today can update an old image. Creation times stay unchanged. Raw `revision` counts tracked writes per ID, including writes that leave visible values unchanged. Check [area versions](#named-areas) separately for boundary changes.
 
 1. Record the UTC start of the initial full download. Older untouched rows have null `updated_at` and revision 0.
 2. Poll `api.raw_detections/items` with `datetime-column=updated_at`, `datetime=start/end` and `sortby=id`. Start each UTC window before the previous successful end, for example by one hour. A transaction that commits later than this overlap can still be missed. Apply your selection locally so records leaving it remain visible.

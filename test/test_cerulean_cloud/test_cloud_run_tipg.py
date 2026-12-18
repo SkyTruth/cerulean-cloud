@@ -167,7 +167,23 @@ async def test_curated_collections(postgresql, monkeypatch):
         UNION ALL (TABLE previous_curated EXCEPT TABLE api.curated_slicks)
     """).fetchall()
     postgresql.commit()
-    command.upgrade(config, "bc45a70eb891")
+    postgresql.execute("""
+        INSERT INTO aoi (id, type, name, geometry)
+        SELECT n, t.id, label, ST_Multi(ST_MakeEnvelope(0,0,6,6,4326))
+        FROM (VALUES (101,'EEZ','French EEZ'), (102,'IHO','Mediterranean Sea'),
+                     (103,'MPA','French reserve'), (104,'USER','Private'),
+                     (105,'EEZ','Owned'), (106,'EEZ','Unmatched')) v(n,code,label)
+        JOIN aoi_type t ON t.short_name=code;
+        INSERT INTO aoi_eez (aoi_id,mrgid) VALUES (101,5677);
+        INSERT INTO aoi_iho (aoi_id,mrgid) VALUES (102,5677);
+        INSERT INTO aoi_mpa (aoi_id,wdpaid) VALUES (103,765);
+        INSERT INTO slick_to_aoi (slick,aoi) VALUES
+            (1,101),(1,102),(1,104),(1,105),(3,102),(6,101);
+    """)
+    postgresql.commit()
+    command.upgrade(config, "d924ccf6b031")
+    postgresql.execute("INSERT INTO aoi_user (aoi_id) VALUES (105)")
+    postgresql.commit()
     monkeypatch.setenv("DATABASE_URL", url)
     monkeypatch.setenv("DB_MAX_CONN_SIZE", "1")
     monkeypatch.setenv("TIPG_DB_SCHEMAS", '["public","api"]')
@@ -176,6 +192,9 @@ async def test_curated_collections(postgresql, monkeypatch):
     monkeypatch.setenv("TIPG_DB_DATETIME_EXTENT", "false")
     monkeypatch.setenv("TIPG_SORT_COLUMNS", "false")
     items = {
+        "area_catalog": 101,
+        "area_type_catalog": "EEZ",
+        "area_associations": "1:101",
         "curated_slicks": 1,
         "raw_detections": 6,
         "scene_inventory": 2,
@@ -238,6 +257,28 @@ async def test_curated_collections(postgresql, monkeypatch):
             )
             result = await client.get(f"api.{name}/items/{key}")
             assert result.json()["id"] == key
+        await check_areas(client)
+        # A different backing ID and release must preserve saved public queries.
+        postgresql.execute("""
+            INSERT INTO aoi (id,type,name,geometry) SELECT 201,type,name,geometry FROM aoi WHERE id=101;
+            UPDATE aoi_eez SET aoi_id=201 WHERE aoi_id=101;
+            UPDATE slick_to_aoi SET aoi=201 WHERE aoi=101;
+            UPDATE api_private.area_identity SET legacy_id=201 WHERE id=101;
+            UPDATE api_private.area_publication SET area_version='2' WHERE area_type='EEZ';
+        """)
+        postgresql.commit()
+        await check_areas(client, version="2")
+        postgresql.execute(
+            "DELETE FROM api_private.area_publication WHERE area_type='EEZ'"
+        )
+        postgresql.commit()
+        assert (await client.get("api.area_catalog/items/101")).status_code == 404
+        assert (
+            await client.get("api.area_associations/items/1:101")
+        ).status_code == 404
+        assert (
+            await client.get("api.curated_slicks/items?area_id=101")
+        ).status_code == 422
         await check_pagination(client, handler, monkeypatch)
         result = await client.get("api.curated_slicks/items?bbox=0,0,6,6")
         slicks = result.json()["features"]
@@ -474,6 +515,70 @@ async def check_refresh(client, db):
     (changed,) = (await client.get(path, params=params)).json()["features"]
     assert changed["properties"]["revision"] == 6
     assert changed["properties"]["source_count"] == 0
+
+
+async def check_areas(client, version="1"):
+    async def ids(path, **params):
+        response = await client.get(f"api.{path}/items", params=params)
+        assert response.status_code == 200, response.text
+        return [f["id"] for f in response.json()["features"]]
+
+    assert await ids("area_type_catalog") == ["EEZ", "IHO", "MPA"]
+    assert await ids("area_catalog") == [101, 102, 103, 106]
+    assert await ids("area_catalog", q="fRENch") == [101, 103]
+    assert await ids("area_catalog", q="mediterranean", area_type="IHO") == [102]
+    assert await ids("area_catalog", q="5677") == [101, 102]
+    assert await ids("area_catalog", q="5677", area_type="EEZ") == [101]
+    assert await ids("area_catalog", q="765") == [103]
+    for term in ("567", "05677", "%", "_", "O'Brien"):
+        assert await ids("area_catalog", q=term) == []
+    area = (await client.get("api.area_catalog/items/101")).json()["properties"]
+    assert area["identifiers"] == {"MRGID": "5677"}
+    assert area["area_version"] == version
+    assert await ids("area_associations", slick_id=1) == ["1:101", "1:102"]
+    assert await ids("area_associations", limit=2) == ["1:101", "1:102"]
+    assert (await client.get("api.area_associations/items/unknown")).status_code == 404
+    assert await ids("area_associations", area_id=101) == ["1:101"]
+    match = (await client.get("api.area_associations/items/1:101")).json()["properties"]
+    assert match["area_version"] == version
+    assert (match["match_type"], match["distance_m"]) == ("intersection", 0)
+    assert await ids("curated_slicks", area_id=101) == [1]
+    assert await ids("curated_slicks", area_id=106) == []
+    assert (
+        await ids("curated_slicks", area_id=101, datetime="2025-05-02T00:00:00Z/..")
+        == []
+    )
+    assert await ids("curated_slicks", area_id="101,102", bbox="5,5,6,6") == [3]
+    path = "api.curated_slicks/items?area_id=101,102&limit=1"
+    assert (await client.get(path + "&count=exact")).json()["numberMatched"] == 2
+    page = await client.get(path)
+    assert page.headers["cache-control"] == "no-cache"
+    assert page.json()["features"][0]["id"] == 1
+    assert (await client.get(page.links["next"]["url"])).json()["features"][0][
+        "id"
+    ] == 3
+    assert (await client.get(path + "&offset=1")).json()["features"][0]["id"] == 3
+    for query in (
+        "AREA_ID=101",
+        "area-id=101",
+        "area_id=104",
+        "area_id=101,105",
+        "area_id=x",
+        "area_id=1&area_id=2",
+        "q=x",
+        "area_type=EEZ",
+    ):
+        assert (
+            await client.get("api.curated_slicks/items?" + query)
+        ).status_code == 422
+    for query in (
+        "area_type=eez",
+        "area_type=EEZ,IHO",
+        "identifiers=x",
+        "q=",
+        "bbox=0,0,1,1",
+    ):
+        assert (await client.get("api.area_catalog/items?" + query)).status_code == 422
 
 
 async def check_pagination(client, handler, monkeypatch):

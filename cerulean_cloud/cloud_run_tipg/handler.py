@@ -19,7 +19,7 @@ from typing import Any, List, Optional
 
 import jinja2
 import pydantic_settings
-from buildpg import Func, V, clauses
+from buildpg import Func, SqlBlock, V, clauses
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from mangum import Mangum
@@ -162,6 +162,12 @@ async def _collection_access(request: Request):
         return
     # TiPG silently ignores unknown parameters, falling back to acquisition time.
     params = request.query_params
+    for key in params:
+        canonical = key.lower().replace("-", "_")
+        if canonical in {"q", "area_id", "area_type"} and (
+            key != canonical or request.scope["route"].name != "items"
+        ):
+            raise HTTPException(422, f"Use {canonical} on an /items search.")
     if any(
         key.lower().replace("_", "-") in {"updated-since", "datetime-column"}
         for key in params
@@ -204,6 +210,7 @@ class _PagedCollection(PgCollection):
     """Use TiPG's feature query without its unconditional full count."""
 
     _id_window: Optional[tuple[int, int]] = None
+    _area_filter: Optional[SqlBlock] = None
 
     def _datetime_filter_to_sql(self, interval, dt_name):
         try:
@@ -215,6 +222,8 @@ class _PagedCollection(PgCollection):
 
     def _where(self, **filters):
         where = super()._where(**filters)
+        if self._area_filter is not None:
+            where.logic &= self._area_filter
         if not self._id_window:
             return where
         # Apply every filter to the ID selection. Only enrich the requested page.
@@ -229,8 +238,85 @@ class _PagedCollection(PgCollection):
         )
         return clauses.Where(V("id") == Func("ANY", Func("ARRAY", ids)))
 
-    async def features(self, request: Request, *, limit, offset, **kwargs):
+    async def _filter_areas(self, request: Request):
         params = request.query_params
+        if self.id == "api.area_catalog" and "identifiers" in params:
+            raise HTTPException(422, "Use q to search for a provider ID.")
+        if "bbox" in params and self.id.startswith("api.area_"):
+            raise HTTPException(422, "Use bbox with area_id on api.curated_slicks.")
+        for key, collections in (
+            ("q", ("api.area_catalog",)),
+            ("area_type", ("api.area_catalog", "api.area_associations")),
+            ("area_id", ("api.curated_slicks", "api.area_associations")),
+        ):
+            if key in params and (
+                self.id not in collections
+                or len(params.getlist(key)) != 1
+                or not params[key].strip()
+            ):
+                raise HTTPException(
+                    422, f"Use one {key} value on {' or '.join(collections)}."
+                )
+        if "area_type" in params:
+            async with request.app.state.pool.acquire() as conn:
+                if not await conn.fetchval(
+                    "SELECT 1 FROM api.area_type_catalog WHERE id = $1",
+                    params["area_type"],
+                ):
+                    raise HTTPException(
+                        422, "Choose one code from api.area_type_catalog."
+                    )
+        if "q" in params:
+            term = params["q"].strip()
+            values = Func("jsonb_path_query_array", V("identifiers"), "$.*")
+            position = Func("strpos", Func("lower", V("name")), Func("lower", term))
+            self._area_filter = (position > 0) | Func("jsonb_exists", values, term)
+        if "area_id" in params:
+            parts = params["area_id"].split(",")
+            if (self.id == "api.area_associations" and len(parts) != 1) or any(
+                not re.fullmatch("[0-9]{1,19}", v) or not 0 < int(v) < 2**63
+                for v in parts
+            ):
+                raise HTTPException(
+                    422, "Use numeric area IDs. Lists work on api.curated_slicks only."
+                )
+            ids = sorted(set(map(int, parts)))
+            async with request.app.state.pool.acquire() as conn:
+                available = await conn.fetchval(
+                    "SELECT count(*) FROM api.area_catalog WHERE id = ANY($1)", ids
+                )
+            if available != len(ids):
+                raise HTTPException(
+                    422, "Area unavailable. Choose a current ID from api.area_catalog."
+                )
+            if self.id == "api.curated_slicks":
+                matches = clauses.Clauses(
+                    # Sort distinct IDs before the expensive curation joins.
+                    clauses.Select(Func("DISTINCT", V("slick_id"))),
+                    clauses.From("api_private.area_matches"),
+                    clauses.Where(V("area_id") == Func("ANY", ids)),
+                    clauses.OrderBy("slick_id"),
+                )
+                self._area_filter = V("id") == Func("ANY", matches)
+
+    async def features(self, request: Request, *, limit=None, offset=None, **kwargs):
+        params = request.query_params
+        if self.id == "api.area_associations":
+            # The public pair ID is text. Use its indexed numeric keys for reads.
+            if item := request.path_params.get("itemId"):
+                ids = item.split(":")
+                if len(ids) != 2 or any(
+                    not re.fullmatch("[0-9]{1,19}", v) or int(v) >= 2**63 for v in ids
+                ):
+                    raise HTTPException(404, "Unknown area association.")
+                return await super().features(
+                    request,
+                    properties_filter=[("slick_id", ids[0]), ("area_id", ids[1])],
+                    **kwargs,
+                )
+            if not kwargs["sortby"]:
+                kwargs["sortby"] = "slick_id,area_id"
+        await self._filter_areas(request)
         count = params.get("count", "none")
         if not 1 <= limit <= features_settings.max_features_per_query:
             raise HTTPException(422, "Use a positive page size within the limit.")
@@ -291,7 +377,9 @@ class _PagedCollection(PgCollection):
 
 
 async def _collection(request: Request, collection=Depends(CollectionParams)):
-    if request.scope["route"].name == "items" and collection.dbschema == "api":
+    if (request.scope["route"].name == "items" and collection.dbschema == "api") or (
+        collection.id == "api.area_associations" and "itemId" in request.path_params
+    ):
         # Keep page state off the shared catalog entry.
         return _PagedCollection.model_construct(**vars(collection))
     return collection

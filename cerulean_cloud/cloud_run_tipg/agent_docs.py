@@ -247,7 +247,13 @@ class AgentDiscoveryMiddleware:
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
                 # Revalidate refresh windows and subsequent detail and match lookups.
-                if request.path_params.get("collectionId") in (
+                collection = request.path_params.get("collectionId", "")
+                if collection.startswith("api.area_") or (
+                    collection == "api.curated_slicks"
+                    and "area_id" in request.query_params
+                ):
+                    headers.setdefault("Cache-Control", "no-cache")
+                if collection in (
                     "api.raw_detections",
                     "api.curated_slicks",
                     "api.source_associations",

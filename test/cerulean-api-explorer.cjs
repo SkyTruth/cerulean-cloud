@@ -103,6 +103,10 @@ async function check(browser) {
     if (key === "coverage")
       assert(output.estimated_percent_seen_once > 0 && output.estimated_percent_seen_once < 100)
     if (key === "membership") assert.equal(output.features.length, 5)
+    if (key === "places") assert.deepEqual(output.features.map(f => f.id), [301, 302])
+    if (key === "byArea") assert.deepEqual(output.features.map(f => f.id), [1042, 1043, 1044, 1045, 1046, 1047])
+    if (key === "memberships") assert.deepEqual(output.features.map(f => f.properties.area_id), [301, 304])
+    if (key === "areaTypes") assert.deepEqual(output.features.map(f => f.id), ["EEZ", "IHO", "MPA"])
     if (key === "raw") {
       assert.equal(output.features[0].id, 1038)
       assert.equal(output.features[0].properties.exclusion_reason, "inactive")
@@ -205,7 +209,7 @@ async function check(browser) {
   assert.deepEqual(await page.locator("#requestGroups dt").allTextContents(), groups)
   assert.deepEqual(await quick.locator(".request-url .group-name").allTextContents(), groups)
   assert.deepEqual(await page.locator("#parameters [scope=rowgroup]").allTextContents(), groups.slice(1))
-  assert.equal(await page.locator("#collections code[data-group=collection]").count(), 7)
+  assert.equal(await page.locator("#collections code[data-group=collection]").count(), 10)
   assert.equal(await paint.locator('[data-key="path"]').getAttribute("data-group"), "collection")
   for (const [param, group] of Object.entries(labels)) {
     assert.equal(await paint.locator(`[data-key="${param}"]`).getAttribute("data-group"), group, param)
@@ -443,7 +447,7 @@ console.log(data)`))
   assert.equal(await page.locator("#retired").count(), 0)
   // The guide explains every follow-up before the reader opens its editor.
   const seen = new Set()
-  assert.equal(await page.locator("article .lesson").count(), 16)
+  assert.equal(await page.locator("article .lesson").count(), 19)
   assert.equal(await page.locator("article .lesson textarea").count(), 0)
   assert.equal(await page.locator("article .lab .choices button, .request-key").count(), 0)
   assert.equal(await page.locator('#contents a[href="#refresh"]').count(), 1)
@@ -468,8 +472,11 @@ console.log(data)`))
     await inspect(lab, key)
     seen.add(key)
   }
-  assert.equal(seen.size, 29)
+  assert.equal(seen.size, 33)
   for (const [section, field, value, literal, n] of [
+    ["areas", "Name or ID", "French", 'q: "French"', 1],
+    ["areas", "Name or ID", "5677", 'q: "5677"', 2],
+    ["areas", "Name or ID", "567", 'q: "567"', 0],
     ["sources", "Vessel MMSI", "000000013", 'source_ext_id: "000000013"', 2],
     ["raw", "Detection ID", "1039", 'ids: "1039"', 1],
     ["observations", "End date (UTC)", "2025-05-05", "2025-05-05T00:00:00Z", 4],
@@ -599,7 +606,7 @@ console.log(data)`))
   await page.goto("https://explorer.test/#example-batch")
   await waitForRun(page.locator('#scenes .lab[data-active="batch"]'))
   await checkTarget('#scenes .lesson[data-examples="batch"]')
-  assert.equal(await page.locator("article .lab").count(), 29)
+  assert.equal(await page.locator("article .lab").count(), 33)
   assert.equal(await page.locator("article .lesson textarea").count(), 1)
   assert(await example("one").isVisible())
   if (await page.locator("#enable").count()) {

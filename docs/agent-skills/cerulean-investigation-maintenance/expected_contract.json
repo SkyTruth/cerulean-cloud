@@ -1,5 +1,8 @@
 {
   "collections": [
+    "api.area_associations",
+    "api.area_catalog",
+    "api.area_type_catalog",
     "api.classification_catalog",
     "api.curated_slicks",
     "api.raw_detections",
@@ -26,6 +29,31 @@
     "public.source_type"
   ],
   "queryables": {
+    "api.area_associations": [
+      "area_id",
+      "area_name",
+      "area_type",
+      "area_version",
+      "distance_m",
+      "id",
+      "match_type",
+      "slick_id",
+      "slick_timestamp"
+    ],
+    "api.area_catalog": [
+      "area_type",
+      "area_version",
+      "id",
+      "identifiers",
+      "name"
+    ],
+    "api.area_type_catalog": [
+      "area_version",
+      "citation",
+      "id",
+      "name",
+      "source_url"
+    ],
     "api.classification_catalog": [
       "description",
       "id",

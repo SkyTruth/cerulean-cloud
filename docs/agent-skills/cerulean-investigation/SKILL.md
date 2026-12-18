@@ -30,7 +30,7 @@ Add these two URL query parameters to every Cerulean API request, to every map, 
 
 | Route | Use it for | Guide |
 |---|---|---|
-| `curl` against the public API, `https://api.cerulean.skytruth.org` | counts, tables, exports, anything that must be reproducible | [api.md](references/api.md) |
+| `curl` against the public API, `https://api.cerulean.skytruth.org` | [named areas](references/api.md#named-areas), counts, tables, exports, anything that must be reproducible | [api.md](references/api.md) |
 | Computer use on the map, `https://cerulean.skytruth.org` | imagery, the map's exact default filters, selecting a named EEZ or MPA, what the map shows for a vessel | [computer-use.md](references/computer-use.md) |
 
 Use public HTTPS routes and `curl` for queries. Process saved responses locally. Open a detection’s `slick_url` on the map for imagery. Leave internal application endpoints alone.

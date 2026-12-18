@@ -93,7 +93,9 @@ def copy_rows(src, dst):
         # Derive COPY columns from the explicit SQL projection, never the table.
         fields = src.execute(query + " LIMIT 0").description
         columns = sql.SQL(",").join(sql.Identifier(c.name) for c in fields)
-        load = sql.SQL("COPY {} ({}) FROM STDIN").format(sql.Identifier(table), columns)
+        load = sql.SQL("COPY {} ({}) FROM STDIN").format(
+            sql.Identifier(*table.split(".")), columns
+        )
         with src.copy(f"COPY ({query}) TO STDOUT") as rows, dst.copy(load) as target:
             for block in rows:
                 target.write(block)

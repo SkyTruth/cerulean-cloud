@@ -2180,6 +2180,7 @@
         <a href="#collections">Choose a collection</a>
         <p><svg class="icon"><use href="#i-radar" /></svg>Explore the data</p>
         <a href="#observations">Check satellite coverage</a>
+        <a href="#areas">Find slicks in a named area</a>
         <a href="#sources">Follow a vessel or structure</a>
         <a href="#scenes">Open a detection</a>
         <a href="#raw">Find a missing ID</a>
@@ -2409,6 +2410,12 @@
                     <td>One detection that passed Cerulean’s checks, with its outline and any human review.</td></tr>
                   <tr><td><a href="#observations">Check for gaps in satellite coverage</a></td><td><code>api.scene_inventory</code></td>
                     <td>One radar image, when it was taken and whether processing succeeded.</td></tr>
+                  <tr><td><a href="#areas">Find an area by name or provider ID</a></td><td><code>api.area_catalog</code></td>
+                    <td>One named area with a Cerulean ID to use in your slick search.</td></tr>
+                  <tr><td><a href="#example-memberships">See which areas a slick touches</a></td><td><code>api.area_associations</code></td>
+                    <td>One recorded match between a curated detection and a public area.</td></tr>
+                  <tr><td><a href="#example-areaTypes">Check available boundaries and credits</a></td><td><code>api.area_type_catalog</code></td>
+                    <td>One type of area, its provider and the current boundary version.</td></tr>
                   <tr><td><a href="#sources">Follow a vessel or platform</a></td><td><code>api.source_associations</code></td>
                     <td>One possible link to a detection. Several links can refer to the same slick.</td></tr>
                   <tr><td><a href="#raw">Check a missing record</a></td><td><code>api.raw_detections</code></td>
@@ -2447,6 +2454,29 @@
                 and none gives <code>unrecorded</code>.</p>
             </details>
             <div class="lesson" data-examples="empty"></div>
+          </section>
+          <section id="areas">
+            <h2>Find slicks in a named area</h2>
+            <p>
+              Which slicks touched a Mediterranean sea area in the first week of May 2025? Start with its name.
+              The search below finds two sample areas. Look at the names and save the <code>id</code>
+              of each area you want to include.
+            </p>
+            <div class="lab" data-examples="places"></div>
+            <p>
+              Try <code>french</code> or a provider ID such as <code>5677</code>. To narrow the search
+              to exclusive economic zones, add <code data-group="filters">area_type: "EEZ",</code>
+              below the <code>q</code> line. Use <code>IHO</code> for sea areas or <code>MPA</code>
+              for marine protected areas. Several areas can share a provider ID.
+            </p>
+            <div class="lesson" data-examples="byArea"></div>
+            <div class="lesson" data-examples="memberships"></div>
+            <div class="lesson" data-examples="areaTypes"></div>
+            <p>
+              Save the <code>area_version</code> with your results. If it changes, repeat the area search
+              and refresh saved matches even when the slicks themselves haven’t changed. For a specific
+              boundary edition or to measure satellite coverage, <a href="#boundaries">use your own outline</a>.
+            </p>
           </section>
           <section id="sources">
             <h2>Follow a vessel or structure</h2>
@@ -2660,7 +2690,8 @@
               Get a dated outline for the exclusive economic zone (EEZ), IHO sea area or marine protected
               area (MPA). For EEZs and sea areas, start with
               <a href="https://www.marineregions.org/">Marine Regions</a>. Save the source, identifier
-              and edition. V2 cannot yet look up a boundary by name or ID.
+              and edition. The <a href="#areas">area catalog</a> gives you recorded matches.
+              You’ll need a separate file for the boundary itself.
             </p>
             <p>
               Save the outline as GeoJSON using longitude and latitude in degrees (WGS84). Upload a Polygon,
@@ -2751,7 +2782,8 @@
               Start with a full copy. Older untouched records have no update time and
               <code>revision</code> zero. To catch late writes, try starting each refresh an hour
               before the previous one ended. Periodically compare against a fresh copy to catch
-              longer delays, permanent deletions and rule changes.
+              longer delays, permanent deletions and rule changes. For <a href="#areas">named areas</a>,
+              check <code>area_version</code> separately for boundary changes.
             </p>
           </section>
           <section id="interpretation">
@@ -2854,6 +2886,16 @@
                     </td>
                   </tr>
                   <tr>
+                    <td><code>q</code> and <code data-group="filters">area_type</code></td>
+                    <td>Search <a href="#areas">public areas</a> by part of a name or an exact provider ID.
+                      Optionally restrict results to one type, such as <code>EEZ</code>.</td>
+                  </tr>
+                  <tr>
+                    <td><code>area_id</code></td>
+                    <td>Use the numeric ID from <code>api.area_catalog</code>. On <code>api.curated_slicks</code>,
+                      separate IDs with commas to match any of them. On <code>api.area_associations</code>, use one.</td>
+                  </tr>
+                  <tr>
                     <td><code>ids</code></td>
                     <td>
                       Comma-separated IDs within one collection. Use batches of 100 to keep URLs manageable.
@@ -2942,7 +2984,7 @@
             <div class="eyebrow">Reference</div>
             <h2>Field reference</h2>
             <p>
-              Search all seven v2 collections. Select <strong>Try it</strong> to jump to an example that uses
+              Search the v2 collections. Select <strong>Try it</strong> to jump to an example that uses
               the collection. Timestamps use UTC. Geometry uses longitude and latitude in WGS84.
             </p>
             <div class="row" id="fields">
@@ -3199,6 +3241,31 @@
         }
       })
       const fields = {
+        area_catalog: {
+          id: "Stable Cerulean ID. Use it as area_id to find slicks.",
+          name: "Public name of the area.",
+          area_type: "Code from area_type_catalog, such as EEZ.",
+          identifiers: "Provider IDs as text. A value may identify several areas.",
+          area_version: "Published boundary version for this type of area.",
+        },
+        area_type_catalog: {
+          id: "Code to use as area_type.",
+          name: "Meaning of the area type.",
+          citation: "Credit for the boundary data.",
+          source_url: "Where the provider describes the boundaries.",
+          area_version: "Current version to compare with saved area matches.",
+        },
+        area_associations: {
+          id: "ID of this slick and area pair.",
+          slick_id: "Detection ID in curated_slicks.",
+          slick_timestamp: "Acquisition time of the detection.",
+          area_id: "Cerulean ID in area_catalog.",
+          area_name: "Public name of the matched area.",
+          area_type: "Code from area_type_catalog.",
+          area_version: "Boundary version for this match.",
+          match_type: "An intersection means the slick touches or overlaps the area.",
+          distance_m: "Distance in metres. Zero for an intersection.",
+        },
         classification_catalog: {
           id: "Class code used by classification.",
           name: "Class label.",
@@ -3249,7 +3316,7 @@
         },
         source_associations: {
           id: "Unique match ID.",
-          updated_at: "Shared update time for the slick and all its matches. UTC, null before tracking.",
+          updated_at: "Shared update time for the slick and its source matches. UTC, null before tracking.",
           slick_id: "ID in curated_slicks.",
           source_type: "Code in source_type_catalog.",
           source_ext_id: "Text ID within source_type, e.g. MMSI for VESSEL.",
@@ -3613,6 +3680,20 @@
           source_count: null, verified_source_count: null, source_ids: null,
         }, sampleFootprint(x + 0.1, y - 0.08, i)))
       })
+      data["api.area_type_catalog"] = [
+        ["EEZ", "Exclusive Economic Zone"], ["IHO", "IHO Sea Areas"], ["MPA", "Marine Protected Area"],
+      ].map(([id, name]) => feature({id, name, citation: "Fictional sample", source_url: null, area_version: "1"}))
+      const places = data["api.area_catalog"] = [
+        [301, "Central Mediterranean", "IHO", {MRGID: "401"}],
+        [302, "Western Mediterranean", "IHO", {MRGID: "402"}],
+        [303, "French Exclusive Economic Zone", "EEZ", {MRGID: "5677"}],
+        [304, "Sicily Reserve", "MPA", {WDPAID: "5677"}],
+      ].map(([id, name, area_type, identifiers]) => feature({id, name, area_type, identifiers, area_version: "1"}))
+      const memberships = data["api.area_associations"] = detections.flatMap(({id, properties: p}, i) =>
+        places.filter((_, j) => [i !== 1, i === 1 || i === 2, false, i !== 3][j]).map(({properties: a}) =>
+          feature({id: id + ":" + a.id, slick_id: id, area_id: a.id, area_name: a.name,
+            area_type: a.area_type, area_version: a.area_version, match_type: "intersection",
+            distance_m: 0, slick_timestamp: p.slick_timestamp})))
       const sampleScenes = demo.map(([x, y, day], i) =>
         feature(
           {
@@ -3742,6 +3823,7 @@ const data = await response.json()`
         const values = {
           server: environments[environment.value],
           id: demo ? 1042 : 4111397,
+          areas: demo ? "301,302" : "",
           oldId: demo ? 1038 : 4111397,
           ids: demo ? "1042,1043,1044,1045" : "4111397,4112995",
           pair: demo ? "1042,1043" : "4111397,4112995",
@@ -3790,6 +3872,27 @@ const data = await response.json()`
   detection_count: 0,
   limit: 100`),
         "A failed run has a blank count. The zero here comes from a successful run.",
+      )
+      example(
+        "places", "Search public areas", "Try a name or provider ID and press Send.",
+        pageCode("api.area_catalog", 'q: "mediterranean",\n  limit: 20'),
+        "Names match part of a word in any case. Provider IDs match exactly, including any leading zeros.",
+        1,
+      )
+      example(
+        "byArea", "Map slicks in one or more areas",
+        "Enter the Cerulean IDs from your search, separated by commas. Try 301 alone, then 301,302. A slick touching both areas appears once.",
+        pageCode(slicks, `area_id: "{{areas}}",
+  ${week},
+  limit: 100`),
+        "Even a small overlap counts. The map shows the entire slick. Sample IDs only work in Sample data.",
+      )
+      example(
+        "memberships", "Which areas did one slick touch?",
+        "Look up a detection by slick_id. Sample 1042 touches a sea area and a reserve. Count distinct slick IDs if you combine results.",
+        pageCode("api.area_associations", 'slick_id: "{{id}}",\n  limit: 100'),
+        "These are recorded intersections. A missing match cannot establish that an area was observed or was free of oil.",
+        1,
       )
       example(
         "vessel", "Check a vessel’s MMSI",
@@ -3874,6 +3977,11 @@ if (ids?.length) {
         1,
       )
       for (const [key, name, title, intro, note] of [
+        [
+          "areaTypes", "area_type_catalog", "Which boundaries can I search?",
+          "Check the available area types and their sources. Use the code in id as your area_type filter.",
+          "Keep the citation and area_version with your analysis.",
+        ],
         [
           "sites", "source_catalog", "Find an offshore structure",
           "Select the point for DEMO-07. Use its source_ext_id in the structure search above.",
@@ -4133,8 +4241,8 @@ console.log(data)${paging}`,
       </p>
       <h3>What changes when you migrate?</h3>
       <ul>
-        <li>Use <code>api.scene_inventory</code> for recorded scenes. Named boundaries and stored
-          area membership IDs still require separate data. Boundary editions can differ.</li>
+        <li>Use <code>api.scene_inventory</code> for recorded scenes and <a href="#areas">public areas</a>
+          for recorded intersections. Boundary editions can differ.</li>
         <li>The curated screen replaces the notebook’s machine-confidence and zero-inclusive score thresholds.
           Public matches omit rejected pairs and DARK identifiers. Exact historical populations and DARK-only
           versus mixed counts cannot be reconstructed.</li>
@@ -4441,7 +4549,7 @@ console.log({type:"FeatureCollection", features})${paging}\n\n${sourceText(bound
         return predicate
       }
       const requestKeys = new Set([
-        "bbox", "datetime", "datetime-column", "ids", "filter", "sortby",
+        "bbox", "datetime", "datetime-column", "ids", "filter", "sortby", "q", "area_id",
         "properties", "limit", "offset", "cursor", "count", "bbox-only", "geom-column",
       ])
       function samplePage(name, p, url) {
@@ -4451,6 +4559,28 @@ console.log({type:"FeatureCollection", features})${paging}\n\n${sourceText(bound
           return k
         }
         const listFields = list[0].properties
+        if (name === "api.area_catalog" && p.identifiers != null)
+          throw Error("Use q to search for a provider ID.")
+        if (p.area_type != null && !data["api.area_type_catalog"].some(t => t.id === p.area_type))
+          throw Error("Choose one code from api.area_type_catalog.")
+        if (p.q != null) {
+          const term = p.q.trim()
+          if (name !== "api.area_catalog" || !term) throw Error("Use q with a name or ID on api.area_catalog.")
+          list = list.filter(({properties: a}) => a.name.toLowerCase().includes(term.toLowerCase()) ||
+            Object.values(a.identifiers).includes(term))
+        }
+        if (p.area_id != null) {
+          const ids = p.area_id.split(",")
+          if (ids.some(id => !places.some(a => String(a.id) === id)))
+            throw Error("Choose a current Cerulean ID from the area catalog.")
+          if (name === slicks) {
+            const selected = new Set(memberships.filter(f => ids.includes(String(f.properties.area_id)))
+              .map(f => f.properties.slick_id))
+            list = list.filter(f => selected.has(f.id))
+          } else if (name === "api.area_associations" && ids.length === 1)
+            list = list.filter(f => String(f.properties.area_id) === p.area_id)
+          else throw Error("Use one area ID for associations or a list for curated slicks.")
+        }
         if (p.ids) list = list.filter((f) => p.ids.split(",").includes(String(f.id)))
         if (p.bbox) {
           const [w, s, e, n] = p.bbox.split(",").map(Number)
@@ -4488,7 +4618,8 @@ console.log({type:"FeatureCollection", features})${paging}\n\n${sourceText(bound
           check(k)
           list = list.filter((f) => String(f.properties[k]) === v)
         }
-        const sort = p.sortby || (name.startsWith("api.") ? "id" : "")
+        const sort = p.sortby || (name === "api.area_associations" ? "slick_id,area_id" :
+          name.startsWith("api.") ? "id" : "")
         const exact = !name.startsWith("api.") || p.count === "exact"
         const byId = !exact && ["id", "+id"].includes(sort) && typeof data[name][0].id === "number"
         if (p.cursor != null) {
@@ -4769,6 +4900,9 @@ console.log(data)`,
         start: ["filters", "Start at", "Include images taken at or after this time."],
         end: ["filters", "Stop before", "An image taken at this exact time falls outside the search."],
         ids: ["filters", "Record IDs", "Choose one record or a comma-separated list of IDs."],
+        q: ["filters", "Name or ID", "Search part of an area name or a complete provider ID."],
+        area_type: ["filters", "Area type", "Use a code from api.area_type_catalog."],
+        area_id: ["filters", "Area IDs", "Use Cerulean IDs from api.area_catalog."],
         source_type: ["filters", "Source type", "Choose a type of source, such as a vessel or platform."],
         source_ext_id: ["filters", "Source ID", "The provider’s identifier, including any leading zeros."],
         filter: ["filters", "Condition", "Keep records that meet a condition, such as a minimum slick area."],
@@ -4923,6 +5057,9 @@ console.log(data)`,
         const source = /^(\s*source_ext_id:\s*")([\w.-]+)(?=")/m
         const controls = {
           area: date, observations: date, empty: date,
+          places: ["Name or ID", "text", /^(\s*q:\s*")((?:[^"\\\x00-\x1f]|\\["\\])*)(?=")/m],
+          byArea: ["Area IDs", "text", /^(\s*area_id:\s*")([\d,]*)(?=")/m],
+          memberships: ["Detection ID", "text", /^(\s*slick_id:\s*")(\d+)(?=")/m],
           raw: detection, precursors: detection, one: detection, scene: detection,
           vessel: ["Vessel MMSI", "text", source],
           linked: ["Vessel MMSI", "text", source],
@@ -4937,7 +5074,7 @@ console.log(data)`,
           if (!input.value || !input.validity.valid) return
           const code = $("code")
           const pattern = controls[active.key][2]
-          code.value = code.value.replace(pattern, (_, prefix) => prefix + input.value)
+          code.value = code.value.replace(pattern, (_, prefix) => prefix + JSON.stringify(input.value).slice(1, -1))
           code.dispatchEvent(new Event("input"))
         }
         function syncControl(text) {
@@ -4947,8 +5084,10 @@ console.log(data)`,
           if (caption.hidden) return
           caption.firstChild.textContent = control[0]
           input.type = control[1]
-          input.pattern = control === detection ? "[0-9]+" : "[a-zA-Z0-9_.\\-]+"
-          if (input.value !== match[2]) input.value = match[2]
+          input.pattern = id === "places" ? ".*" : id === "byArea" ? "[0-9]+(,[0-9]+)*" :
+            control === detection || id === "memberships" ? "[0-9]+" : "[a-zA-Z0-9_.\\-]+"
+          const value = id === "places" ? JSON.parse('"' + match[2] + '"') : match[2]
+          if (input.value !== value) input.value = value
         }
         const select = items.length > 1 ? document.createElement("select") : null
         if (select) {
@@ -5003,6 +5142,8 @@ console.log(data)`,
             p[k] = v
           }
           const tags = url.searchParams
+          if (p.bbox && collection.startsWith("api.area_"))
+            throw Error("Use bbox with area_id on api.curated_slicks.")
           if (tags.get("f") !== "geojson") throw Error('Use f: "geojson" in the editor.')
           if (!["utm_medium", "utm_source"].every(k => /^[\w.-]{1,64}$/.test(tags.get(k) || "")))
             throw Error("Include utm_medium and utm_source. Use letters, numbers, dots, dashes or underscores.")
@@ -5485,6 +5626,7 @@ ${run.code}
             guidance = "This search finds up to ten recent detections with possible sources, worldwide."
           if (key === "structure")
             guidance = "Enter a structure ID from the infrastructure catalog. DEMO-07 only exists in the sample."
+          if (key === "byArea") guidance = "Enter area IDs from a live catalog search on this server."
           $("target").textContent = "Send will contact " + environment.value.toUpperCase() + ". " + guidance
           $("code").value = drafts.get(draftKey(key)) ?? codeFor(active, live, uploads.boundary, uploads.inventory)
           $("viewport").setAttribute("aria-label", "Result for " + active.title)
@@ -5596,6 +5738,9 @@ ${run.code}
 
       const targets = {
         curated_slicks: "area",
+        area_catalog: "places",
+        area_associations: "memberships",
+        area_type_catalog: "areaTypes",
         raw_detections: "raw",
         scene_inventory: "observations",
         source_associations: "matches",

@@ -81,4 +81,4 @@ sample can use its own dates and IDs. STAGING and production
 use the fixed regional check. An empty sample or missing collection fails
 the check. There is no fallback to another environment.
 
-Run this after deploying v2. The check compares the public allowlist and all seven v2 queryable schemas, then verifies catalogs, raw and curated membership, scene processing, visible match counts and lookup by source ID. It uses anonymous requests with `utm_medium=agentic` and `utm_source=skytruth-contract-check`. A deployment missing v2 fails at discovery. If results change, verify the contract before updating the skill and `expected_contract.json` together.
+Run this after deploying v2. The check compares the public allowlist and all v2 queryable schemas, then verifies catalogs, area matches, raw and curated membership, scene processing, visible match counts and lookup by source ID. It uses anonymous requests with `utm_medium=agentic` and `utm_source=skytruth-contract-check`. A deployment missing v2 fails at discovery. If results change, verify the contract before updating the skill and `expected_contract.json` together.
