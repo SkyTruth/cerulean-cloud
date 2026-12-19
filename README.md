@@ -248,7 +248,8 @@ approved sanitized PROD sample (up to 1,000 runs) into
 data and views while the current database stays live.
 Editing or removing a deployed migration fails.
 
-After validation, the job pauses the hosted TEST UI, disconnects the TEST
+After validation, the job pauses the hosted TEST UI and blocks new connections
+so idle pools cannot reconnect. It disconnects the TEST
 application and owner sessions, then swaps database names in one transaction.
 An unexpected owner, marker or remaining connection blocks the swap.
 
@@ -260,6 +261,9 @@ retired by interrupted deployments.
 
 **Verify or recover TEST.**
 
+- If the swap fails, the job reopens the original database. If the job stops
+  before the renames commit, the next deployment recognizes the `draining:`
+  marker and restores database access before preparing a new copy.
 - Check `pulumi stack output active_database --stack test` against the hosted
   UI's `/api/health`. Compare `pulumi stack output test_db_route --stack test`
   with the third field of the database comment in DBeaver.

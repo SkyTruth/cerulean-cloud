@@ -176,8 +176,10 @@ def promote(conn, admin, archive):
         try:
             cutover.scale_ui("0")
             cutover.switch(conn, branch, login, serving, route, head)
-        except Exception:
-            if state == "live" and cutover.current(conn, login, serving)[2] == previous:
+        except BaseException:
+            # Reopen an interrupted drain even when retrying a pending rollout.
+            recovered = cutover.current(conn, login, serving)[2]
+            if state == "live" and recovered == previous:
                 cutover.scale_ui("auto")
             raise
     print(f"Switched TEST to {route} at Alembic revision {head}.")

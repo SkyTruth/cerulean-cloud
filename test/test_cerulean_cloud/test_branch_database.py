@@ -446,9 +446,33 @@ def test_stable_rollouts(database, postgresql, published_sample, monkeypatch):
     assert contents() == ("124_2", None)
     assert BRANCH not in cutover.inventory(admin)
     finish("124_2")
+    # Simulate a worker dying after the connection gate commits. Only a
+    # deployment-marked drain may be reopened on the next attempt.
+    live = cutover.inventory(admin)[LIVE]
+    admin.execute(f'ALTER DATABASE "{LIVE}" ALLOW_CONNECTIONS false')
+    with pytest.raises(ValueError, match="Inconsistent TEST routing"):
+        cutover.current(admin, login, LIVE)
+    assert not cutover.inventory(admin)[LIVE].online
+    cutover.set_draining(admin, live, draining=True)
+    assert cutover.current(admin, login, LIVE)[0] == live
+    assert cutover.inventory(admin)[LIVE] == live
+
+    rename = cutover.rename
+
+    def reconnect_before_rename(conn, source, target):
+        if source == LIVE:
+            # A warm connection pool tries to replace the terminated session.
+            with pytest.raises(
+                psycopg.OperationalError, match="not currently accepting"
+            ):
+                psycopg.connect(**dict(login, dbname=LIVE))
+        rename(conn, source, target)
+
     with psycopg.connect(**dict(login, dbname=LIVE), autocommit=True) as desktop:
         desktop.execute("CREATE TABLE test_only(id int)")
-        promote("125_1")
+        with monkeypatch.context() as m:
+            m.setattr(cutover, "rename", reconnect_before_rename)
+            promote("125_1")
         with pytest.raises(psycopg.OperationalError):
             desktop.execute("SELECT 1")
     assert contents() == ("125_1", None)
@@ -479,7 +503,7 @@ def test_stable_rollouts(database, postgresql, published_sample, monkeypatch):
     with monkeypatch.context() as m:
 
         def fail_after_rename(conn, name, label):
-            if name == LIVE:
+            if name == LIVE and label.startswith(f"{cutover.MARKER}:pending:"):
                 raise RuntimeError("late failure")
             deploy.mark(conn, name, label)
 
