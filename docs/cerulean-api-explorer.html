@@ -2332,8 +2332,9 @@
               value as a map, table or JSON. Longer examples include their own paging and analysis steps.
             </p>
             <p>
-              Prefer Python or a terminal? These examples use the first URL from your most recent
-              <a href="#quickstart">quickstart</a>. They retrieve one page.
+              Prefer Python or a terminal? These examples retrieve one page from the
+              <a href="#quickstart">quickstart</a> on the selected server. After editing the
+              quickstart, press <strong>Send</strong> to update them with the first URL requested.
             </p>
             <div class="snippet">
               <div class="toolbar">
@@ -3481,7 +3482,17 @@
         }
       }
       const sicily = [11.6, 35.55, 17.25, 39.1]
+      const requestDefaults = { f: "geojson", utm_medium: "api-guide", utm_source: "unidentified-api-user" }
       // These templates produce the editable program. The runner executes the resulting text verbatim.
+      function parameterCode(params) {
+        return Object.entries(params).map(([key, value]) => {
+          if (key === "datetime") {
+            const [start, end] = value.split("/")
+            return `datetime:\n    "${start}/" +\n    "${end}"`
+          }
+          return (key.includes("-") ? JSON.stringify(key) : key) + ": " + JSON.stringify(value)
+        }).join(",\n  ")
+      }
       function address(collection, params, name = "url") {
         return `const ${name} = new URL(
   "{{server}}"
@@ -3490,9 +3501,7 @@ ${name}.pathname = "/collections/${collection}/items"
 
 ${name}.search = new URLSearchParams({
   ${params},
-  f: "geojson",
-  utm_medium: "api-guide",
-  utm_source: "unidentified-api-user"
+  ${parameterCode(requestDefaults)}
 })`
       }
       const fetchPage = `const response = await fetch(url)
@@ -3551,24 +3560,22 @@ const data = await response.json()`
       const slicks = "api.curated_slicks"
       const matches = "api.source_associations"
       const rawView = "api.raw_detections"
-      const week = `datetime:
-    "2025-05-01T00:00:00Z/" +
-    "2025-05-08T00:00:00Z"`
-      const area = `bbox: "${sicily}",
-  ${week}`
+      const datetime = "2025-05-01T00:00:00Z/2025-05-08T00:00:00Z"
+      const sicilyFilters = { bbox: sicily.join(","), datetime }
+      const week = parameterCode({ datetime })
+      const area = parameterCode(sicilyFilters)
       const vessel = `source_type: "VESSEL",
   source_ext_id: "215371000",
   ${week},
   "geom-column": "none",
   limit: 100`
-      const testQuickstart = pageCode(slicks, `filter: "source_count > 0",
-  limit: 10,
-  sortby: "-slick_timestamp,-id",
-  "bbox-only": false`)
+      const quickstart = { ...sicilyFilters, "bbox-only": false, limit: 100, sortby: "id" }
+      const testQuickstart = { filter: "source_count > 0", limit: 10, sortby: "-slick_timestamp,-id", "bbox-only": false }
+      const quickstartParams = () => environment.value === "test" ? testQuickstart : quickstart
 
       function codeFor(item) {
-        const source = environment.value === "test" && item.key === "area" ? testQuickstart : item.code
-        let code = source.replaceAll("{{server}}", environments[environment.value])
+        let code = item.code.replaceAll("{{server}}", environments[environment.value])
+        if (item.key === "area") code = code.replace("{{quickstart}}", parameterCode(quickstartParams()))
         // Uploaded inputs travel with copied geometry examples, never as implicit variables.
         if (item.key === "boundary" || item.local) {
           code += item.local ? withCoverage : spatial
@@ -3583,14 +3590,7 @@ const data = await response.json()`
         examples.push({ key, title, intro, code, note, view, local: key === "inventory" })
       }
 
-      example(
-        "area", "Slick outlines", "",
-        pageCode(slicks, `${area},
-  "bbox-only": false,
-  limit: 100,
-  sortby: "id"`),
-        "",
-      )
+      example("area", "Slick outlines", "", pageCode(slicks, "{{quickstart}}"), "")
       example(
         "observations", "Look for satellite images",
         "Find the dates in start_time. Switch to Map to see how much of the coast each image covers.",
@@ -4205,17 +4205,12 @@ onmessage=e=>{
 }
 <\/script>`
       let snippetLanguage = 0
-      let snippetUrl = ""
+      let snippetUrl
       // Keep shell metacharacters in an edited query literal.
       const curl = ({url}) => 'curl -fsS "' + url.replace(/[$`\\]/g, encodeURIComponent) + '"'
       function renderSnippet(url = snippetUrl) {
         snippetUrl = url
         buttonGroup($("languages"), snippetLanguage)
-        $("copySnippet").disabled = !url
-        if (!url) {
-          $("snippet").textContent = "Run the quickstart to generate a request."
-          return
-        }
         const quoted = JSON.stringify(url)
         const snippets = [
           curl({url}),
@@ -4239,7 +4234,6 @@ console.log(data)`,
         renderSnippet()
       })
       $("copySnippet").onclick = () => copy($("copySnippet"), $("snippet").textContent)
-      renderSnippet()
       // One geographic coordinate system for the detailed Sicily coast and the world overview.
       const project = ([x, y]) => [(x - 11) * 100, (39.6 - y) * 126]
       function drawShape(g) {
@@ -4712,7 +4706,6 @@ console.log(data)`,
           if (job) return finish(null, "Run cancelled. No complete result.")
           if (!caption.hidden && !input.reportValidity()) return
           $("urlBar").hidden = true
-          if (id === "area") renderSnippet("")
           const frame = document.createElement("iframe")
           frame.hidden = true
           frame.setAttribute("sandbox", "allow-scripts")
@@ -5070,6 +5063,10 @@ ${run.code}
           $("note").textContent = active.note
           if (reset) drafts.delete(draftKey(key))
           $("code").value = drafts.get(draftKey(key)) ?? codeFor(active)
+          if (id === "area") {
+            const params = new URLSearchParams({ ...quickstartParams(), ...requestDefaults })
+            renderSnippet(`${environments[environment.value]}/collections/${slicks}/items?${params}`)
+          }
           $("viewport").setAttribute("aria-label", "Result for " + active.title)
           $("code").setAttribute("aria-label", "Edit JavaScript for " + active.title)
           $("code").scrollTop = $("code").scrollLeft = 0
@@ -5080,7 +5077,6 @@ ${run.code}
           clearRun()
           $("reset").hidden = !drafts.has(draftKey(active.key))
           $("urlBar").hidden = true
-          if (id === "area") renderSnippet("")
           run = result = null
           $("status").classList.remove("bad")
           $("status").textContent = (active.local ? "Local" : environment.value.toUpperCase()) + " · ready"
