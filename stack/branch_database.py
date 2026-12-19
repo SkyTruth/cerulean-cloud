@@ -5,7 +5,6 @@ import re
 BRANCH_ROLE = "cerulean_test_branch"
 LIVE = "cerulean-cloud-test-database"
 NEXT = LIVE + "-next"
-BACKUP = LIVE + "-last-deploy"
 ROUTE = re.compile(r"[1-9][0-9]{0,19}_[1-9][0-9]{0,9}")
 BRANCH_NAME = re.compile("ceru_test_" + ROUTE.pattern)
 

@@ -7,11 +7,6 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      rollback_test:
-        description: "Optional TEST rollback. Enter the last-deploy ID (run_attempt) on a branch with the matching schema."
-        type: string
-        default: ""
 
 permissions:
   id-token: write
@@ -140,7 +135,6 @@ jobs:
       TEST_SNAPSHOT_SHA256: ${{ vars.TEST_SNAPSHOT_SHA256 }}
       TEST_BRANCH_DB_SECRET: cerulean-ui-test-branch
       TEST_DB_ROUTE: ${{ github.run_id }}_${{ github.run_attempt }}
-      TEST_ROLLBACK: ${{ inputs.rollback_test }}
     concurrency: test
     needs: [tests]
     if: github.event_name == 'workflow_dispatch'
@@ -150,10 +144,6 @@ jobs:
 
       - name: Validate TEST snapshot settings and migrations
         run: |
-          if [[ -n "$TEST_ROLLBACK" ]]; then
-            [[ "$TEST_ROLLBACK" =~ ^[1-9][0-9]*_[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" == 1 ]]
-            exit
-          fi
           : "${TEST_SNAPSHOT_BUCKET:?}" "${TEST_SNAPSHOT_SHA256:?}"
           git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
           git diff --exit-code --name-only --no-renames --diff-filter=a origin/main HEAD -- alembic/versions ||
