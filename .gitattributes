@@ -1,0 +1,3 @@
+# CI compares generated files byte for byte. Preserve spaces in pg_dump function bodies.
+cerulean_cloud/database_schema.py text eol=lf
+cerulean_cloud/database_schema.sql text eol=lf whitespace=-blank-at-eol

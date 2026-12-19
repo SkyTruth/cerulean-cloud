@@ -1,6 +1,6 @@
 ---
 name: cerulean-database-change-checklist
-description: Review Cerulean database changes that touch Alembic migrations, seed data, translation seed CSV follow-through, generated ORM schema, TiPG exposure, or frontend-consumed DB-backed vocabulary. Use when adding or changing tables, views, constraints, indexes, lookup data, localization tables, translatable vocabulary rows, or when deciding what else in the repo must change after a schema update.
+description: Review Cerulean database changes that touch Alembic migrations, seed data, translation seed CSV follow-through, generated Python and SQL schemas, TiPG exposure, or frontend-consumed DB-backed vocabulary. Use when adding or changing tables, views, constraints, indexes, lookup data, localization tables, translatable vocabulary rows, or when deciding what else in the repo must change after a schema update.
 ---
 
 # Cerulean Database Change Checklist
@@ -24,8 +24,8 @@ Use this skill for Cerulean-specific database changes. Focus on the repo follow-
 ## Core rules
 
 1. Treat Alembic as the source of truth for schema evolution.
-2. Do not hand-edit `cerulean_cloud/database_schema.py` except as part of an intentional regeneration.
-3. Do not assume deploy regenerates ORM code. In this repo, deploy runs Alembic, not `sqlacodegen`.
+2. Generate both `cerulean_cloud/database_schema.py` and `cerulean_cloud/database_schema.sql` with `python scripts/generate_schema.py`. Never hand-edit either export.
+3. Deployment runs Alembic and leaves both exports unchanged. CI checks both against Alembic head.
 4. Never seed child rows using numeric IDs exported from a different database.
 5. Resolve lookup rows by stable natural keys such as `short_name` or locale `code`.
 6. Review TiPG exposure explicitly for every new table or view.
@@ -37,7 +37,9 @@ Use this skill for Cerulean-specific database changes. Focus on the repo follow-
 Check these paths explicitly before closing a DB task:
 
 - `alembic/versions/`
+- `scripts/generate_schema.py`
 - `cerulean_cloud/database_schema.py`
+- `cerulean_cloud/database_schema.sql`
 - `cerulean_cloud/database_client.py`
 - `docs/vocabulary_translations_es_fr_pt_id.csv`
 - `stack/cloud_run_tipg.py`
@@ -65,9 +67,12 @@ Search for `# EditTheDatabase` and confirm whether each marker needs action for 
    - Keep `source_checksum` aligned across all field rows for the same entity.
    - Load `.claude/skills/cerulean-vocabulary-translation-seed/SKILL.md` when the CSV is touched or a DB vocabulary row might need translation.
 
-4. Check ORM expectations.
-   - If runtime code needs ORM classes for new tables, regenerate `cerulean_cloud/database_schema.py` locally and review the diff carefully.
-   - If runtime code does not yet query the new tables, say explicitly that ORM regeneration is optional.
+4. Regenerate and verify both schema files.
+   - Follow the README's schema setup for Python 3.11, `requirements-schema.txt` and PostgreSQL 18 with PostGIS. Run only reviewed migrations.
+   - The pre-commit hook runs the generator only for staged changes under `alembic/versions/`. Untracked revision files block it. Set aside conflicting unstaged edits to the exports before retrying.
+   - For changes to other inputs, run `python scripts/generate_schema.py` manually. Review both outputs and include any differences with the migration, even if application code does not query the new objects yet.
+   - Check `VIEW_MODELS` and its identity tests when a view's name, key columns, joins or grouping change.
+   - Run `python scripts/generate_schema.py --check` for the same read-only comparison as CI. A data-only revision may leave both files unchanged.
 
 5. Check TiPG exposure.
    - Decide whether the new table or view should be publicly readable.
@@ -82,7 +87,7 @@ Search for `# EditTheDatabase` and confirm whether each marker needs action for 
 7. Review generated-schema diffs.
    - Confirm new classes and constraints are backed by actual migrations.
    - Treat unrelated regenerated churn as suspect until explained.
-   - Call out any staged ORM change with no matching migration support.
+   - Explain changes to either export without a corresponding migration, such as an intentional generator update.
 
 ## Common Cerulean failure modes
 
@@ -91,7 +96,7 @@ Search for `# EditTheDatabase` and confirm whether each marker needs action for 
 - A vocabulary row is added or renamed without updating `docs/vocabulary_translations_es_fr_pt_id.csv`.
 - A translation CSV row uses a stale `context_key`, so the seed loader silently skips it.
 - A new table is unintentionally exposed through TiPG.
-- A staged `database_schema.py` regeneration includes unrelated schema changes and slips through review.
+- A regenerated Python or SQL file includes unrelated schema changes and slips through review.
 - A backend or frontend consumer keeps selecting English base columns after i18n tables exist.
 
 ## Must-pass checks
@@ -102,7 +107,7 @@ Search for `# EditTheDatabase` and confirm whether each marker needs action for 
 - Translation seed follow-through is either implemented or explicitly not applicable.
 - Affected translatable entities have no orphaned pre-rename `context_key` rows left in the CSV.
 - TiPG exposure has been reviewed explicitly.
-- ORM regeneration expectations are stated clearly.
+- Both generated schema files match Alembic head.
 - Frontend follow-up is either implemented or explicitly called out.
 
 ## Output contract
@@ -112,6 +117,6 @@ Unless the user asks otherwise, return:
 1. `Findings`
    - bugs, regressions, portability risks, and follow-up gaps first
 2. `Repo follow-through`
-   - ORM, TiPG, frontend SQL, and `# EditTheDatabase` markers
+   - Generated Python and SQL, TiPG, frontend SQL, and `# EditTheDatabase` markers
 3. `Validation`
    - what was checked and what was not run

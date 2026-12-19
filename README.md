@@ -95,7 +95,7 @@ source /path/to/virtualenvwrapper.sh # this path can vary depending on your inst
 
 Then you'll be able to run:
 ```sh
-mkvirtualenv cerulean-cloud --python=$(which python3.8)
+mkvirtualenv cerulean-cloud --python=$(which python3.11)
 pip install -r requirements.txt
 pip install -r requirements-test.txt
 # Additional requirements files
@@ -103,7 +103,7 @@ pip install -r cerulean_cloud/cloud_run_infer/requirements.txt
 pip install -r cerulean_cloud/cloud_run_orchestrator/requirements.txt
 pip install -r cerulean_cloud/cloud_run_tipg/requirements.txt
 pip install -r cerulean_cloud/titiler_sentinel/requirements.txt
-# Setup pre-commit
+# For schema changes, also follow "Regenerating the database schema" below.
 pre-commit install
 ```
 
@@ -467,6 +467,100 @@ publishing. Switch definitions and matches together and advance the type’s
 `api_private.area_publication.area_version` in that transaction. Leave detection
 `updated_at` alone. Withdraw a type by removing its publication row. Rerun
 `scripts/branch_db/reader.sql` before building the next TEST snapshot.
+
+### Regenerating the database schema
+
+Alembic migrations define the schema. Review and commit changes to both
+`cerulean_cloud/database_schema.py` and `cerulean_cloud/database_schema.sql`
+alongside each migration. Deployment runs Alembic and leaves both files as
+committed. Search for `# EditTheDatabase` to find related application code,
+seed data and TiPG configuration to review when the schema changes.
+
+From the repository root, use Python 3.11 in an isolated environment. Put
+`initdb`, `pg_ctl` and `pg_dump` from one PostgreSQL 18 installation with PostGIS
+3.6 on `PATH`. PostgreSQL versions can render the SQL dump differently.
+The local reference versions are PostgreSQL 18.6 and PostGIS 3.6.4.
+
+```sh
+python -m pip install -r requirements-schema.txt
+python scripts/generate_schema.py
+```
+
+Install the Git hooks once with `pre-commit install` (pre-commit is in
+`requirements-test.txt`). Keep the schema environment active when committing
+revisions. Only staged changes under `alembic/versions/` trigger regeneration,
+including additions, edits, deletions and moves into or out of that directory.
+Alembic also loads untracked Python files in that directory. The hook lists
+them and stops before running any migration. Stage the revisions you intend
+to include and move unfinished drafts outside the directory.
+
+Before committing a revision, review and stage any intended changes to the
+two generated files, or set your local edits aside. If pre-commit reports
+that it rolled back fixes while restoring unstaged edits, save those edits
+elsewhere, resolve the conflict and retry the commit.
+
+The hook rewrites both files from one database. If either file's contents
+change, it stops the commit for review. Stage the changed files and retry.
+The hook never stages files. A revision that changes only data can pass
+without a generated diff. If the local tools are unavailable, use
+`SKIP=cerulean-schema git commit` to skip just this hook. Regenerate and
+check both files in a prepared environment before pushing.
+
+CI runs `python scripts/generate_schema.py --check` on every test run. It
+compares both committed files byte for byte with fresh exports from Alembic
+head and fails if either is missing or stale. The check writes neither file.
+If changes outside the revision directory affect the schema, such as edits
+to the generator or Alembic configuration, run the generation command above
+manually. CI uses Ubuntu 26.04's packages, including patch updates. If an
+update changes SQL rendering, reproduce the diff with the CI versions and
+review it before committing refreshed exports.
+
+Run only reviewed migrations. The generator creates a disposable cluster on a
+private Unix socket, upgrades it to head once and exports both files before
+stopping the cluster. No database URL or cloud credentials are needed. The
+historical EEZ, IHO and MPA imports use small local fixtures. The migrations
+read `docs/vocabulary_translations_es_fr_pt_id.csv` and
+`docs/aoi_name_translations.csv`. Expect warnings for optional tags and AOIs
+missing from the fixtures. Investigate changes to those warnings.
+
+Use the schema-only SQL dump to inspect the active functions, triggers and
+view definitions. The Python module contains the queryable models and explicit
+PostgreSQL indexes. Use Alembic for DDL. `Base.metadata` contains only
+tables, so test fixtures can call `create_all()` without creating tables under
+view names. `view_metadata` holds the reflected views, including the Core-only
+PostGIS views.
+
+Treat mapped views as query-only. SQLAlchemy does not enforce read-only access.
+PostgreSQL declares no primary keys on these views, so each mapper specifies
+its own identity. Review these keys if a view's joins or grouping change.
+If a mapped view or identity column is renamed or removed, update
+`VIEW_MODELS` in `scripts/generate_schema.py` and the view identity tests.
+Generation stops before replacing either export if a mapping is invalid.
+
+| ORM class | Core table | Mapper identity |
+| --- | --- | --- |
+| `SlickPlus` | `t_slick_plus` | `id` |
+| `SourcePlus` | `t_source_plus` | `slick_id`, `source_id` |
+| `RepeatSource` | `t_repeat_source` | `source_id` |
+
+For example, fetch the sources linked to one slick in a SQLAlchemy session.
+
+```python
+from sqlalchemy import select
+from cerulean_cloud.database_schema import SourcePlus
+
+links = session.scalars(select(SourcePlus).where(SourcePlus.slick_id == slick_id)).all()
+```
+
+With the test and schema dependencies installed, run the catalog, identity,
+repeatability and failure checks against local disposable databases.
+
+```sh
+python -m pytest -q test/test_cerulean_cloud/test_generate_schema.py \
+  test/test_cerulean_cloud/test_branch_database.py::test_blank_upgrade \
+  test/test_cerulean_cloud/test_cloud_function_asa.py::test_batch_query \
+  test/test_cerulean_cloud/test_historical_run_diagnostics.py::test_queries_against_the_real_schema
+```
 
 ## Authentication
 
