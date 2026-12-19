@@ -15,7 +15,7 @@ from alembic.script import ScriptDirectory
 from scripts.schema_fixtures import aoi_fixture
 from cerulean_cloud.db_route import DATABASE_COMMENT, check_test_route
 from scripts.branch_db import cutover, deploy, restore, snapshot
-from stack.branch_database import BACKUP, LIVE, NEXT
+from stack.branch_database import LIVE, NEXT
 
 BASE = "9c73b5c1d2e4"  # Last revision before mandatory column labels.
 V2 = "f71ac44ea21c"
@@ -402,21 +402,18 @@ def test_stable_rollouts(database, postgresql, published_sample, monkeypatch):
     login = dict(database, user=deploy.BRANCH_ROLE, password="x" * 32)
     ui = Mock()
     monkeypatch.setattr(cutover, "scale_ui", ui)
-    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
-    summary = archive.with_name("step_summary")
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     stack = {"active_database": BRANCH, "titiler_sentinel_url": TILER}
     deploy.pulumi.side_effect = lambda *args: stack[args[-1]]
 
-    def promote(route, rollback=""):
+    def promote(route):
         monkeypatch.setenv("TEST_BRANCH_PASSWORD", login["password"])
         monkeypatch.setenv("TEST_DB_ROUTE", route)
-        monkeypatch.setenv("TEST_ROLLBACK", rollback)
         deploy.promote(admin, database, archive)
 
     def finish(route):
         stack.update(active_database=LIVE, test_db_route=route)
         cutover.finish(admin, route)
+        assert set(cutover.inventory(admin)) == original_databases | {LIVE}
 
     def contents():
         with psycopg.connect(**dict(login, dbname=LIVE)) as db:
@@ -425,6 +422,7 @@ def test_stable_rollouts(database, postgresql, published_sample, monkeypatch):
                 "SELECT to_regclass('test_only')"
             ).fetchone()[0]
 
+    original_databases = set(cutover.inventory(admin))
     admin.execute(f"CREATE DATABASE {BRANCH}")
     cutover.mark(admin, BRANCH, "cerulean-branch-v1:protected:1")
     with psycopg.connect(**dict(database, dbname=BRANCH)) as db:
@@ -446,10 +444,7 @@ def test_stable_rollouts(database, postgresql, published_sample, monkeypatch):
         with pytest.raises(psycopg.OperationalError):
             old.execute("SELECT 1")
     assert contents() == ("124_2", None)
-    assert "rollback ID `123_1`" in summary.read_text()
     assert BRANCH not in cutover.inventory(admin)
-    with pytest.raises(psycopg.OperationalError):
-        psycopg.connect(**dict(login, dbname=BACKUP))
     finish("124_2")
     with psycopg.connect(**dict(login, dbname=LIVE), autocommit=True) as desktop:
         desktop.execute("CREATE TABLE test_only(id int)")
@@ -457,37 +452,22 @@ def test_stable_rollouts(database, postgresql, published_sample, monkeypatch):
         with pytest.raises(psycopg.OperationalError):
             desktop.execute("SELECT 1")
     assert contents() == ("125_1", None)
-    # No health confirmation. Cleanup and a failed confirmation cannot release either copy.
+    # No health confirmation. A retry must work even when Pulumi still has the old route.
     cutover.cleanup(admin, LIVE)
     with pytest.raises(ValueError, match="Unexpected TEST"):
         cutover.finish(admin, "124_2")
-    assert cutover.RETIRED + "123_1" in cutover.inventory(admin)
-    assert cutover.inventory(admin)[BACKUP].deployment("backup")[1] == "124_2"
+    assert not cutover.inventory(admin)[cutover.RETIRED + "124_2"].online
     promote("125_2")
     finish("125_2")
-    assert not any(n.startswith(cutover.RETIRED) for n in cutover.inventory(admin))
-    assert cutover.inventory(admin)[BACKUP].deployment("backup")[1] == "124_2"
-    # A rollback dispatch uses the stored data and gets fresh sessions and task IDs.
+    # Never terminate an unrelated login, even when it blocks the switch.
     ui.reset_mock()
-    with pytest.raises(ValueError, match="backup ID"):
-        promote("126_1", "123_1")
-    with monkeypatch.context() as m:
-        m.setattr(ScriptDirectory, "get_current_head", lambda self: "different")
-        with pytest.raises(ValueError, match="matching Alembic head"):
-            promote("126_1", "124_2")
-    ui.assert_not_called()
-    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
-    with pytest.raises(ValueError, match="fresh rollback"):
-        promote("126_2", "124_2")
-    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
-    # Never terminate an unrelated login, even when it blocks a rollback.
     admin.execute("CREATE ROLE test_observer LOGIN")
     admin.execute(f'GRANT CONNECT ON DATABASE "{LIVE}" TO test_observer')
     with psycopg.connect(
         **dict(database, dbname=LIVE, user="test_observer")
     ) as observer:
         with pytest.raises(psycopg.errors.ObjectInUse):
-            promote("126_1", "124_2")
+            promote("126_1")
         observer.execute("SELECT 1")
     admin.execute(f'REVOKE CONNECT ON DATABASE "{LIVE}" FROM test_observer')
     admin.execute("DROP ROLE test_observer")
@@ -505,16 +485,14 @@ def test_stable_rollouts(database, postgresql, published_sample, monkeypatch):
 
         m.setattr(cutover, "mark", fail_after_rename)
         with pytest.raises(RuntimeError, match="late failure"):
-            promote("126_1", "124_2")
+            promote("126_1")
     assert ui.call_args_list == [call("0"), call("auto")]
     assert cutover.inventory(admin) == before
     assert contents() == ("125_2", None)
-    promote("127_1", "124_2")
+    promote("127_1")
     finish("127_1")
-    assert contents() == ("127_1", "test_only")
-    assert cutover.inventory(admin)[BACKUP].deployment("backup")[1] == "125_2"
+    assert contents() == ("127_1", None)
     admin.execute(f'DROP DATABASE "{LIVE}"')
-    admin.execute(f'DROP DATABASE "{BACKUP}"')
 
 
 @pytest.mark.asyncio
@@ -524,7 +502,7 @@ async def test_route_requires_the_current_serving_database(monkeypatch):
     await check_test_route(conn)
     conn.fetchval.assert_not_awaited()
     monkeypatch.setenv("TEST_DB_ROUTE", "123_1")
-    for state in ("pending", "restoring", "live"):
+    for state in ("pending", "live"):
         conn.fetchval.return_value = f"cerulean-test-v2:{state}:123_1:feature"
         await check_test_route(conn)
     for comment in (
@@ -532,6 +510,7 @@ async def test_route_requires_the_current_serving_database(monkeypatch):
         "cerulean-test-v2:live:123_1:",
         "cerulean-test-v2:live:123_10:feature",
         "cerulean-test-v2:backup:123_1:feature",
+        "cerulean-test-v2:restoring:123_1:feature",
         "cerulean-test-v2:ready:123_1:feature",
         "cerulean-test-v2:retired:123_1:feature",
     ):
@@ -579,7 +558,6 @@ def test_target_guards(monkeypatch):
         ("prod20240903", NEXT),
         ("staging", NEXT),
         ("test", LIVE),
-        ("test", BACKUP),
         ("test", BRANCH),
         ("test", "shared"),
         ("test", BRANCH + ";"),
@@ -611,6 +589,29 @@ def test_cleanup_only_expires_abandoned_attempts(postgresql):
     assert BRANCH not in databases and NEXT not in databases
     assert "ceru_test_2_1" in databases
     admin.execute("DROP DATABASE ceru_test_2_1")
+
+
+def test_cleanup_of_previous_workflow(postgresql):
+    admin = postgresql
+    admin.autocommit = True
+    legacy = cutover.LEGACY_BACKUP
+    admin.execute(f'CREATE DATABASE "{LIVE}"')
+    admin.execute(f'CREATE DATABASE "{legacy}" ALLOW_CONNECTIONS false')
+    cutover.mark(admin, LIVE, f"{cutover.MARKER}:pending:124_1:feature")
+    cutover.mark(admin, legacy, f"{cutover.MARKER}:backup:123_1:feature")
+    cutover.cleanup(admin, LIVE)
+    assert legacy in cutover.inventory(admin)
+    admin.execute(f'ALTER DATABASE "{legacy}" ALLOW_CONNECTIONS true')
+    cutover.finish(admin, "124_1")
+    assert legacy in cutover.inventory(admin)  # Never drop an online database.
+    admin.execute(f'ALTER DATABASE "{legacy}" ALLOW_CONNECTIONS false')
+    cutover.mark(admin, legacy, "unrelated")
+    with pytest.raises(ValueError, match="marker"):
+        cutover.cleanup(admin, LIVE)
+    cutover.mark(admin, legacy, f"{cutover.MARKER}:backup:123_1:feature")
+    cutover.cleanup(admin, LIVE)
+    assert legacy not in cutover.inventory(admin)
+    admin.execute(f'DROP DATABASE "{LIVE}"')
 
 
 def test_publication_guards(tmp_path, monkeypatch, capsys):

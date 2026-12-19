@@ -15,10 +15,10 @@ async def check_test_route(conn):
     if not expected:
         return
     # The switch writes this comment in the same transaction as the renames.
-    # Services connect before health checks move pending/restoring to live.
+    # Services connect before health checks move pending to live.
     comment = await conn.fetchval(DATABASE_COMMENT)
     match = re.fullmatch(
-        rf"{MARKER}:(?:pending|restoring|live):([0-9]+_[0-9]+):[a-zA-Z0-9_]{{1,32}}",
+        rf"{MARKER}:(?:pending|live):([0-9]+_[0-9]+):[a-zA-Z0-9_]{{1,32}}",
         comment or "",
     )
     if not match or match[1] != expected:

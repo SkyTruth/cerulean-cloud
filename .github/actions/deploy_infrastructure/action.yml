@@ -253,7 +253,7 @@ runs:
         diff = ids ^ {f"public.{t}" for t in STAFF_TABLES}
         sys.exit(f"Unexpected staff catalog: {diff}" if diff else 0)'
 
-    - name: Confirm TEST and release superseded backups
+    - name: Confirm TEST and remove retired databases
       if: inputs.environment == 'test'
       shell: bash
       env:
