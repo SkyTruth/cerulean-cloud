@@ -110,7 +110,7 @@ async def test_curated_collections(postgresql, monkeypatch):
         ),
     )
     config = Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))
-    command.upgrade(config, "ae31b7c92f04")
+    command.upgrade(config, "9c73b5c1d2e4")
     with postgresql.cursor() as cur:
         cur.execute("""
             INSERT INTO trigger (trigger_logs, trigger_type) VALUES ('', 'test');
@@ -159,19 +159,13 @@ async def test_curated_collections(postgresql, monkeypatch):
                          (15,1,5,true,0,NULL), (16,2,1,true,0,NULL),
                          (17,3,1,false,1,NULL), (18,3,4,true,1,false),
                          (19,6,1,true,1,true)) v;
-            CREATE TABLE previous_curated AS SELECT * FROM api.curated_slicks;
-            CREATE VIEW api.check_access AS SELECT current_user::text AS id,
-                current_setting('transaction_read_only') AS read_only,
-                current_setting('statement_timeout') AS timeout;
         """)
     postgresql.commit()
-    command.upgrade(config, "ca73c419f852")
-    assert not postgresql.execute("""
-        (TABLE api.curated_slicks EXCEPT TABLE previous_curated)
-        UNION ALL (TABLE previous_curated EXCEPT TABLE api.curated_slicks)
-    """).fetchall()
-    postgresql.commit()
+    command.upgrade(config, "bc45a70eb891")
     postgresql.execute("""
+        CREATE VIEW api.check_access AS SELECT current_user::text AS id,
+            current_setting('transaction_read_only') AS read_only,
+            current_setting('statement_timeout') AS timeout;
         INSERT INTO aoi (id, type, name, geometry)
         SELECT n, t.id, label, ST_Multi(ST_MakeEnvelope(0,0,6,6,4326))
         FROM (VALUES (101,'EEZ','French EEZ'), (102,'IHO','Mediterranean Sea'),
@@ -466,10 +460,13 @@ async def test_curated_collections(postgresql, monkeypatch):
     await check_first_match_commit(postgresql)
     postgresql.execute("DROP VIEW api.check_access")
     postgresql.commit()
-    command.downgrade(config, "ae31b7c92f04")
+    command.downgrade(config, "bc45a70eb891")
     assert postgresql.execute("SELECT id FROM api.curated_slicks").fetchall() == [(3,)]
     postgresql.commit()
     command.downgrade(config, "9c73b5c1d2e4")
+    assert postgresql.execute(
+        "SELECT to_regnamespace('api'), to_regnamespace('api_private')"
+    ).fetchone() == (None, None)
 
 
 _EXCLUDE_SOURCE = """
