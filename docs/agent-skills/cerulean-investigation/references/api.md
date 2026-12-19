@@ -69,6 +69,17 @@ cerulean_get api.area_associations/items matches.geojson --data-urlencode "slick
 
 The first query returns each slick once across all selected areas. The second returns one row per match. Current matches record intersections (`distance_m=0`) and slicks keep their full outlines. Save the area IDs, `area_version` and provider credit. Refresh matches when a version changes, independently of detection timestamps. Recheck an unavailable ID in the catalog. Missing matches cannot establish coverage. For a specific edition or coverage calculation, obtain the dated boundary separately.
 
+**Find a source's candidate slicks in those areas.** On `api.curated_slicks/items`, supply `source_type` and `source_ext_id` together. Use a code from `api.source_type_catalog` and the exact text ID, including leading zeros. Omit `area_id` to search across all areas.
+
+```sh
+cerulean_get api.curated_slicks/items regional-vessel.geojson \
+  --data-urlencode "area_id=${area_ids:?Choose IDs from areas.geojson}" \
+  --data-urlencode source_type=VESSEL --data-urlencode source_ext_id=215371000 \
+  --data-urlencode "datetime=$week" --data-urlencode f=geojson
+```
+
+Each slick must intersect at least one selected area and have a public match to this source at any rank. Each appears once, even across overlapping areas. Its `source_ids` and counts still cover all public matches. Use `api.source_associations` for the individual match's score, rank and review.
+
 ## Quality screen
 
 Both gates apply to `api.curated_slicks` and to the detections behind `api.source_associations`.

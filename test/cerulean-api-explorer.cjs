@@ -90,6 +90,11 @@ async function check(browser) {
       assert.equal(requests.length, before)
       await lab.locator(".example-input input").fill(key === "byArea" ? "7,8" : "site-9")
     }
+    if (key === "linked") {
+      const editor = ui(lab, "code")
+      await editor.fill((await editor.inputValue()).replace('// area_id: "101,102"', 'area_id: "7,8"'))
+      await lab.getByLabel("Vessel MMSI").fill("000000013")
+    }
     if (key === "scene") replies.push(collection([slicks[0]]))
     if (key === "raw" || key === "screen") replies.push(one({ is_curated: false, exclusion_reason: "inactive" }))
     if (key === "count" || key === "size") replies.push(collection([slicks[0]], 17))
@@ -105,6 +110,12 @@ async function check(browser) {
     assert(requests.length > start, key)
     const first = requests[start]
     if (key === "byArea") assert.equal(first.searchParams.get("area_id"), "7,8")
+    if (key === "linked") {
+      assert.equal(first.pathname, "/collections/api.curated_slicks/items")
+      assert.equal(first.searchParams.get("source_type"), "VESSEL")
+      assert.equal(first.searchParams.get("source_ext_id"), "000000013")
+      assert.equal(first.searchParams.get("area_id"), "7,8")
+    }
     if (key === "structure") assert.equal(first.searchParams.get("source_ext_id"), "site-9")
     if (key === "screen") {
       assert.equal(first.pathname, "/collections/api.raw_detections/items")

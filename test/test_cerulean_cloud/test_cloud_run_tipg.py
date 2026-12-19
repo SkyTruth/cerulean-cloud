@@ -259,6 +259,7 @@ async def test_curated_collections(postgresql, monkeypatch):
             result = await client.get(f"api.{name}/items/{key}")
             assert result.json()["id"] == key
         await check_areas(client)
+        await check_curated_sources(client)
         # A different backing ID and release must preserve saved public queries.
         postgresql.execute("""
             INSERT INTO aoi (id,type,name,geometry) SELECT 201,type,name,geometry FROM aoi WHERE id=101;
@@ -669,6 +670,52 @@ async def check_refresh(client, db):
     (changed,) = (await client.get(path, params=params)).json()["features"]
     assert changed["properties"]["revision"] == 6
     assert changed["properties"]["source_count"] == 0
+
+
+async def check_curated_sources(client):
+    path = "api.curated_slicks/items"
+    vessel = "source_type=VESSEL&source_ext_id=001234567"
+    # Slick 1 touches both areas. Slick 3 touches one but its vessel pair is inactive.
+    combined = f"{path}?{vessel}&area_id=101,102&limit=1"
+    result = await client.get(combined + "&count=exact")
+    assert result.json()["numberMatched"] == 1
+    (slick,) = result.json()["features"]
+    assert slick["id"] == 1
+    assert slick["properties"]["source_ids"] == {
+        "VESSEL": ["001234567"],
+        "INFRA": ["p1"],
+    }
+    assert "next" not in (await client.get(combined)).links
+    for extra in ("offset=1", "cursor=1", "bbox=5,5,6,6", "filter=id%20%3D%203"):
+        assert (await client.get(f"{combined}&{extra}")).json()["features"] == []
+
+    # The verified infrastructure match has a negative score. Its slick still qualifies.
+    infra = await client.get(f"{path}?source_type=INFRA&source_ext_id=p1")
+    assert [f["id"] for f in infra.json()["features"]] == [1]
+    for query in (
+        f"{vessel}&area_id=106",
+        "source_type=VESSEL&source_ext_id=1234567",
+        "source_type=VESSEL&source_ext_id=p1",
+        "source_type=VESSEL&source_ext_id=rejected",
+        "source_type=VESSEL&source_ext_id=zero",
+    ):
+        assert (await client.get(f"{path}?{query}")).json()["features"] == [], query
+
+    for query in (
+        "source_type=VESSEL",
+        "source_ext_id=001234567",
+        "source_type=DARK&source_ext_id=D85",
+        "source_type=VESSEL&source_ext_id=",
+        f"{vessel}&source_type=INFRA",
+        f"{vessel}&source_ext_id=1234567",
+        f"{vessel}&area_id=105",
+    ):
+        assert (await client.get(f"{path}?{query}")).status_code == 422, query
+    assert (await client.get(f"{path}/1?{vessel}")).status_code == 422
+    assert (await client.get(f"api.raw_detections/items?{vessel}")).status_code == 422
+    assert (
+        await client.get("api.source_associations/items?source_type=VESSEL")
+    ).status_code == 200
 
 
 async def check_areas(client, version="1"):

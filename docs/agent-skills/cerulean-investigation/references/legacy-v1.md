@@ -7,6 +7,8 @@ Use only when the historical contract is needed and the service still lists the 
 | v1 | v2 |
 |---|---|
 | `public.slick_plus` | `api.curated_slicks` applies the screen automatically. `s1_scene_id`, `area` and `length` become `scene_id`, `area_m2` and `length_m`. |
+| `public.get_slicks_by_aoi`, `public.get_slicks_by_source`, `public.get_slicks_by_aoi_or_source` | [Filter curated slicks](api.md#named-areas) by public `area_id`, by `source_type` and `source_ext_id`, or by both. Resolve IDs through the v2 catalogs. Public matches at any rank qualify. |
+| `public.get_slick_subclses` | Follow the `id` and `parent_id` codes in `api.classification_catalog` to collect descendants. |
 | `public.sentinel1_grd` | [`api.scene_inventory`](api.md#coverage-context) adds the latest processing attempt and raw count for successful runs. |
 | `public.slick_history` | [`api.raw_detections`](api.md#recover-a-missing-id) includes retained inactive IDs. Follow recorded `precursor_ids` explicitly when present. |
 | `hitl_cls`, `hitl_cls_name` | `classification` is a text code in `api.classification_catalog`. `classification_name` is its label. Both are null without a review. |

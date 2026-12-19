@@ -2857,6 +2857,12 @@
                       separate IDs with commas to match any of them. On <code>api.area_associations</code>, use one.</td>
                   </tr>
                   <tr>
+                    <td><code>source_type</code> and <code>source_ext_id</code></td>
+                    <td>On <code>api.curated_slicks</code>, use both together to find slicks with a public
+                      match to that source at any rank. Add <code>area_id</code> to require an intersection
+                      with at least one selected area. Each slick appears once.</td>
+                  </tr>
+                  <tr>
                     <td><code>ids</code></td>
                     <td>
                       Comma-separated IDs within one collection. Use batches of 100 to keep URLs manageable.
@@ -3566,9 +3572,7 @@ const data = await response.json()`
       const area = parameterCode(sicilyFilters)
       const vessel = `source_type: "VESSEL",
   source_ext_id: "215371000",
-  ${week},
-  "geom-column": "none",
-  limit: 100`
+  ${week}`
       const quickstart = { ...sicilyFilters, "bbox-only": false, limit: 100, sortby: "id" }
       const testQuickstart = { filter: "source_count > 0", limit: 10, sortby: "-slick_timestamp,-id", "bbox-only": false }
       const quickstartParams = () => environment.value === "test" ? testQuickstart : quickstart
@@ -3634,7 +3638,9 @@ console.log(await readPages(url))${paging}`,
       example(
         "vessel", "Check a vessel’s MMSI",
         "Enter the full nine-digit identifier, including any leading zeros.",
-        pageCode(matches, vessel),
+        pageCode(matches, `${vessel},
+  "geom-column": "none",
+  limit: 100`),
         "The dates refer to the satellite images. Look at source_rank to see how each candidate ranked for its slick.",
         1,
       )
@@ -3649,21 +3655,12 @@ console.log(await readPages(url))${paging}`,
       )
       example(
         "linked", "Map each linked slick once",
-        "A ship can appear in several matches. Collect the distinct slick IDs first, then fetch their outlines in a second request.",
-        `${address(matches, vessel, "shipURL")}
-const pairs = await readPages(shipURL)
-const ids = [...new Set(pairs.features.map(f => f.properties.slick_id))]
-const features = []
-
-${address(slicks, "limit: 100", "slickURL")}
-for (let i = 0; i < ids.length; i += 100) {
-  slickURL.searchParams.set("ids", ids.slice(i, i + 100).join(","))
-  const page = await readPages(slickURL)
-  features.push(...page.features)
-}
-if (features.length !== ids.length) throw Error("A detection changed. Retry.")
-console.log({type: "FeatureCollection", features})${paging}`,
-        "Count distinct slick IDs. More than one match can refer to a single detection.",
+        "To narrow the search, replace the example area IDs with your choices from the area catalog and remove the // before area_id.",
+        `${address(slicks, `${vessel},
+  // area_id: "101,102",
+  limit: 100`)}
+console.log(await readPages(url))${paging}`,
+        "A slick touching several selected areas appears once. Its source_ids still lists all public candidates.",
       )
       example(
         "raw", "Check a missing detection",

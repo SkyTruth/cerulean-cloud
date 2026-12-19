@@ -21,10 +21,12 @@ artifact or dataset-specific API column is needed.
   current names and EEZ sovereigns, plus exact provider values. Allow one
   optional `area_type`. Keep provider scheme names accurate across releases.
 * Keep `api.curated_slicks/items?area_id=A,B` a union with each slick counted
-  once. Preserve paging, dates, spatial filters and exact counts. Return one
-  `api.area_associations` row per curated slick and public area with the existing
-  `slick_id:area_id` key. Keep the current intersection semantics. A buffered
-  match alone cannot satisfy an intersection filter.
+  once. When `source_type` and `source_ext_id` are supplied, require a public
+  match to that source as well. Preserve paging, dates, spatial filters and
+  exact counts. Return one `api.area_associations` row per curated slick and
+  public area with the existing `slick_id:area_id` key. Keep the current
+  intersection semantics. A buffered match alone cannot satisfy an intersection
+  filter.
 
 ## Implement in this order
 
@@ -80,6 +82,24 @@ artifact or dataset-specific API column is needed.
    lookup. Remove the `aoi_ext_id` fallback. Preserve private filters. Key
    caches by release and access scope. Ask for reselection on ambiguity.
    Hand UI changes to the UI owner if they fall outside your checkout.
+
+## Retire API v1 separately from the destructive AOI migration
+
+**February 15, 2027** is the deprecation date for the public v1 collections,
+including `public.slick_plus`, `public.source_plus` and all five functions
+below. Keep the endpoints available during deprecation. Direct consumers to
+the [v2 migration guide](agent-skills/cerulean-investigation/references/legacy-v1.md).
+
+**After February 15**, remove the v1 collections and functions from the public
+TiPG allowlists once consumers have migrated. Follow the
+[v1 retirement checklist](agent-skills/README.md#retiring-v1) for the contract
+and documentation. No removal date is set.
+
+* In a separate cleanup revision, drop `public.get_slicks_by_aoi`,
+  `public.get_slicks_by_source` and `public.get_slicks_by_aoi_or_source` before
+  dropping the legacy views they use. Check remaining SQL dependencies first.
+* Keep `public.get_slick_subclses` for UI queries and `public.slick_history`
+  for internal investigations. Keep the underlying application tables.
 
 ## Prove it before proposing cutover
 

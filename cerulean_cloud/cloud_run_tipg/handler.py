@@ -200,6 +200,7 @@ _AREA_FILTERS = {
     "area_type": ("api.area_catalog", "api.area_associations"),
     "area_id": ("api.curated_slicks", "api.area_associations"),
 }
+_SOURCE_FILTERS = {"source_type", "source_ext_id"}
 _ITEM_CONTROLS = frozenset(
     "f ids datetime bbox properties filter filter-lang geom-column datetime-column "
     "limit offset bbox-only simplify sortby count cursor".split()
@@ -208,12 +209,16 @@ _ITEM_CONTROLS = frozenset(
 
 async def _collection_access(request: Request):
     """Apply v2 connection settings to collections, tiles and single items."""
-    if not request.path_params.get("collectionId", "").startswith("api."):
+    collection = request.path_params.get("collectionId", "")
+    if not collection.startswith("api."):
         yield
         return
     params = request.query_params
-    if request.scope["route"].name != "items" and params.keys() & _AREA_FILTERS.keys():
-        raise HTTPException(422, "Use area filters on an /items search.")
+    if request.scope["route"].name != "items":
+        if params.keys() & _AREA_FILTERS.keys():
+            raise HTTPException(422, "Use area filters on an /items search.")
+        if collection == "api.curated_slicks" and params.keys() & _SOURCE_FILTERS:
+            raise HTTPException(422, "Use source filters on an /items search.")
     if "datetime-column" in params and not params.get("datetime"):
         raise HTTPException(422, "Use datetime-column with datetime=start/end.")
     if params.get("datetime", "").count("/") > 1:
@@ -268,6 +273,7 @@ class _PagedCollection(PgCollection):
 
     _id_window: Optional[tuple[int, int]] = None
     _area_filter: Optional[SqlBlock] = None
+    _source_filter: Optional[SqlBlock] = None
 
     async def _features_query(self, *args, **kwargs):
         # Cerulean stores naive timestamps in UTC. Keep indexed columns intact
@@ -303,6 +309,8 @@ class _PagedCollection(PgCollection):
             ) from exc
         if self._area_filter is not None:
             where.logic &= self._area_filter
+        if self._source_filter is not None:
+            where.logic &= self._source_filter
         if not self._id_window:
             return where
         # Apply every filter to the ID selection. Only enrich the requested page.
@@ -319,16 +327,18 @@ class _PagedCollection(PgCollection):
 
     async def _prepare_filters(self, request: Request):
         params = request.query_params
+        curated = self.id == "api.curated_slicks"
+        controls = _ITEM_CONTROLS | _SOURCE_FILTERS if curated else _ITEM_CONTROLS
         for key in params:
             if key == "tag" or key.startswith("utm_"):
                 continue
             if key == "mmsi_or_structure_id":
                 raise HTTPException(
                     422,
-                    "Use source_type=VESSEL or INFRA with source_ext_id on api.source_associations.",
+                    "Use source_type with source_ext_id on api.curated_slicks or api.source_associations.",
                 )
             column = self.get_column(key)
-            if key not in _ITEM_CONTROLS and column is None:
+            if key not in controls and column is None:
                 raise HTTPException(422, f"Unknown parameter {key} for {self.id}.")
             if column and column.json_type == "array":
                 raise HTTPException(
@@ -359,6 +369,27 @@ class _PagedCollection(PgCollection):
             )
         if "datetime" in params and not self.datetime_columns:
             raise HTTPException(422, f"{self.id} has no datetime column.")
+        if curated and params.keys() & _SOURCE_FILTERS:
+            if not _SOURCE_FILTERS.issubset(params):
+                raise HTTPException(422, "Use source_type and source_ext_id together.")
+            async with request.app.state.pool.acquire() as conn:
+                if not await conn.fetchval(
+                    "SELECT 1 FROM api.source_type_catalog WHERE id = $1",
+                    params["source_type"],
+                ):
+                    raise HTTPException(
+                        422, "Choose one code from api.source_type_catalog."
+                    )
+            # Match one public pair without multiplying slicks or narrowing source_ids.
+            candidates = clauses.Clauses(
+                clauses.Select(["slick_id"]),
+                clauses.From("api_private.candidates"),
+                clauses.Where(
+                    (V("source_type") == params["source_type"])
+                    & (V("source_ext_id") == params["source_ext_id"])
+                ),
+            )
+            self._source_filter = V("id") == Func("ANY", candidates)
         if "area_type" in params:
             async with request.app.state.pool.acquire() as conn:
                 if not await conn.fetchval(
@@ -398,7 +429,7 @@ class _PagedCollection(PgCollection):
                 raise HTTPException(
                     422, "Area unavailable. Choose a current ID from api.area_catalog."
                 )
-            if self.id == "api.curated_slicks":
+            if curated:
                 matches = clauses.Clauses(
                     # Sort distinct IDs before the expensive curation joins.
                     clauses.Select(Func("DISTINCT", V("slick_id"))),

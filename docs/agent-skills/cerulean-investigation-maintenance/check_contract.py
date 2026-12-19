@@ -200,11 +200,11 @@ def main(environment):
     if not pairs:
         raise ValueError("No visible matches to check. Review the example window.")
     candidate = next((m for m in pairs if m["source_type"] == "VESSEL"), pairs[0])
+    source = {key: candidate[key] for key in ("source_type", "source_ext_id")}
     by_source = items(
         api,
         "source_associations",
-        source_type=candidate["source_type"],
-        source_ext_id=candidate["source_ext_id"],
+        **source,
         **scope,
         **{"geom-column": "none"},
     )
@@ -219,6 +219,13 @@ def main(environment):
             (m["source_type"], m["source_ext_id"]),
             (candidate["source_type"], candidate["source_ext_id"]),
         )
+    linked = items(api, "curated_slicks", **source, **selection, properties="id")
+    scoped_ids = {s["id"] for s in slicks}
+    check(
+        "one curated slick per distinct linked detection",
+        [s["id"] for s in linked],
+        sorted(scoped_ids & {m["slick_id"] for m in by_source}),
+    )
     print(
         "MANUAL Verify map filters, attribution and imagery links in references/computer-use.md."
     )
