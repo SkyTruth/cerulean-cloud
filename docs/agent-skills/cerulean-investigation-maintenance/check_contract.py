@@ -1,331 +1,245 @@
 #!/usr/bin/env python3
-"""Re-check the live Cerulean API behavior that the cerulean-investigation skill documents.
+"""Check the deployed public v2 skill contract without pinning mutable detections."""
 
-Run it before shipping a new zip and after deploys that change TiPG collections or the
-slick views. It prints one line per check and exits 1 on any difference; update the skill
-and expected_contract.json together. The map checks at the end are manual. Every request
-carries the skill's two attribution parameters, which also checks that the API accepts them.
-"""
-
-import csv
-import io
+import argparse
 import json
 import sys
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
-API = "https://api.cerulean.skytruth.org/collections"
-SCREEN = (
-    "max_source_collated_score > 0 "
-    "OR (max_source_collated_score IS NULL AND slick_confidence > 0.8)"
-)
-EXPECTED = json.loads(
-    (Path(__file__).resolve().parent / "expected_contract.json").read_text()
-)
-HEADERS = {
-    "Accept": "application/json",
-    "User-Agent": "cerulean-investigation-contract-check",
+ENVIRONMENTS = {
+    "test": "https://cerulean-cloud-test-cr-tipg-734798842681.europe-west1.run.app",
+    "staging": "https://cerulean-cloud-staging-cr-tipg-734798842681.europe-west1.run.app",
+    "production": "https://api.cerulean.skytruth.org",
 }
+EXPECTED = json.loads(Path(__file__).with_name("expected_contract.json").read_text())
 UTM = {"utm_medium": "agentic", "utm_source": "skytruth-contract-check"}
-CHECKS = []
 
 
-def check(name):
-    def register(function):
-        CHECKS.append((name, function))
-        return function
-
-    return register
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
 
 
-def fetch(url, **params):
-    url += "?" + urllib.parse.urlencode({**UTM, **params})
-    request = urllib.request.Request(url, headers=HEADERS)
-    try:
-        with urllib.request.urlopen(request, timeout=90) as response:
-            return response.read()
-    finally:
-        time.sleep(1)
+def get(api, path="", **params):
+    url = api + path + "?" + urllib.parse.urlencode({**UTM, **params})
+    request = urllib.request.Request(
+        url, headers={"User-Agent": "cerulean-investigation-contract-check"}
+    )
+    with urllib.request.build_opener(NoRedirect).open(request, timeout=60) as response:
+        result = json.load(response)
+    time.sleep(1)
+    return result
 
 
-def get(url, **params):
-    return json.loads(fetch(url, **params))
+def check(label, actual, expected):
+    if actual != expected:
+        raise ValueError(f"{label}: expected {expected!r}, got {actual!r}")
+    print(f"PASS  {label}")
 
 
-def status(url, **params):
-    try:
-        get(url, **params)
-        return 200
-    except urllib.error.HTTPError as error:
-        return error.code
-
-
-def rows(collection, **params):
-    # Without f=geojson, Accept: application/json returns a plain list for some collections.
-    data = get(f"{API}/{collection}/items", f="geojson", **params)
-    return [
-        dict(f["properties"], id=f["properties"].get("id", f["id"]))
-        for f in data["features"]
-    ]
-
-
-def example_window(**params):
-    example = EXPECTED["example"]
-    window = {
-        "datetime": f"{example['start']}T00:00:00Z/{example['end']}T23:59:59Z",
-        "limit": 10000,
-        "bbox-only": "true",
-    }
-    window.update(params)
-    return window
-
-
-@check("collections")
-def collections():
-    listed = get(API, f="json")["collections"]
-    return EXPECTED["collections"], sorted(item["id"] for item in listed)
-
-
-@check("slick_plus queryables")
-def slick_queryables():
-    schema = get(f"{API}/public.slick_plus/queryables")
-    return EXPECTED["slick_plus_queryables"], sorted(schema["properties"])
-
-
-@check("source_plus queryables (still no review fields)")
-def source_queryables():
-    schema = get(f"{API}/public.source_plus/queryables")
-    return EXPECTED["source_plus_queryables"], sorted(schema["properties"])
-
-
-@check("class, source and AOI vocabularies")
-def vocabularies():
-    actual = {
-        "classes": {
-            str(r["id"]): [r["long_name"], r["supercls"]]
-            for r in rows("public.cls", limit=100)
-        },
-        "source_types": {
-            str(r["id"]): r["short_name"] for r in rows("public.source_type", limit=20)
-        },
-        "aoi_types": {
-            str(r["id"]): r["short_name"] for r in rows("public.aoi_type", limit=20)
-        },
-    }
-    return {key: EXPECTED[key] for key in actual}, actual
-
-
-@check("items limit default and maximum")
-def limit():
-    for path, spec in get("https://api.cerulean.skytruth.org/api")["paths"].items():
-        if path.endswith("/items"):
-            schema = next(
-                p["schema"] for p in spec["get"]["parameters"] if p["name"] == "limit"
-            )
-            return EXPECTED["items_limit"], {
-                "default": schema["default"],
-                "maximum": schema["maximum"],
-            }
-
-
-@check("worked example 4111397 and its candidates")
-def detail():
-    example = EXPECTED["detail"]
-    slick = get(f"{API}/public.slick_plus/items/{example['id']}", f="geojson")[
-        "properties"
-    ]
-    candidates = sorted(
-        rows(
-            "public.source_plus",
-            slick_id=example["id"],
+def items(api, collection, **params):
+    records = {}
+    total = None
+    for _ in range(40):
+        data = get(
+            api,
+            f"/api.{collection}/items",
+            f="geojson",
+            count="exact",
+            sortby="id",
             limit=100,
-            **{"bbox-only": "true"},
-        ),
-        key=lambda r: r["source_rank"],
+            offset=len(records),
+            **params,
+        )
+        features = data["features"]
+        check(f"{collection} page size", data["numberReturned"], len(features))
+        if total is None:
+            total = data["numberMatched"]
+        check(f"{collection} stable total", data["numberMatched"], total)
+        for feature in features:
+            if feature["id"] in records:
+                raise ValueError(f"{collection} repeated ID while paging")
+            records[feature["id"]] = feature["properties"]
+        if len(records) == total:
+            return list(records.values())
+        if not features or len(records) > total:
+            raise ValueError(f"{collection} incomplete or inconsistent response")
+    raise ValueError(f"{collection} exceeded 40 pages. Narrow the sample.")
+
+
+def main(environment):
+    api = ENVIRONMENTS[environment] + "/collections"
+    print(f"Checking {environment.upper()} at {api}")
+    listed = sorted(item["id"] for item in get(api, f="json", limit=100)["collections"])
+    expected = EXPECTED["collections"]
+    if listed != expected:
+        raise ValueError(
+            f"Missing collections {sorted(set(expected) - set(listed))}, "
+            f"unexpected collections {sorted(set(listed) - set(expected))}. "
+            f"Received {len(listed)} of {len(expected)} expected entries."
+        )
+    for name, columns in EXPECTED["queryables"].items():
+        if name.startswith("api.") and {"count", "cursor"}.intersection(columns):
+            raise ValueError(f"{name} shadows a pagination parameter")
+        actual = get(api, f"/{name}/queryables")["properties"]
+        check(name, sorted(actual), columns)
+        if name == "api.raw_detections":
+            check("predecessor list type", actual["precursor_ids"]["type"], "array")
+
+    codes = {r["id"] for r in items(api, "source_type_catalog")}
+    check("public types", codes, {"VESSEL", "NATURAL", "INFRA"})
+    classes = {r["id"] for r in items(api, "classification_catalog")}
+    check("documented review codes", set(EXPECTED["review_codes"]) - classes, set())
+
+    if environment != "test":
+        scope = {"datetime": "2025-05-01T00:00:00Z/2025-05-08T00:00:00Z"}
+        selection = {"bbox": "11,36,20,43", **scope}
+    else:
+        # Isolated TEST samples runs across dates and replaces external IDs.
+        page = get(
+            api,
+            "/api.source_associations/items",
+            f="geojson",
+            limit=100,
+            sortby="id",
+            properties="id,slick_id,scene_id",
+            **{"geom-column": "none"},
+        )
+        matches = (f["properties"] for f in page["features"])
+        slick_id = next((m["slick_id"] for m in matches if m["scene_id"]), None)
+        if slick_id is None:
+            raise ValueError(
+                "No scene in the first 100 public matches. Check the sample."
+            )
+        selection = {"ids": slick_id}
+        scope = {"slick_id": slick_id}
+    slicks = items(api, "curated_slicks", **selection, **{"bbox-only": "true"})
+    if not slicks:
+        raise ValueError("No sample detections to verify. Review the example window.")
+    first = get(api, "/api.curated_slicks/items", f="geojson", limit=1, **selection)
+    check("default skips count", first["numberMatched"], None)
+    check("same first curated ID", first["features"][0]["id"], slicks[0]["id"])
+    versions = {t["id"]: t["area_version"] for t in items(api, "area_type_catalog")}
+    check("private areas excluded", "USER" in versions, False)
+    # The first curated slick may be in open water. Start with a recorded match.
+    links = get(api, "/api.area_associations/items", f="geojson", limit=1)["features"]
+    if not links:
+        raise ValueError("No public area match to verify. Check the sample.")
+    link = links[0]["properties"]
+    check("published area version", link["area_version"], versions[link["area_type"]])
+    # Digits alone target provider IDs, even when the area's name is numeric.
+    name = (link["area_name"] or "").strip()
+    search = {"q": name} if name and not name.isdecimal() else {}
+    areas = items(api, "area_catalog", ids=link["area_id"], **search)
+    check("area lookup", [a["id"] for a in areas], [link["area_id"]])
+    hits = items(api, "curated_slicks", area_id=link["area_id"], ids=link["slick_id"])
+    check("slick by area", [s["id"] for s in hits], [link["slick_id"]])
+    for slick in slicks:
+        best = slick["max_source_score"]
+        passes = (
+            best > 0 if best is not None else (slick["slick_confidence"] or 0) > 0.8
+        )
+        check(f"score gate {slick['id']}", passes, True)
+        check("public identifiers", set(slick["source_ids"]) <= codes, True)
+    raw, pairs = [], []
+    for start in range(0, len(slicks), 100):
+        ids = ",".join(str(s["id"]) for s in slicks[start : start + 100])
+        raw.extend(items(api, "raw_detections", ids=ids, **{"geom-column": "none"}))
+        pairs.extend(
+            items(
+                api,
+                "source_associations",
+                filter=f"slick_id IN ({ids})",
+                **{"geom-column": "none"},
+            )
+        )
+    check(
+        "curated IDs retained",
+        sorted(s["id"] for s in raw),
+        sorted(s["id"] for s in slicks),
     )
-    aliased = {round(r["slick_confidence"], 9) for r in candidates} == {
-        round(slick["machine_confidence"], 9)
-    }
-    expected = (
-        example["hitl_cls"],
-        example["rank1_mmsi"],
-        example["candidates"],
+    check(
+        "curated membership",
+        all(
+            s["active"] and s["is_curated"] and s["exclusion_reason"] is None
+            for s in raw
+        ),
         True,
-        example["slick_url"],
     )
-    return expected, (
-        slick["hitl_cls"],
-        candidates[0]["mmsi_or_structure_id"],
-        len(candidates),
-        aliased,
-        slick["slick_url"],
+    # Query one known scene without assuming the size of a full week's inventory.
+    scene = next((s["scene_id"] for s in slicks if s["scene_id"]), None)
+    if not scene:
+        raise ValueError("No linked scene in the sample window.")
+    inventory = items(api, "scene_inventory", scene_id=scene, **{"geom-column": "none"})
+    check("one row per recorded scene", [s["scene_id"] for s in inventory], [scene])
+    attempt = inventory[0]
+    check(
+        "count requires successful processing",
+        attempt["detection_count"] is not None,
+        attempt["processing_status"] == "succeeded",
     )
-
-
-@check("quick-start screen in the example box")
-def screen_example():
-    example = EXPECTED["example"]
-    found = rows(
-        "public.slick_plus",
-        **example_window(
-            bbox=",".join(map(str, example["bbox"])), filter=SCREEN, properties="id"
-        ),
+    for slick in slicks:
+        related = [m for m in pairs if m["slick_id"] == slick["id"]]
+        check(f"public count {slick['id']}", len(related), slick["source_count"])
+        check(
+            "verified count",
+            sum(m["source_verified"] is True for m in related),
+            slick["verified_source_count"],
+        )
+    for match in pairs:
+        check(
+            "candidate inclusion",
+            match["source_verified"] is True or (match["source_score"] or 0) > 0,
+            True,
+        )
+        check("visible type", match["source_type"] in codes, True)
+        check("text identifier", isinstance(match["source_ext_id"], str), True)
+    if not pairs:
+        raise ValueError("No visible matches to check. Review the example window.")
+    candidate = next((m for m in pairs if m["source_type"] == "VESSEL"), pairs[0])
+    source = {key: candidate[key] for key in ("source_type", "source_ext_id")}
+    by_source = items(
+        api,
+        "source_associations",
+        **source,
+        **scope,
+        **{"geom-column": "none"},
     )
-    return example["ids"], sorted(r["id"] for r in found)
-
-
-@check("polygon example")
-def polygon_example():
-    polygon = EXPECTED["polygon"]
-    spatial = f"({SCREEN}) AND S_INTERSECTS(geometry, {polygon['wkt']})"
-    found = rows("public.slick_plus", **example_window(filter=spatial, properties="id"))
-    return polygon["ids"], sorted(r["id"] for r in found)
-
-
-@check("IS NOT NULL still returns the null rows")
-def is_not_null():
-    bbox = ",".join(map(str, EXPECTED["example"]["bbox"]))
-
-    def ids(expression):
-        params = example_window(bbox=bbox, filter=expression, properties="id")
-        return {r["id"] for r in rows("public.slick_plus", **params)}
-
-    null = ids("max_source_collated_score IS NULL")
-    not_null = ids("max_source_collated_score IS NOT NULL")
-    workaround = ids("max_source_collated_score >= -1000")
-    # Null rows exist, IS NOT NULL returns exactly them, and the documented
-    # workaround returns only scored rows.
-    return (True, True, True), (
-        bool(null),
-        not_null == null,
-        bool(workaround) and not workaround & null,
+    check(
+        "paired lookup includes sample",
+        candidate["id"] in {m["id"] for m in by_source},
+        True,
     )
-
-
-@check("datetime without times returns HTTP 500")
-def date_only():
-    return 500, status(
-        f"{API}/public.slick_plus/items",
-        datetime="2025-05-01/2025-05-08",
-        properties="id",
-        limit=1,
-        **{"bbox-only": "true"},
+    for m in by_source:
+        check(
+            "paired lookup",
+            (m["source_type"], m["source_ext_id"]),
+            (candidate["source_type"], candidate["source_ext_id"]),
+        )
+    linked = items(api, "curated_slicks", **source, **selection, properties="id")
+    scoped_ids = {s["id"] for s in slicks}
+    check(
+        "one curated slick per distinct linked detection",
+        [s["id"] for s in linked],
+        sorted(scoped_ids & {m["slick_id"] for m in by_source}),
     )
-
-
-@check("CSV columns and EWKT geometry")
-def csv_geometry():
-    expected = EXPECTED["csv"]
-    text = fetch(
-        f"{API}/public.slick_plus/items",
-        ids=EXPECTED["detail"]["id"],
-        properties="id",
-        f="csv",
-    ).decode()
-    reader = csv.DictReader(io.StringIO(text))
-    geometry = next(reader)["geometry"]
-    return (expected["columns"], True), (
-        reader.fieldnames,
-        geometry.startswith(expected["geometry_prefix"]),
-    )
-
-
-@check("coverage scene query in the example box")
-def coverage():
-    example = EXPECTED["example"]
-    data = get(
-        f"{API}/public.sentinel1_grd/items",
-        bbox=",".join(map(str, example["bbox"])),
-        datetime=f"{example['start']}T00:00:00Z/{example['end']}T23:59:59Z",
-        f="geojson",
-        sortby="id",
-        limit=100,
-        **{"datetime-column": "start_time"},
-    )
-    features = data["features"]
-    return EXPECTED["coverage"], {
-        "matched": data["numberMatched"],
-        "scenes": len({f["properties"]["scene_id"] for f in features}),
-        "properties": sorted({key for f in features for key in f["properties"]}),
-        "geometry_types": sorted({f["geometry"]["type"] for f in features}),
-        # A bounding box has 5 ring vertices; full footprints have more.
-        "full_geometry": any(
-            len(f["geometry"]["coordinates"][0]) > 5
-            for f in features
-            if f["geometry"]["type"] == "Polygon"
-        ),
-    }
-
-
-@check("ids= fails at 950 IDs, works at 900")
-def ids_limit():
-    def ids(n):
-        return ",".join(str(4111000 + i) for i in range(n))
-
-    url = f"{API}/public.slick_plus/items"
-    common = {"properties": "id", "bbox-only": "true", "limit": 1000}
-    return (200, 500), (
-        status(url, ids=ids(900), **common),
-        status(url, ids=ids(950), **common),
-    )
-
-
-@check("AOI lookup and membership filter")
-def aoi():
-    expected = EXPECTED["aoi"]
-    found = rows("public.aoi_eez", mrgid=expected["mrgid"])
-    aoi_id = found[0]["aoi_id"] if found else None
-    slicks = rows(
-        "public.slick_plus",
-        **example_window(filter=SCREEN, properties="id,aoi_type_1_ids"),
-    )
-    members = sorted(
-        r["id"] for r in slicks if aoi_id in (r.get("aoi_type_1_ids") or [])
-    )
-    return (expected["aoi_id"], expected["ids"]), (aoi_id, members)
-
-
-@check("vessel candidate rows with a positive score")
-def vessel():
-    v = EXPECTED["vessel"]
-    candidates = rows(
-        "public.source_plus",
-        mmsi_or_structure_id=v["mmsi"],
-        properties="slick_id,source_rank,source_collated_score",
-        limit=10000,
-        **{"bbox-only": "true"},
-    )
-    screened = sorted(
-        {r["slick_id"] for r in candidates if (r["source_collated_score"] or 0) > 0}
-    )
-    return (v["rows"], v["screened_ids"]), (len(candidates), screened)
-
-
-def main():
-    failures = 0
-    for name, function in CHECKS:
-        try:
-            expected, actual = function()
-        except Exception as error:  # Report every check, even after one fails.
-            failures += 1
-            print(f"ERROR {name}: {error}")
-            continue
-        if expected == actual:
-            print(f"PASS  {name}")
-        else:
-            failures += 1
-            print(f"DIFF  {name}: expected {expected!r}, got {actual!r}")
-    for line in EXPECTED["manual_map_checks"]:
-        print(f"MANUAL {line}")
-    matched = len(CHECKS) - failures
     print(
-        f"{matched}/{len(CHECKS)} checks match expected_contract.json ({EXPECTED['checked_at']})."
+        "MANUAL Verify map filters, attribution and imagery links in references/computer-use.md."
     )
-    return 1 if failures else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--environment",
+        choices=ENVIRONMENTS,
+        default="production",
+        help="Deployment to check (default: production).",
+    )
+    try:
+        main(parser.parse_args().environment)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        sys.exit(f"Contract check failed: {error}")

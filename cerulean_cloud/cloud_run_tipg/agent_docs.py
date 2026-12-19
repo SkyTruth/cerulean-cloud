@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import io
 import json
+import os
 import re
 import tarfile
 from dataclasses import dataclass
@@ -26,7 +27,14 @@ SKILL_URL = f"/skills/{SKILL_NAME}/SKILL.md"
 ARCHIVE_URL = f"/skills/{SKILL_NAME}.tar.gz"
 INDEX_URL = "/.well-known/agent-skills/index.json"
 GUIDE_URL = "/guide"
-NOTEBOOK_URL = "https://colab.research.google.com/github/SkyTruth/cerulean-cloud/blob/main/notebooks/Cerulean%20API%20Guide.ipynb"
+EXPLORER_URL = "https://skytruth.github.io/cerulean-cloud/"
+V2_SEARCH_PARAMS = {
+    "q": "Search api.area_catalog by name or exact provider ID.",
+    "area_type": "Use one area type code on api.area_catalog or api.area_associations.",
+    "area_id": "Use a current area ID on api.area_associations or a comma-separated list on api.curated_slicks.",
+    "count": "Use none (default) or exact to request the total number of matches.",
+    "cursor": "Follow the HTTP next link for ascending numeric IDs. Omit count=exact.",
+}
 GUIDES = {
     "api.md": "Queries and downloads",
     "origin.md": "Possible origins",
@@ -166,7 +174,7 @@ def browser_guide(request: Request, topic: str = "api"):
                 {"title": title, "url": GUIDE_PATHS[name], "active": name == filename}
                 for name, title in GUIDES.items()
             ],
-            "notebook_url": NOTEBOOK_URL,
+            "explorer_url": EXPLORER_URL,
         },
         headers={"Cache-Control": "no-cache"},
     )
@@ -217,6 +225,9 @@ class AgentDiscoveryMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        # Cloud Run terminates TLS before forwarding requests to the container.
+        if os.getenv("K_SERVICE"):
+            scope = {**scope, "scheme": "https"}
         request = Request(scope)
         guide_url = str(request.base_url) + "llms.txt"
         browser_url = str(request.base_url) + "guide"
@@ -242,6 +253,34 @@ class AgentDiscoveryMiddleware:
             nonlocal start
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
+                # Revalidate refresh windows and subsequent detail and match lookups.
+                collection = request.path_params.get("collectionId", "")
+                # An instance started before the migration can briefly miss a collection.
+                if scope["path"] == "/register" or (
+                    collection.startswith("api.") and message["status"] == 404
+                ):
+                    headers.setdefault("Cache-Control", "no-store")
+                if collection.startswith("api.area_") or (
+                    collection == "api.curated_slicks"
+                    and "area_id" in request.query_params
+                ):
+                    headers.setdefault("Cache-Control", "no-cache")
+                if collection in (
+                    "api.raw_detections",
+                    "api.curated_slicks",
+                    "api.source_associations",
+                ) and (
+                    request.query_params.get("datetime-column") == "updated_at"
+                    or "ids" in request.query_params
+                    or "/items/" in scope["path"]
+                    or "slick_id" in request.query_params
+                    or "slick_id" in request.query_params.get("filter", "")
+                ):
+                    headers.setdefault("Cache-Control", "no-cache")
+                if message["status"] == 200 and (
+                    url := getattr(request.state, "next_page", None)
+                ):
+                    headers.append("Link", f'<{url}>; rel="next"')
                 headers.append(
                     "Link", f'<{guide_url}>; rel="describedby"; type="text/markdown"'
                 )
@@ -265,6 +304,16 @@ class AgentDiscoveryMiddleware:
                         "description": browser_link["title"],
                         "url": browser_url,
                     }
+                    search = data["paths"]["/collections/{collectionId}/items"]["get"]
+                    search["parameters"].extend(
+                        {
+                            "in": "query",
+                            "name": name,
+                            "description": f"V2 only. {description}",
+                            "schema": {"type": "string"},
+                        }
+                        for name, description in V2_SEARCH_PARAMS.items()
+                    )
                 else:
                     data.setdefault("links", []).extend([browser_link, link])
                     for collection in data.get("collections", []):

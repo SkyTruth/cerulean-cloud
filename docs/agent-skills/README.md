@@ -25,11 +25,22 @@ OGC collection metadata and OpenAPI also link to the browser guide. Feature,
 CSV and tile response bodies are not rewritten. The maintenance checks below
 are not published.
 
-The [API notebook](../../notebooks/Cerulean%20API%20Guide.ipynb) links to the browser
-guide and hosted skill. The README opens that checked-in notebook through GitHub-backed Colab,
-so updates follow `main` rather than requiring a separate Drive copy. Existing
-CI builds and deploys staging after a merge to `main`; production still requires
-a release tag.
+The [v2 explorer](https://skytruth.github.io/cerulean-cloud/) runs directly from
+[one HTML file](../cerulean-api-explorer.html). The [Pages workflow](../../.github/workflows/api-guide.yml)
+checks explorer changes in Chrome on pull requests to `main`. After confirming that PROD serves the
+required collections, run **Publish Cerulean API explorer** manually from `main`
+to publish the HTML and its link preview PNG. Publishing does not deploy TiPG.
+
+### Retiring v1
+
+All legacy query instructions live in `cerulean-investigation/references/legacy-v1.md`.
+It is packaged with the skill and intentionally absent from the v2 task list
+and browser navigation. At retirement, archive it outside the distributable
+directory together with the historical Colab notebook, then remove the
+“Older integrations” section at the end of `SKILL.md` and the delimited
+`BEGIN ARCHIVABLE V1` through `END ARCHIVABLE V1` block in the explorer.
+The browser check already runs every v2 recipe with that block removed.
+Update the allowlist and expected collections together when the service changes.
 
 | Path | Contents | Shipped |
 |---|---|---|
@@ -42,10 +53,31 @@ a release tag.
 cd docs/agent-skills && zip -r -X /tmp/cerulean-investigation.zip cerulean-investigation -x '*.DS_Store'
 ```
 
-### Check the live contract
+### Check a deployment
+
+The explorer defaults to PROD. Use [the TEST link](https://skytruth.github.io/cerulean-cloud/?env=test) to try a branch deployment.
+Use the header to select TEST, STAGING or PROD for requests and copyable URLs.
+Reading and editing make no API calls. **Send** runs the example against the selected server.
 
 ```bash
-python3 docs/agent-skills/cerulean-investigation-maintenance/check_contract.py
+checker=docs/agent-skills/cerulean-investigation-maintenance/check_contract.py
+python3 "$checker" --environment test
+python3 "$checker" --environment staging
+python3 "$checker" --environment production
 ```
 
-It makes 22 anonymous requests (about 30 s), each tagged `utm_medium=agentic` and `utm_source=skytruth-contract-check`, prints PASS or DIFF for each of 15 API checks, then lists 3 map checks to do by hand. Run it before shipping a zip and after any deploy that changes the TiPG allowlist (`stack/cloud_run_tipg.py`) or the `slick_plus` and `source_plus` views. When a check fails, update the skill text and `expected_contract.json` together.
+After deploying the pagination changes, run the optional HTTP benchmark with
+`python3 docs/agent-skills/cerulean-investigation-maintenance/benchmark.py --environment staging`
+in the test environment. It uses HTTPX and sends sequential requests. Each case
+reports rows, response bytes and median and p95 times over 20 warm runs. It
+compares IDs across offset and cursor pages and checks scoped exact counts.
+Use `--depth 100` for a small TEST sample or if locating row 10,000 times out.
+An unavailable sample is reported separately from a measured page.
+
+The checker defaults to production for existing callers. TEST selects a linked
+detection from the first 100 public matches on that service so a sanitized
+sample can use its own dates and IDs. STAGING and production
+use the fixed regional check. An empty sample or missing collection fails
+the check. There is no fallback to another environment.
+
+Run this after deploying v2. The check compares the public allowlist and all v2 queryable schemas, then verifies catalogs, area matches, raw and curated membership, scene processing, visible match counts and lookup by source ID. It uses anonymous requests with `utm_medium=agentic` and `utm_source=skytruth-contract-check`. A deployment missing v2 fails at discovery. If results change, verify the contract before updating the skill and `expected_contract.json` together.

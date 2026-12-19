@@ -11,26 +11,49 @@ Make sure to set in your environment:
 """
 
 import logging
-import os
+import math
+import re
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, List, Optional
 
+import asyncpg
 import jinja2
 import pydantic_settings
-from fastapi import FastAPI
+from buildpg import Func, SqlBlock, V, clauses
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from mangum import Mangum
+from pygeofilter import ast
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 from starlette.templating import Jinja2Templates
 from starlette_cramjam.middleware import CompressionMiddleware
 from tipg import __version__ as tipg_version
-from tipg.collections import register_collection_catalog
+from tipg.collections import (
+    PgCollection,
+    features_settings,
+    register_collection_catalog,
+)
 from tipg.database import close_db_connection, connect_to_db
-from tipg.errors import DEFAULT_STATUS_CODES, add_exception_handlers
+from tipg.dependencies import (
+    CollectionParams,
+    FilterLang,
+    ItemsOutputType,
+    bbox_query,
+    filter_query,
+)
+from tipg.errors import (
+    DEFAULT_STATUS_CODES,
+    InvalidDatetime,
+    InvalidGeometryColumnName,
+    add_exception_handlers,
+)
 from tipg.factory import Endpoints
 from tipg.middleware import CacheControlMiddleware
+from tipg.resources.enums import MediaType
 from tipg.settings import APISettings, DatabaseSettings
 
 from cerulean_cloud.cloud_run_tipg.agent_docs import (
@@ -115,9 +138,422 @@ templates = Jinja2Templates(directory="cerulean_cloud/cloud_run_tipg/templates/"
 templates.env.loader = jinja2.ChoiceLoader(templates_location)
 app.state.guide_templates = templates
 
+_curated_request = ContextVar("curated_request", default=False)
+
+
+def _normalize_nulls(node):
+    """TiPG 1.0.1 ignores IsNull.not_ but honors an explicit NOT node."""
+    if isinstance(node, ast.IsNull) and node.not_:
+        return ast.Not(ast.IsNull(node.lhs, False))
+    if isinstance(node, ast.Combination):
+        return type(node)(_normalize_nulls(node.lhs), _normalize_nulls(node.rhs))
+    if isinstance(node, ast.Not):
+        return ast.Not(_normalize_nulls(node.sub_node))
+    return node
+
+
+def _collection_filter(
+    request: Request,
+    query: Optional[str] = Query(None, alias="filter"),
+    filter_lang: Optional[FilterLang] = Query(None, alias="filter-lang"),
+):
+    if not request.path_params.get("collectionId", "").startswith("api."):
+        return filter_query(query, filter_lang)
+    if filter_lang and not query:
+        raise HTTPException(422, "Use filter-lang with a filter expression.")
+    try:
+        # The text and JSON parsers raise different syntax and grammar errors.
+        node = filter_query(query, filter_lang)
+    except Exception as exc:
+        raise HTTPException(
+            422, "Check the CQL2 filter syntax and filter-lang."
+        ) from exc
+    return _normalize_nulls(node)
+
+
+def _collection_bbox(request: Request, bbox: Optional[str] = Query(None)):
+    if not request.path_params.get("collectionId", "").startswith("api."):
+        return bbox_query(bbox)
+    if bbox is None:
+        return None
+    try:
+        bounds = bbox_query(bbox)
+    except ValueError as exc:
+        raise HTTPException(422, "Use numeric bbox coordinates.") from exc
+    if not bounds or len(bounds) != 4 or not all(map(math.isfinite, bounds)):
+        raise HTTPException(422, "Use bbox=west,south,east,north in WGS84 degrees.")
+    if bounds[0] >= bounds[2] or bounds[1] >= bounds[3]:
+        raise HTTPException(
+            422,
+            "Order bbox west to east and south to north. Split date-line crossings.",
+        )
+    return bounds
+
+
+app.dependency_overrides[filter_query] = _collection_filter
+app.dependency_overrides[bbox_query] = _collection_bbox
+
+# TiPG ignores unknown query keys. Only accept item controls, collection
+# properties and attribution so a requested filter cannot silently disappear.
+_AREA_FILTERS = {
+    "q": ("api.area_catalog",),
+    "area_type": ("api.area_catalog", "api.area_associations"),
+    "area_id": ("api.curated_slicks", "api.area_associations"),
+}
+_SOURCE_FILTERS = {"source_type", "source_ext_id"}
+_ITEM_CONTROLS = frozenset(
+    "f ids datetime bbox properties filter filter-lang geom-column datetime-column "
+    "limit offset bbox-only simplify sortby count cursor".split()
+).union(_AREA_FILTERS)
+
+
+async def _collection_access(request: Request):
+    """Apply v2 connection settings to collections, tiles and single items."""
+    collection = request.path_params.get("collectionId", "")
+    if not collection.startswith("api."):
+        yield
+        return
+    params = request.query_params
+    if request.scope["route"].name != "items":
+        if params.keys() & _AREA_FILTERS.keys():
+            raise HTTPException(422, "Use area filters on an /items search.")
+        if collection == "api.curated_slicks" and params.keys() & _SOURCE_FILTERS:
+            raise HTTPException(422, "Use source filters on an /items search.")
+    if "datetime-column" in params and not params.get("datetime"):
+        raise HTTPException(422, "Use datetime-column with datetime=start/end.")
+    if params.get("datetime", "").count("/") > 1:
+        raise HTTPException(
+            422, "Use one timestamp or a single datetime=start/end interval."
+        )
+    # TiPG 1.0 skips the spatial predicate entirely when geometry is disabled.
+    if "bbox" in params and params.get("geom-column", "").lower() == "none":
+        raise HTTPException(
+            422, "Use bbox-only=true with bbox instead of geom-column=none."
+        )
+    token = _curated_request.set(True)
+    try:
+        yield
+    except asyncpg.QueryCanceledError as exc:
+        if "statement timeout" not in str(exc):
+            raise
+        raise HTTPException(
+            504,
+            "Query timed out. Narrow datetime, bbox or area_id, or omit count=exact.",
+        ) from exc
+    except asyncpg.DataError as exc:
+        raise HTTPException(
+            422, "Check the IDs and filter values against the collection's queryables."
+        ) from exc
+    except (asyncpg.UndefinedFunctionError, asyncpg.DatatypeMismatchError) as exc:
+        if "filter" not in params:
+            raise
+        raise HTTPException(
+            422, "Use compatible field types and operators in filter."
+        ) from exc
+    finally:
+        _curated_request.reset(token)
+
+
+async def _setup_connection(conn):
+    await check_test_route(conn)
+    if _curated_request.get():
+        # Let the planner start at a specific source instead of computing
+        # every slick before the join.
+        await conn.execute("""
+            SET default_transaction_read_only = on;
+            SET TIME ZONE 'UTC';
+            SET statement_timeout = '10s';
+            SET from_collapse_limit = 20;
+            SET join_collapse_limit = 20;
+        """)
+
+
+class _PagedCollection(PgCollection):
+    """Use TiPG's feature query without its unconditional full count."""
+
+    _id_window: Optional[tuple[int, int]] = None
+    _area_filter: Optional[SqlBlock] = None
+    _source_filter: Optional[SqlBlock] = None
+
+    async def _features_query(self, *args, **kwargs):
+        # Cerulean stores naive timestamps in UTC. Keep indexed columns intact
+        # for filtering and add the offset only when returning v2 features.
+        naive = [col.name for col in self.datetime_columns if col.type == "timestamp"]
+        async for row in super()._features_query(*args, **kwargs):
+            props = row["properties"]
+            for name in naive:
+                if isinstance(value := props.get(name), datetime):
+                    props[name] = value.replace(tzinfo=timezone.utc)
+            yield row
+
+    def _datetime_filter_to_sql(self, interval, dt_name):
+        try:
+            return super()._datetime_filter_to_sql(interval, dt_name)
+        except InvalidDatetime as exc:
+            raise HTTPException(
+                422, "Specify at least one date and put the start before the end."
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(
+                422, "Use RFC 3339 timestamps with Z or a UTC offset."
+            ) from exc
+
+    def _where(self, **filters):
+        try:
+            where = super()._where(**filters)
+        except TypeError as exc:
+            if filters.get("cql") is None:
+                raise
+            raise HTTPException(
+                422, "Check the field names and types in filter."
+            ) from exc
+        if self._area_filter is not None:
+            where.logic &= self._area_filter
+        if self._source_filter is not None:
+            where.logic &= self._source_filter
+        if not self._id_window:
+            return where
+        # Apply every filter to the ID selection. Only enrich the requested page.
+        limit, offset = self._id_window
+        ids = clauses.Clauses(
+            clauses.Select(["id"]),
+            self._from(None),
+            where,
+            self._sortby("id"),
+            clauses.Limit(limit),
+            clauses.Offset(offset),
+        )
+        return clauses.Where(V("id") == Func("ANY", Func("ARRAY", ids)))
+
+    async def _prepare_filters(self, request: Request):
+        params = request.query_params
+        curated = self.id == "api.curated_slicks"
+        controls = _ITEM_CONTROLS | _SOURCE_FILTERS if curated else _ITEM_CONTROLS
+        for key in params:
+            if key == "tag" or key.startswith("utm_"):
+                continue
+            if key == "mmsi_or_structure_id":
+                raise HTTPException(
+                    422,
+                    "Use source_type with source_ext_id on api.curated_slicks or api.source_associations.",
+                )
+            column = self.get_column(key)
+            if key not in controls and column is None:
+                raise HTTPException(422, f"Unknown parameter {key} for {self.id}.")
+            if column and column.json_type == "array":
+                raise HTTPException(
+                    422, f"Read {key} with properties. Array equality is unsupported."
+                )
+            if len(params.getlist(key)) != 1:
+                raise HTTPException(422, f"Use {key} only once.")
+            # TiPG explicitly supports properties= to request geometry alone.
+            if key != "properties" and not params[key].strip():
+                raise HTTPException(422, f"Provide a value for {key} or remove it.")
+            if key in _AREA_FILTERS:
+                collections = _AREA_FILTERS[key]
+                if self.id not in collections:
+                    raise HTTPException(
+                        422, f"Use one {key} value on {' or '.join(collections)}."
+                    )
+
+        if self.id == "api.area_catalog" and "identifiers" in params:
+            raise HTTPException(422, "Use q to search for a provider ID.")
+        if "geometry" in params:
+            raise HTTPException(
+                422, "Use bbox or a spatial CQL2 filter to search by location."
+            )
+        if "bbox" in params and not self.get_geometry_column(params.get("geom-column")):
+            raise HTTPException(
+                422,
+                "Use bbox with a geometry column on a spatial collection, such as api.curated_slicks.",
+            )
+        if "datetime" in params and not self.datetime_columns:
+            raise HTTPException(422, f"{self.id} has no datetime column.")
+        if curated and params.keys() & _SOURCE_FILTERS:
+            if not _SOURCE_FILTERS.issubset(params):
+                raise HTTPException(422, "Use source_type and source_ext_id together.")
+            async with request.app.state.pool.acquire() as conn:
+                if not await conn.fetchval(
+                    "SELECT 1 FROM api.source_type_catalog WHERE id = $1",
+                    params["source_type"],
+                ):
+                    raise HTTPException(
+                        422, "Choose one code from api.source_type_catalog."
+                    )
+            # Match one public pair without multiplying slicks or narrowing source_ids.
+            candidates = clauses.Clauses(
+                clauses.Select(["slick_id"]),
+                clauses.From("api_private.candidates"),
+                clauses.Where(
+                    (V("source_type") == params["source_type"])
+                    & (V("source_ext_id") == params["source_ext_id"])
+                ),
+            )
+            self._source_filter = V("id") == Func("ANY", candidates)
+        if "area_type" in params:
+            async with request.app.state.pool.acquire() as conn:
+                if not await conn.fetchval(
+                    "SELECT 1 FROM api.area_type_catalog WHERE id = $1",
+                    params["area_type"],
+                ):
+                    raise HTTPException(
+                        422, "Choose one code from api.area_type_catalog."
+                    )
+        if "q" in params:
+            term = params["q"].strip()
+            values = Func("jsonb_path_query_array", V("identifiers"), "$.*")
+            self._area_filter = Func("jsonb_exists", values, term)
+            if not term.isdecimal():
+                name = Func("strpos", Func("lower", V("name")), Func("lower", term)) > 0
+                extra = clauses.Clauses(
+                    clauses.Select(["id"]),
+                    clauses.From("api_private.area_search_terms"),
+                    clauses.Where(name),
+                )
+                self._area_filter |= name | (V("id") == Func("ANY", extra))
+        if "area_id" in params:
+            parts = params["area_id"].split(",")
+            if (self.id == "api.area_associations" and len(parts) != 1) or any(
+                not re.fullmatch("[0-9]{1,19}", v) or not 0 < int(v) < 2**63
+                for v in parts
+            ):
+                raise HTTPException(
+                    422, "Use numeric area IDs. Lists work on api.curated_slicks only."
+                )
+            ids = sorted(set(map(int, parts)))
+            async with request.app.state.pool.acquire() as conn:
+                available = await conn.fetchval(
+                    "SELECT count(*) FROM api.area_catalog WHERE id = ANY($1)", ids
+                )
+            if available != len(ids):
+                raise HTTPException(
+                    422, "Area unavailable. Choose a current ID from api.area_catalog."
+                )
+            if curated:
+                matches = clauses.Clauses(
+                    # Sort distinct IDs before the expensive curation joins.
+                    clauses.Select(Func("DISTINCT", V("slick_id"))),
+                    clauses.From("api_private.area_matches"),
+                    clauses.Where(V("area_id") == Func("ANY", ids)),
+                    clauses.OrderBy("slick_id"),
+                )
+                self._area_filter = V("id") == Func("ANY", matches)
+
+    async def features(self, request: Request, *, limit=None, offset=None, **kwargs):
+        params = request.query_params
+        if "itemId" in request.path_params:
+            # The public pair ID is text. Use its indexed numeric keys for reads.
+            if self.id == "api.area_associations":
+                ids = request.path_params["itemId"].split(":")
+                if len(ids) != 2 or any(
+                    not re.fullmatch("[0-9]{1,19}", v) or int(v) >= 2**63 for v in ids
+                ):
+                    raise HTTPException(404, "Unknown area association.")
+                return await super().features(
+                    request,
+                    properties_filter=[("slick_id", ids[0]), ("area_id", ids[1])],
+                    **kwargs,
+                )
+            return await super().features(request, **kwargs)
+        if self.id == "api.area_associations" and not kwargs["sortby"]:
+            kwargs["sortby"] = "slick_id,area_id"
+        await self._prepare_filters(request)
+        tolerance = kwargs["simplify"]
+        if tolerance is not None and (not math.isfinite(tolerance) or tolerance < 0):
+            raise HTTPException(
+                422, "Use a nonnegative, finite simplify tolerance in degrees."
+            )
+        if (fields := kwargs["properties"]) and fields != [""]:
+            for field in fields:
+                if not self.get_column(field):
+                    raise HTTPException(422, f"Unknown property {field} for {self.id}.")
+        count = params.get("count", "none")
+        if not 1 <= limit <= features_settings.max_features_per_query:
+            raise HTTPException(422, "Use a positive page size within the limit.")
+        if count not in ("none", "exact"):
+            raise HTTPException(422, "Use count=none or count=exact.")
+        if count == "exact":
+            if "cursor" in params:
+                raise HTTPException(422, "Remove cursor to count the entire selection.")
+            page = await super().features(request, limit=limit, offset=offset, **kwargs)
+            if page["next"]:
+                request.state.next_page = request.url.include_query_params(
+                    offset=page["next"]
+                )
+        else:
+            page = await self._page(request, limit, offset, kwargs)
+        # TiPG 1.0 reads the first CSV row after sending headers. Stop before
+        # streaming when there is no row to supply column names.
+        if (
+            not page["items"]
+            and ItemsOutputType(request, params.get("f")) == MediaType.csv
+        ):
+            raise HTTPException(204)
+        return page
+
+    async def _page(self, request, limit, offset, kwargs):
+        params = request.query_params
+        geom = kwargs["geom"]
+        if geom and geom.lower() != "none" and not self.get_geometry_column(geom):
+            raise InvalidGeometryColumnName(f"Invalid Geometry Column: {geom}.")
+        key = self.id_column
+        bits = (
+            {"smallint": 16, "integer": 32, "bigint": 64}.get(key.type) if key else None
+        )
+        use_cursor = bits and (kwargs["sortby"] or "id").strip() in ("id", "+id")
+        if "cursor" in params:
+            if not use_cursor:
+                raise HTTPException(422, "Cursor requires ascending numeric ID order.")
+            value = params["cursor"]
+            if (
+                not re.fullmatch("[0-9]{1,19}", value)
+                or int(value).bit_length() >= bits
+            ):
+                raise HTTPException(422, "Use the numeric cursor from the next link.")
+            after = ast.GreaterThan(ast.Attribute(key.name), int(value))
+            predicate = kwargs["cql_filter"]
+            kwargs["cql_filter"] = (
+                ast.And(predicate, after) if predicate is not None else after
+            )
+
+        offset = offset or 0
+        full_page = self.id == "api.curated_slicks" and kwargs["properties"] is None
+        if full_page and use_cursor and offset >= limit:
+            self._id_window = (limit + 1, offset)
+        skip = 0 if self._id_window else offset
+        async with request.app.state.pool.acquire() as conn:
+            stream = self._features_query(conn, limit=limit + 1, offset=skip, **kwargs)
+            rows = [row async for row in stream]
+        # TiPG's GeoJSON links use offsets relative to the current filter (including
+        # any cursor). The HTTP Link advances the cursor directly, even for CSV.
+        next_offset = None
+        if len(rows) > limit:
+            rows.pop()
+            next_offset = offset + limit
+            url = request.url.remove_query_params("offset")
+            token = (
+                {"cursor": rows[-1]["id"]} if use_cursor else {"offset": next_offset}
+            )
+            request.state.next_page = url.include_query_params(**token)
+        prev = max(offset - limit, 0) if offset else None
+        return dict(items=rows, matched=None, next=next_offset, prev=prev)
+
+
+async def _collection(request: Request, collection=Depends(CollectionParams)):
+    if collection.dbschema == "api" and request.scope["route"].name in (
+        "item",
+        "items",
+    ):
+        # Keep page state off the shared catalog entry.
+        return _PagedCollection.model_construct(**vars(collection))
+    return collection
+
+
 # Register endpoints.
-endpoints = Endpoints(title=settings.name, templates=templates)
-app.include_router(endpoints.router)
+endpoints = Endpoints(
+    title=settings.name, templates=templates, collection_dependency=_collection
+)
+app.include_router(endpoints.router, dependencies=[Depends(_collection_access)])
 app.include_router(agent_docs_router)
 app.add_middleware(AgentDiscoveryMiddleware)
 
@@ -163,7 +599,7 @@ async def _initialize_db(app: FastAPI):
         app,
         settings=postgres_settings,
         schemas=db_settings.schemas,
-        setup=check_test_route if os.getenv("TEST_DB_ROUTE") else None,
+        setup=_setup_connection,
     )
     await register_collection_catalog(app, db_settings=db_settings)
 

@@ -18,6 +18,7 @@ from scripts.branch_db import cutover, deploy, restore, snapshot
 from stack.branch_database import LIVE, NEXT
 
 BASE = "9c73b5c1d2e4"  # Last revision before mandatory column labels.
+V2 = "f71ac44ea21c"
 BRANCH = "ceru_test_123_1"
 TILER = "https://test123.execute-api.eu-central-1.amazonaws.com"
 STAGING_TILER = "https://stage123.execute-api.eu-central-1.amazonaws.com"
@@ -124,9 +125,13 @@ def history(database, postgresql, tmp_path, monkeypatch, request):
     if not postgresql.execute(
         "SELECT FROM pg_roles WHERE rolname='cerulean_snapshot_reader'"
     ).fetchall():
-        postgresql.execute(
-            "CREATE ROLE cerulean_snapshot_reader LOGIN; CREATE ROLE cerulean_test_branch LOGIN"
-        )
+        postgresql.execute("""
+            CREATE ROLE cerulean_snapshot_reader LOGIN;
+            CREATE ROLE cerulean_test_branch LOGIN;
+            CREATE ROLE "cerulean-cloud-test-database" LOGIN;
+        """)
+    if getattr(request, "param", None) == "v2":
+        command.upgrade(Config("alembic.ini"), V2)
     if getattr(request, "param", None) == "prod":
         postgresql.execute("""
             DROP TABLE source_natural;
@@ -214,7 +219,7 @@ def published_sample(postgresql, history, tmp_path, monkeypatch):
     with snapshot.scratch_database() as scratch:
         with psycopg.connect(**scratch) as db:
             assert db.execute("SHOW listen_addresses").fetchone() == ("",)
-        with pytest.raises(ValueError, match="Review public DDL"):
+        with pytest.raises(ValueError, match="Review application DDL"):
             snapshot.build(reader, scratch, schema, "wrong")
         counts = snapshot.build(reader, scratch, schema, approved)
         with psycopg.connect(**scratch) as db:
@@ -298,6 +303,96 @@ def test_isolation(database, postgresql, published_sample):
             == next_id
         )
     admin.execute(f'DROP DATABASE "{NEXT}"')
+
+
+@pytest.mark.parametrize("history", ["v2"], indirect=True)
+def test_snapshot_reviews_api_ddl(postgresql, history):
+    reader, schema, _ = history
+    for namespace in ("api", "api_private"):
+        before = {
+            skip: snapshot.ddl_digest(schema, skip_indexes=skip)
+            for skip in (False, True)
+        }
+        postgresql.execute(f"CREATE VIEW {namespace}.unreviewed AS SELECT 1 AS id")
+        snapshot.dump(reader, schema, "--schema-only")
+        for skip, digest in before.items():
+            assert snapshot.ddl_digest(schema, skip_indexes=skip) != digest
+
+
+@pytest.mark.parametrize("history", ["legacy", "v2"], indirect=True)
+def test_disposable_schema_permissions(
+    database, postgresql, published_sample, monkeypatch
+):
+    archive, counts, _ = published_sample
+    if counts["revision"] == V2:
+        assert postgresql.execute(
+            "SELECT 1 FROM api_private.detection_version"
+        ).fetchone()
+    # Exercise the actual branch revisions instead of the fixture's synthetic migration.
+    monkeypatch.chdir(Path(__file__).resolve().parents[2])
+    deploy.isolate(postgresql, database, "123_1", "x" * 32, archive)
+    # Check permissions on the promoted database, under the stable DBeaver name.
+    cutover.rename(postgresql, NEXT, LIVE)
+    postgresql.execute(f'ALTER DATABASE "{LIVE}" ALLOW_CONNECTIONS true')
+    branch = dict(database, dbname=LIVE, user=deploy.BRANCH_ROLE, password="x" * 32)
+    with psycopg.connect(**branch) as db:
+        assert (
+            snapshot.revision(db.cursor())
+            == ScriptDirectory("alembic").get_current_head()
+        )
+        db.execute("SELECT * FROM api.source_associations LIMIT 1")
+        db.execute("SELECT * FROM api.scene_inventory LIMIT 1")
+        assert db.execute("SELECT count(*) FROM api.area_catalog").fetchone() == (3,)
+        db.execute("SELECT * FROM api_private.area_search_terms LIMIT 1")
+        # Restoring a migrated database must preserve its DDL, but start a
+        # fresh revision history after the sanitized rows have been loaded.
+        assert not db.execute("SELECT 1 FROM api_private.detection_version").fetchone()
+        db.execute("UPDATE public.slick SET active=true WHERE id=1")
+        assert db.execute(
+            "SELECT revision FROM api.raw_detections WHERE id=1"
+        ).fetchone() == (1,)
+        assert not db.execute(
+            "SELECT has_database_privilege(current_database(), 'CREATE')"
+        ).fetchone()[0]
+    # The fixture provisions as a superuser. Reproduce the actual TEST owner's access.
+    postgresql.execute(f'ALTER DATABASE "{LIVE}" OWNER TO "{deploy.TEST_ADMIN}"')
+    with psycopg.connect(**dict(database, dbname=LIVE, user=deploy.TEST_ADMIN)) as db:
+        db.execute("SELECT * FROM api.source_associations LIMIT 1")
+        db.execute("SELECT * FROM api_private.candidates LIMIT 1")
+        db.execute("SELECT * FROM api_private.detection_version LIMIT 1")
+        db.execute("SELECT * FROM public.slick LIMIT 1")
+        assert db.execute("""
+            SELECT has_sequence_privilege(pg_get_serial_sequence('public.users', 'id'), 'SELECT'),
+                   has_sequence_privilege(pg_get_serial_sequence('public.users', 'id'), 'USAGE, UPDATE'),
+                   has_table_privilege('public.slick', 'INSERT, UPDATE, DELETE, TRUNCATE'),
+                   has_table_privilege('api_private.detection_version', 'INSERT, UPDATE, DELETE, TRUNCATE'),
+                   has_schema_privilege('api', 'CREATE'),
+                   has_function_privilege('api_private.touch_detection()', 'EXECUTE')
+        """).fetchone() == (True, False, False, False, False, False)
+    postgresql.execute(f'DROP DATABASE "{LIVE}"')
+
+    # The candidate may outlive a failed restore or migration if cleanup is delayed.
+    def can_create():
+        return postgresql.execute(
+            "SELECT has_database_privilege(%s, %s, 'CREATE')",
+            (deploy.BRANCH_ROLE, NEXT),
+        ).fetchone()[0]
+
+    def fail(*args, **kwargs):
+        assert can_create()
+        raise RuntimeError("provisioning failed")
+
+    for stage in ("restore", "migration"):
+        with monkeypatch.context() as patch:
+            patch.setattr(cutover, "discard_candidate", Mock())
+            if stage == "restore":
+                patch.setattr(snapshot, "restore", fail)
+            else:
+                patch.setattr(deploy, "subprocess", Mock(run=fail))
+            with pytest.raises(RuntimeError, match="provisioning failed"):
+                deploy.isolate(postgresql, database, "123_1", "x" * 32, archive)
+            assert not can_create()
+        cutover.discard_candidate(postgresql)
 
 
 @pytest.mark.parametrize("history", ["prod"], indirect=True)
@@ -682,6 +777,7 @@ def test_restore_refuses_before_connecting(console, monkeypatch, fault):
     "history, failure",
     [
         ("fresh", None),
+        ("v2", None),
         ("prod", None),
         ("prod", "rollback"),
         ("fresh", "resume"),
@@ -739,7 +835,7 @@ def test_console_restore(
         )
         snapshot.restore(source, archive)
 
-        # Use the same public-schema review process as the workflow.
+        # Use the same schema review process as the workflow.
         def approve_schema(db):
             schema = tmp_path / "approved.dump"
             snapshot.dump(db, schema, "--schema-only")
@@ -835,7 +931,9 @@ def test_console_restore(
                 approve_schema(copy)
                 with psycopg.connect(**copy) as conn:
                     conn.execute("ALTER TABLE slick ADD COLUMN unexpected_text text")
-                with pytest.raises(restore.Blocked, match="Unexpected public schema"):
+                with pytest.raises(
+                    restore.Blocked, match="Unexpected application schema"
+                ):
                     restore.main("refresh")
                 with psycopg.connect(**copy) as conn:
                     conn.execute("ALTER TABLE slick DROP COLUMN unexpected_text")

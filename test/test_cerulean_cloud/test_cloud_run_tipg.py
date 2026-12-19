@@ -1,10 +1,13 @@
 """Public and staff TiPG collections must be explicitly allowlisted."""
 
+import asyncio
 import importlib
 import json
+from html import unescape
 from pathlib import Path
 
 import httpx
+import psycopg
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -91,3 +94,786 @@ async def test_staff_catalog_with_shared_database_login(postgresql, monkeypatch)
         for table in ("users", "accounts", "sessions", "subscription", "aoi_user"):
             response = await client.get(f"/collections/public.{table}/items")
             assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_curated_collections(postgresql, monkeypatch):
+    """Exercise the real migration and both API generations on one pooled connection."""
+    info = postgresql.info
+    url = f"postgresql://{info.user}@{info.host}:{info.port}/{info.dbname}"
+    monkeypatch.setenv("DB_URL", url)
+    monkeypatch.setattr(
+        httpx,
+        "get",
+        lambda url: httpx.Response(
+            200, json={"type": "FeatureCollection", "features": []}
+        ),
+    )
+    config = Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))
+    command.upgrade(config, "9c73b5c1d2e4")
+    with postgresql.cursor() as cur:
+        cur.execute("""
+            INSERT INTO trigger (trigger_logs, trigger_type) VALUES ('', 'test');
+            INSERT INTO sentinel1_grd (id, scene_id, start_time, end_time, url, geometry)
+            SELECT n, 'SCENE-' || n, '2025-05-01', '2025-05-02', 'private',
+                   ST_MakeEnvelope(0,0,2,2,4326) FROM generate_series(1,5) n;
+            UPDATE sentinel1_grd SET geometry =
+                'POLYGON((179 61,-179 61,-179 62,179 62,179 61))' WHERE id=5;
+            INSERT INTO orchestrator_run (inference_start_time, inference_end_time,
+                trigger, model, inference_run_logs, geometry, asa_vessel_time, sentinel1_grd, success)
+            SELECT now(), now(), (SELECT min(id) FROM trigger), min(id), '',
+                   ST_MakeEnvelope(0,0,2,2,4326), '2025-05-05', 1, true FROM model;
+            INSERT INTO slick (id, slick_timestamp, geometry, active, orchestrator_run,
+                               inference_idx, cls, geometric_slick_potential)
+            SELECT n, '2025-05-01', ST_Multi(geometry::geometry), n <> 6, r.id, 1, c.id,
+                   CASE WHEN n=5 THEN 0.8 ELSE 0.9 END
+            FROM generate_series(1,7) n JOIN cls c
+              ON c.short_name = CASE WHEN n IN (1,4) THEN 'LAND' ELSE 'VESSEL' END
+            CROSS JOIN orchestrator_run r;
+            INSERT INTO orchestrator_run (id, inference_start_time, inference_end_time,
+                trigger, model, inference_run_logs, geometry, sentinel1_grd, success)
+            SELECT v.id, '2025-05-06', '2025-05-07', r.trigger, r.model, 'private',
+                   r.geometry, v.scene, v.success FROM orchestrator_run r
+            CROSS JOIN (VALUES (11,2,false), (12,2,true), (13,3,true),
+                               (14,3,false), (15,4,NULL)) v(id,scene,success);
+            UPDATE slick SET precursor_slicks = ARRAY[6] WHERE id=1;
+            UPDATE slick SET geometry = ST_Multi(ST_MakeEnvelope(5,5,6,6,4326)) WHERE id=3;
+            UPDATE orchestrator_run SET asa_infra_time = '1970-01-01' WHERE id=12;
+            INSERT INTO users (email) VALUES ('review@example.org');
+            INSERT INTO hitl_slick (id, slick, "user", cls, update_time)
+            SELECT h.id, h.slick, u.id, c.id, '2025-05-03'
+            FROM (VALUES (1,1,'SEA_ICE'), (2,1,'VESSEL'), (3,7,'ARTEFACT')) h(id,slick,code)
+            JOIN cls c ON c.short_name=h.code JOIN users u ON u.email='review@example.org';
+            INSERT INTO tag(short_name,long_name,public,source_profile)
+            VALUES ('exc','Exclude',true,false) ON CONFLICT DO NOTHING;
+            INSERT INTO source (id, type, ext_id)
+            SELECT v.id, t.id, v.ext_id FROM (VALUES (1,'VESSEL','001234567'),
+                (2,'INFRA','p1'), (3,'DARK','D85'), (4,'VESSEL','rejected'),
+                (5,'VESSEL','zero')) v(id,code,ext_id) JOIN source_type t ON t.short_name=v.code;
+            INSERT INTO source_infra (source_id, geometry) VALUES (2, 'POINT(0 0)');
+            INSERT INTO slick_to_source (id,slick,source,active,collated_score,
+                                         hitl_verification,geometry,geojson_fc,create_time)
+            SELECT v.*, 'POINT(0 0)', '{}', '2025-05-05'
+            FROM (VALUES (11,1,1,true,0.4,NULL), (12,1,2,true,-1,true),
+                         (13,1,3,true,0.3,NULL), (14,1,4,true,1,false),
+                         (15,1,5,true,0,NULL), (16,2,1,true,0,NULL),
+                         (17,3,1,false,1,NULL), (18,3,4,true,1,false),
+                         (19,6,1,true,1,true)) v;
+        """)
+    postgresql.commit()
+    command.upgrade(config, "bc45a70eb891")
+    postgresql.execute("""
+        CREATE VIEW api.check_access AS SELECT current_user::text AS id,
+            current_setting('transaction_read_only') AS read_only,
+            current_setting('statement_timeout') AS timeout;
+        INSERT INTO aoi (id, type, name, geometry)
+        SELECT n, t.id, label, ST_Multi(ST_MakeEnvelope(0,0,6,6,4326))
+        FROM (VALUES (101,'EEZ','French EEZ'), (102,'IHO','Mediterranean Sea'),
+                     (103,'MPA','French reserve'), (104,'USER','Private'),
+                     (105,'EEZ','Owned'), (106,'EEZ','Shared zone 205677')) v(n,code,label)
+        JOIN aoi_type t ON t.short_name=code;
+        INSERT INTO aoi_eez (aoi_id,mrgid,sovereigns) VALUES
+            (101,5677,ARRAY['France']), (105,12,ARRAY['France']),
+            (106,14,ARRAY['Monaco','France']);
+        INSERT INTO aoi_iho (aoi_id,mrgid) VALUES (102,5677);
+        INSERT INTO aoi_mpa (aoi_id,wdpaid) VALUES (103,765);
+        INSERT INTO slick_to_aoi (slick,aoi) VALUES
+            (1,101),(1,102),(1,104),(1,105),(3,102),(6,101);
+    """)
+    postgresql.commit()
+    command.upgrade(config, "f71ac44ea21c")
+    await check_exclusion_locks(postgresql, url)
+    postgresql.execute("INSERT INTO aoi_user (aoi_id) VALUES (105)")
+    postgresql.commit()
+    monkeypatch.setenv("DATABASE_URL", url)
+    monkeypatch.setenv("DB_MAX_CONN_SIZE", "1")
+    monkeypatch.setenv("TIPG_DB_SCHEMAS", '["public","api"]')
+    monkeypatch.setenv("TIPG_DB_ONLY_SPATIAL_TABLES", "false")
+    monkeypatch.setenv("TIPG_DB_SPATIAL_EXTENT", "false")
+    monkeypatch.setenv("TIPG_DB_DATETIME_EXTENT", "false")
+    monkeypatch.setenv("TIPG_SORT_COLUMNS", "false")
+    items = {
+        "area_catalog": 101,
+        "area_type_catalog": "EEZ",
+        "area_associations": "1:101",
+        "curated_slicks": 1,
+        "raw_detections": 6,
+        "scene_inventory": 2,
+        "source_associations": 11,
+        "source_catalog": "p1",
+        "classification_catalog": "VESSEL",
+        "source_type_catalog": "VESSEL",
+    }
+    monkeypatch.setenv(
+        "TIPG_TABLE_CONFIG",
+        json.dumps(
+            {
+                "api_scene_inventory": {
+                    "pk": "id",
+                    "geomcol": "geometry",
+                    "datetimecol": "start_time",
+                },
+                "api_raw_detections": {
+                    "pk": "id",
+                    "geomcol": "geometry",
+                    "datetimecol": "slick_timestamp",
+                },
+            }
+        ),
+    )
+    tables = [f"api.{k}" for k in items] + ["api.check_access", "public.cls"]
+    monkeypatch.setenv("TIPG_DB_TABLES", json.dumps(tables))
+    from cerulean_cloud.cloud_run_tipg import handler
+
+    handler = importlib.reload(handler)
+    async with (
+        handler.lifespan(handler.app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=handler.app),
+            base_url="http://test/collections/",
+        ) as client,
+    ):
+        result = await client.get("api.check_access/items")
+        assert result.json()["features"][0]["properties"] == {
+            "id": info.user,
+            "read_only": "on",
+            "timeout": "10s",
+        }
+        # The same connection must be ready for v1 after the v2 request.
+        async with handler.app.state.pool.acquire() as conn:
+            assert await conn.fetchval("SHOW transaction_read_only") == "off"
+            assert await conn.fetchval("SHOW statement_timeout") == "0"
+        assert (await client.get("public.slick/items")).status_code == 404
+        expected = json.loads(
+            (
+                Path(__file__).resolve().parents[2]
+                / "docs/agent-skills/cerulean-investigation-maintenance/expected_contract.json"
+            ).read_text()
+        )
+        for name, key in items.items():
+            queryables = await client.get(f"api.{name}/queryables")
+            assert (
+                sorted(queryables.json()["properties"])
+                == expected["queryables"][f"api.{name}"]
+            )
+            result = await client.get(f"api.{name}/items/{key}")
+            assert result.json()["id"] == key
+        await check_areas(client)
+        await check_curated_sources(client)
+        # A different backing ID and release must preserve saved public queries.
+        postgresql.execute("""
+            INSERT INTO aoi (id,type,name,geometry) SELECT 201,type,name,geometry FROM aoi WHERE id=101;
+            UPDATE aoi_eez SET aoi_id=201 WHERE aoi_id=101;
+            UPDATE slick_to_aoi SET aoi=201 WHERE aoi=101;
+            UPDATE api_private.area_identity SET legacy_id=201 WHERE id=101;
+            UPDATE api_private.area_publication SET area_version='2' WHERE area_type='EEZ';
+        """)
+        postgresql.commit()
+        await check_areas(client, version="2")
+        postgresql.execute(
+            "DELETE FROM api_private.area_publication WHERE area_type='EEZ'"
+        )
+        postgresql.commit()
+        assert (await client.get("api.area_catalog/items/101")).status_code == 404
+        assert not (await client.get("api.area_catalog/items?q=france")).json()[
+            "features"
+        ]
+        assert (
+            await client.get("api.area_associations/items/1:101")
+        ).status_code == 404
+        assert (
+            await client.get("api.curated_slicks/items?area_id=101")
+        ).status_code == 422
+        await check_pagination(client, handler, monkeypatch)
+        await check_query_errors(client, handler, monkeypatch)
+        result = await client.get("api.curated_slicks/items?bbox=0,0,6,6")
+        slicks = result.json()["features"]
+        assert [row["id"] for row in slicks] == [1, 3]
+        props = slicks[0]["properties"]
+        assert props["slick_timestamp"].endswith(("+00:00", "Z"))
+        assert props["reviewed_at"].endswith(("+00:00", "Z"))
+        detail = await client.get("api.source_associations/items/11")
+        assert detail.json()["properties"]["association_created_at"].endswith(
+            ("+00:00", "Z")
+        )
+        assert props["classification"] == "VESSEL"
+        assert props["max_source_score"] == 0.4
+        assert props["source_ids"] == {"VESSEL": ["001234567"], "INFRA": ["p1"]}
+        assert (props["source_count"], props["verified_source_count"]) == (2, 1)
+        assert (
+            props["vessel_analyzed_at"] and props["infrastructure_analyzed_at"] is None
+        )
+        assert slicks[1]["properties"]["source_ids"] == {}
+        for predicate, expected_id in [
+            ("classification IS NULL", 3),
+            ("classification IS NOT NULL AND id > 0", 1),
+        ]:
+            result = await client.get(
+                "api.curated_slicks/items", params={"filter": predicate}
+            )
+            assert [f["id"] for f in result.json()["features"]] == [expected_id]
+        window = "2025-05-01T00:00:00Z/2025-05-02T00:00:00Z"
+        result = await client.get(
+            "api.raw_detections/items",
+            params={"datetime": window, "bbox": "0,0,6,6", "sortby": "id"},
+        )
+        raw = [f["properties"] for f in result.json()["features"]]
+        assert [p["exclusion_reason"] for p in raw] == [
+            None,
+            "nonpositive_score",
+            None,
+            "not_oil",
+            "low_or_missing_confidence",
+            "inactive",
+            "not_oil",
+        ]
+        assert [p["id"] for p in raw if p["is_curated"]] == [1, 3]
+        assert raw[0]["automatic_classification"] == "LAND"
+        assert raw[0]["classification"] == "VESSEL"
+        assert raw[0]["precursor_ids"] == [6]
+        assert raw[0]["source_ids"] == props["source_ids"]
+        assert raw[5]["source_ids"] is None and raw[5]["source_count"] is None
+        assert raw[5]["revision"] == 0 and raw[5]["updated_at"] is None
+        assert not raw[5]["active"]
+        result = await client.get("api.raw_detections/items?is_curated=true")
+        assert {f["id"] for f in result.json()["features"]} == {1, 3}
+        result = await client.get(
+            "api.raw_detections/items?active=true&is_curated=false"
+        )
+        assert {f["id"] for f in result.json()["features"]} == {2, 4, 5, 7}
+        result = await client.get(
+            "api.scene_inventory/items",
+            params={"datetime": window, "sortby": "id"},
+        )
+        scenes = [f["properties"] for f in result.json()["features"]]
+        assert [s["processing_status"] for s in scenes] == [
+            "succeeded",
+            "succeeded",
+            "failed",
+            "unknown",
+            "no_run",
+        ]
+        assert [s["detection_count"] for s in scenes] == [7, 0, None, None, None]
+        assert scenes[0]["analysis_status"] == "partial"
+        assert scenes[1]["run_id"] == 12
+        assert scenes[3]["processed_at"] is None
+        for box, count in [
+            ("-1,61,1,62", 0),
+            ("179.2,61,179.8,62", 1),
+            ("-179.8,61,-179.2,62", 1),
+        ]:
+            response = await client.get(
+                "api.scene_inventory/items", params={"bbox": box, "count": "exact"}
+            )
+            assert response.json()["numberMatched"] == count, box
+        assert scenes[0]["start_time"].endswith(("+00:00", "Z"))
+        assert scenes[1]["infrastructure_analyzed_at"] is None
+        assert scenes[1]["analysis_status"] == "unrecorded"
+        columns = (await client.get("api.raw_detections/queryables")).json()[
+            "properties"
+        ]
+        assert columns["precursor_ids"]["type"] == "array"
+        scoped = "api.curated_slicks/items?bbox=0,0,1,1&properties=id"
+        result = await client.get(scoped + "&bbox-only=true&count=exact")
+        assert result.json()["numberMatched"] == 1
+        assert (await client.get(scoped + "&geom-column=none")).status_code == 422
+        result = await client.get(
+            "api.scene_inventory/items?processing_status=succeeded&detection_count=0"
+        )
+        assert [f["id"] for f in result.json()["features"]] == [2]
+        assert (
+            await client.get("api_private.detection_version/items")
+        ).status_code == 404
+        path = "api.source_associations/items"
+        result = await client.get(
+            path, params={"datetime": "2025-05-01T00:00:00Z/2025-05-02T00:00:00Z"}
+        )
+        assert [f["id"] for f in result.json()["features"]] == [11, 12]
+        result = await client.get(path + "?source_type=VESSEL&source_ext_id=001234567")
+        assert result.json()["numberReturned"] == 1
+        legacy = await client.get(path + "?mmsi_or_structure_id=001234567")
+        assert legacy.status_code == 422 and "source_ext_id" in legacy.json()["detail"]
+        assert (await client.get("api_private.candidates/items")).status_code == 404
+        assert (await client.get("public.cls/items")).status_code == 200
+        # Exercise the maintenance script against this small, non-Sicilian
+        # fixture without sending requests outside the in-process TiPG app.
+        monkeypatch.syspath_prepend(
+            Path(__file__).resolve().parents[2]
+            / "docs/agent-skills/cerulean-investigation-maintenance"
+        )
+        import check_contract
+
+        loop = asyncio.get_running_loop()
+
+        def local_get(api, path="", **params):
+            assert api == check_contract.ENVIRONMENTS["test"] + "/collections"
+            if path.endswith("/items") and "offset" in params:
+                params["limit"] = 1  # Force actual pagination on the tiny sample.
+            response = asyncio.run_coroutine_threadsafe(
+                client.get("http://test/collections" + path, params=params), loop
+            ).result(timeout=15)
+            response.raise_for_status()
+            return response.json()
+
+        monkeypatch.setattr(check_contract, "get", local_get)
+        monkeypatch.setitem(check_contract.EXPECTED, "collections", sorted(tables))
+        await asyncio.to_thread(check_contract.main, "test")
+        postgresql.execute("UPDATE slick SET active=false WHERE id=1")
+        postgresql.commit()
+        result = await client.get("api.curated_slicks/items?ids=1")
+        assert result.headers["cache-control"] == "no-cache"
+        assert result.json()["numberReturned"] == 0
+        result = await client.get("api.raw_detections/items/1")
+        assert result.headers["cache-control"] == "no-cache"
+        hidden = result.json()["properties"]
+        assert hidden["exclusion_reason"] == "inactive" and hidden["source_ids"] is None
+        assert hidden["updated_at"] and hidden["revision"] == 1
+        assert (await client.get(path + "?slick_id=1")).json()["numberReturned"] == 0
+        assert (await client.get("api.source_catalog/items")).json()[
+            "numberReturned"
+        ] == 0
+        await check_refresh(client, postgresql)
+    postgresql.execute("""
+        UPDATE slick_to_source SET active=false WHERE id=16;
+        UPDATE hitl_slick SET slick=2 WHERE id=3;
+        DELETE FROM hitl_slick WHERE id=3;
+    """)
+    assert postgresql.execute("""
+        SELECT id, revision, is_curated FROM api.raw_detections WHERE id IN (2,7) ORDER BY id
+    """).fetchall() == [(2, 3, True), (7, 1, True)]
+    # Fresh writes and related changes are tracked without rewriting historical rows.
+    postgresql.execute("""
+        INSERT INTO slick (id, slick_timestamp, geometry, active, orchestrator_run, inference_idx, cls)
+        SELECT 8, slick_timestamp, geometry, true, 12, inference_idx, cls FROM slick WHERE id=3;
+        INSERT INTO slick_to_source (id,slick,source,active,collated_score,geometry,geojson_fc)
+        VALUES (20,8,1,true,0.3,'POINT(0 0)','{}');
+        UPDATE source SET ext_id='001234568' WHERE id=1;
+        UPDATE sentinel1_grd SET scene_id='renamed' WHERE id=2;
+        UPDATE orchestrator_run SET asa_vessel_time=now(), asa_infra_time=now() WHERE id=12;
+    """)
+    assert postgresql.execute("""
+        SELECT revision, scene_id, source_ids FROM api.raw_detections WHERE id=8
+    """).fetchone() == (5, "renamed", {"VESSEL": ["001234568"]})
+    assert postgresql.execute("""
+        SELECT analysis_status, detection_count FROM api.scene_inventory WHERE id=2
+    """).fetchone() == ("complete", 1)
+    postgresql.rollback()
+    await check_first_match_commit(postgresql)
+    postgresql.execute("DROP VIEW api.check_access")
+    postgresql.commit()
+    command.downgrade(config, "bc45a70eb891")
+    assert postgresql.execute("SELECT id FROM api.curated_slicks").fetchall() == [(3,)]
+    postgresql.commit()
+    command.downgrade(config, "9c73b5c1d2e4")
+    assert postgresql.execute(
+        "SELECT to_regnamespace('api'), to_regnamespace('api_private')"
+    ).fetchone() == (None, None)
+
+
+_EXCLUDE_SOURCE = """
+    INSERT INTO source_to_tag(source_ext_id,source_type,tag)
+    SELECT s.ext_id,s.type,t.id FROM source s,tag t WHERE s.id=2 AND t.short_name='exc'
+"""
+_UPSERT_MATCH = """
+    INSERT INTO slick_to_source (id,slick,source,active,collated_score,geometry,geojson_fc)
+    VALUES (81,2,2,true,0,'POINT(0 0)','{}')
+    ON CONFLICT (slick,source) DO UPDATE SET active=true, rank=1
+"""
+
+
+async def check_exclusion_locks(editor, url):
+    from cerulean_cloud.database_client import DatabaseClient, get_engine
+
+    # ASA locks the parent before reranking. An edit to source 2 must wait
+    # there, before it locks match 12 or touches the shared version row.
+    with editor.transaction(force_rollback=True):
+        editor.execute("SET LOCAL lock_timeout='200ms'")
+        engine = get_engine(url.replace("postgresql:", "postgresql+asyncpg:"))
+        try:
+            async with DatabaseClient(engine) as asa, asa.session.begin():
+                await asa.lock_slick(1)
+                with (
+                    pytest.raises(psycopg.errors.LockNotAvailable),
+                    editor.transaction(),
+                ):
+                    editor.execute(_EXCLUDE_SOURCE)
+                # The first review must be free to check the version's FK
+                # before ASA requests the same version row.
+                editor.execute("UPDATE hitl_slick SET confidence=confidence WHERE id=2")
+        finally:
+            await engine.dispose()
+        editor.execute(_EXCLUDE_SOURCE)
+        assert editor.execute(
+            "SELECT active FROM slick_to_source WHERE id=12"
+        ).fetchone() == (False,)
+        # Slick 2 has no association to this source yet. Its first insert
+        # must wait for the tag even though there was no match to lock.
+        with psycopg.connect(editor.info.dsn) as writer:
+            writer.execute("SET LOCAL lock_timeout='200ms'")
+            with pytest.raises(psycopg.errors.LockNotAvailable), writer.transaction():
+                writer.execute(_UPSERT_MATCH)
+
+
+async def check_first_match_commit(editor):
+    """A match committed while EXC waits must be locked before it is changed."""
+    pid = editor.info.backend_pid
+    with (
+        editor.transaction(force_rollback=True),
+        psycopg.connect(editor.info.dsn) as first,
+        psycopg.connect(editor.info.dsn) as asa,
+    ):
+        editor.execute("SET LOCAL statement_timeout='5s'")
+        first.execute(_UPSERT_MATCH)
+        asa.execute("SELECT id FROM slick WHERE id=2 FOR NO KEY UPDATE")
+        asa.execute("SET LOCAL lock_timeout='1s'")
+        edit = asyncio.create_task(asyncio.to_thread(editor.execute, _EXCLUDE_SOURCE))
+
+        async def wait_for_blocker(conn):
+            async with asyncio.timeout(2):
+                while (
+                    conn.info.backend_pid
+                    not in conn.execute(
+                        "SELECT pg_blocking_pids(%s)", (pid,)
+                    ).fetchone()[0]
+                ):
+                    assert not edit.done(), (
+                        "EXC updated a match without waiting for its writer"
+                    )
+                    await asyncio.sleep(0.01)
+
+        try:
+            await wait_for_blocker(first)
+            first.commit()
+            await wait_for_blocker(asa)
+            asa.execute(
+                _UPSERT_MATCH
+            )  # Existing pairs must not wait on the EXC source lock.
+            asa.commit()
+        finally:
+            first.rollback()
+            asa.rollback()
+            await edit
+        assert editor.execute(
+            "SELECT active FROM slick_to_source WHERE id=81"
+        ).fetchone() == (False,)
+
+
+async def check_query_errors(client, handler, monkeypatch):
+    path = "api.curated_slicks/items"
+    missing = await client.get("api.not_registered/items")
+    assert missing.status_code == 404 and missing.headers["cache-control"] == "no-store"
+    interval = await client.get(path + "?datetime=a/b/c")
+    assert interval.status_code == 422 and "start/end" in interval.json()["detail"]
+    for query in (
+        "ids=",
+        "ids=abc",
+        "bbox=0,0,1,1&geom-column=",
+        "bbox=oops,1,2,3",
+        "bbox=nan,0,1,1",
+        "bbox=1,1,0,0",
+        "geometry=oops",
+        "simplify=-1",
+        "simplify=nan",
+        "datetime=2025-05-02T00:00:00Z/2025-05-01T00:00:00Z",
+        "filter-lang=cql2-json",
+        "filter=classification%20%3D",
+        "filter=misspelled%20IS%20NULL",
+        "filter=classification%20%3D%20id",
+        "properties=id,scne_id",
+    ):
+        assert (await client.get(f"{path}?{query}")).status_code == 422, query
+    assert (await client.get(path + "?properties=")).json()["features"][0][
+        "properties"
+    ] == {}
+    assert (
+        await client.get("api.raw_detections/items?active=maybe")
+    ).status_code == 422
+    assert (
+        await client.get("api.raw_detections/items?precursor_ids=%7B6%7D")
+    ).status_code == 422
+    assert (await client.get("api.area_catalog/items?bbox=0,0,1,1")).status_code == 422
+    for suffix in ("&f=csv", "&count=exact"):
+        empty = await client.get(
+            path + "?ids=99999" + suffix, headers={"Accept": "text/csv"}
+        )
+        assert empty.status_code == 204 and not empty.content
+    html = await client.get(path + "?bbox=0,0,1,1&limit=1&f=html")
+    assert str(html.url.copy_set_param("f", "geojson")) in unescape(html.text)
+
+    async def slow_count(self, conn, **kwargs):
+        await conn.execute("SET statement_timeout='5ms'")
+        await conn.execute("SELECT pg_sleep(0.1)")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(handler.PgCollection, "_features_count_query", slow_count)
+        timeout = await client.get(path + "?count=exact")
+        assert timeout.status_code == 504 and "Narrow" in timeout.json()["detail"]
+
+
+async def check_refresh(client, db):
+    path = "api.raw_detections/items"
+    for query in (
+        "updated_since=2025-05-01",
+        "updated-since=2025-05-01",
+        "datetime_column=updated_at",
+        "Datetime-Column=updated_at&datetime=2025-05-01T00:00:00Z/..",
+        "datetime-column=updated_at",
+        "datetime-column=updated_at&datetime=2025-05-01T00:00:00/..",
+    ):
+        assert (await client.get(f"{path}?{query}")).status_code == 422
+
+    # A new match and a human label on an old image share one detection clock.
+    start = db.execute("SELECT clock_timestamp()").fetchone()[0]
+    db.execute("""
+        INSERT INTO slick_to_source (id,slick,source,active,collated_score,geometry,geojson_fc)
+        VALUES (21,3,2,true,0.4,'POINT(0 0)','{}');
+        UPDATE slick_to_source SET rank=1 WHERE id=21;
+        INSERT INTO hitl_slick (id,slick,"user",cls,update_time)
+        SELECT 4,3,"user",cls,now() FROM hitl_slick WHERE id=2;
+    """)
+    db.commit()
+    end = db.execute("SELECT clock_timestamp()").fetchone()[0]
+    params = {
+        "datetime-column": "updated_at",
+        "datetime": f"{start.isoformat()}/{end.isoformat()}",
+    }
+    stamps = set()
+    ids = {"raw_detections": 3, "curated_slicks": 3, "source_associations": 21}
+    for view, key in ids.items():
+        response = await client.get(f"api.{view}/items", params=params)
+        assert response.headers["cache-control"] == "no-cache"
+        (feature,) = response.json()["features"]
+        assert feature["id"] == key
+        props = feature["properties"]
+        assert props["classification"] == "VESSEL"
+        stamps.add(props["updated_at"])
+        if view == "raw_detections":
+            assert props["revision"] == 3 and props["source_count"] == 1
+    assert len(stamps) == 1 and None not in stamps
+
+    # A later human review removes the slick and its match from curated results.
+    db.execute(
+        "UPDATE hitl_slick SET cls=(SELECT id FROM cls WHERE short_name='LAND') WHERE id=4"
+    )
+    db.commit()
+    params["datetime"] = f"{end.isoformat()}/.."
+    (changed,) = (await client.get(path, params=params)).json()["features"]
+    assert changed["id"] == 3 and changed["properties"]["is_curated"] is False
+    matches = await client.get("api.source_associations/items?slick_id=3")
+    assert matches.headers["cache-control"] == "no-cache"
+    assert matches.json()["features"] == []
+
+    # Removing the last match still signals the parent, even with no pairs left.
+    db.execute("DELETE FROM hitl_slick WHERE id=4")
+    db.execute("DELETE FROM slick_to_source WHERE id=21")
+    db.commit()
+    (changed,) = (await client.get(path, params=params)).json()["features"]
+    assert changed["properties"]["revision"] == 6
+    assert changed["properties"]["source_count"] == 0
+
+
+async def check_curated_sources(client):
+    path = "api.curated_slicks/items"
+    vessel = "source_type=VESSEL&source_ext_id=001234567"
+    # Slick 1 touches both areas. Slick 3 touches one but its vessel pair is inactive.
+    combined = f"{path}?{vessel}&area_id=101,102&limit=1"
+    result = await client.get(combined + "&count=exact")
+    assert result.json()["numberMatched"] == 1
+    (slick,) = result.json()["features"]
+    assert slick["id"] == 1
+    assert slick["properties"]["source_ids"] == {
+        "VESSEL": ["001234567"],
+        "INFRA": ["p1"],
+    }
+    assert "next" not in (await client.get(combined)).links
+    for extra in ("offset=1", "cursor=1", "bbox=5,5,6,6", "filter=id%20%3D%203"):
+        assert (await client.get(f"{combined}&{extra}")).json()["features"] == []
+
+    # The verified infrastructure match has a negative score. Its slick still qualifies.
+    infra = await client.get(f"{path}?source_type=INFRA&source_ext_id=p1")
+    assert [f["id"] for f in infra.json()["features"]] == [1]
+    for query in (
+        f"{vessel}&area_id=106",
+        "source_type=VESSEL&source_ext_id=1234567",
+        "source_type=VESSEL&source_ext_id=p1",
+        "source_type=VESSEL&source_ext_id=rejected",
+        "source_type=VESSEL&source_ext_id=zero",
+    ):
+        assert (await client.get(f"{path}?{query}")).json()["features"] == [], query
+
+    for query in (
+        "source_type=VESSEL",
+        "source_ext_id=001234567",
+        "source_type=DARK&source_ext_id=D85",
+        "source_type=VESSEL&source_ext_id=",
+        f"{vessel}&source_type=INFRA",
+        f"{vessel}&source_ext_id=1234567",
+        f"{vessel}&area_id=105",
+    ):
+        assert (await client.get(f"{path}?{query}")).status_code == 422, query
+    assert (await client.get(f"{path}/1?{vessel}")).status_code == 422
+    assert (await client.get(f"api.raw_detections/items?{vessel}")).status_code == 422
+    assert (
+        await client.get("api.source_associations/items?source_type=VESSEL")
+    ).status_code == 200
+
+
+async def check_areas(client, version="1"):
+    async def ids(path, **params):
+        response = await client.get(f"api.{path}/items", params=params)
+        assert response.status_code == 200, response.text
+        return [f["id"] for f in response.json()["features"]]
+
+    assert await ids("area_type_catalog") == ["EEZ", "IHO", "MPA"]
+    assert await ids("area_catalog") == [101, 102, 103, 106]
+    assert await ids("area_catalog", q="fRENch") == [101, 103]
+    assert await ids("area_catalog", q=" fRaNcE ") == [101, 106]
+    assert await ids("area_catalog", q="fra", area_type="MPA") == []
+    assert await ids("area_catalog", q="monaco") == [106]
+    assert await ids("area_catalog", q="205677") == []
+    assert await ids("area_catalog", q="zone 205677") == [106]
+    assert await ids("area_catalog", q="101") == []
+    assert await ids("area_catalog", q="mediterranean", area_type="IHO") == [102]
+    assert await ids("area_catalog", q="5677") == [101, 102]
+    assert await ids("area_catalog", q="5677", area_type="EEZ") == [101]
+    assert await ids("area_catalog", q="765") == [103]
+    for term in ("567", "05677", "%", "_", "O'Brien"):
+        assert await ids("area_catalog", q=term) == []
+    area = (await client.get("api.area_catalog/items/101")).json()["properties"]
+    assert area["identifiers"] == {"MRGID": "5677"}
+    assert area["area_version"] == version
+    assert await ids("area_associations", slick_id=1) == ["1:101", "1:102"]
+    assert await ids("area_associations", limit=2) == ["1:101", "1:102"]
+    assert (await client.get("api.area_associations/items/unknown")).status_code == 404
+    assert await ids("area_associations", area_id=101) == ["1:101"]
+    match = (await client.get("api.area_associations/items/1:101")).json()["properties"]
+    assert match["area_version"] == version
+    assert (match["match_type"], match["distance_m"]) == ("intersection", 0)
+    assert await ids("curated_slicks", area_id=101) == [1]
+    assert await ids("curated_slicks", area_id=106) == []
+    assert (
+        await ids("curated_slicks", area_id=101, datetime="2025-05-02T00:00:00Z/..")
+        == []
+    )
+    assert await ids("curated_slicks", area_id="101,102", bbox="5,5,6,6") == [3]
+    path = "api.curated_slicks/items?area_id=101,102&limit=1"
+    assert (await client.get(path + "&count=exact")).json()["numberMatched"] == 2
+    page = await client.get(path)
+    assert page.headers["cache-control"] == "no-cache"
+    assert page.json()["features"][0]["id"] == 1
+    assert (await client.get(page.links["next"]["url"])).json()["features"][0][
+        "id"
+    ] == 3
+    assert (await client.get(path + "&offset=1")).json()["features"][0]["id"] == 3
+    for query in (
+        "AREA_ID=101",
+        "area-id=101",
+        "area_ids=106",
+        "scne_id=42",
+        "slick_id=1",
+        "area_id=104",
+        "area_id=101,105",
+        "area_id=x",
+        "area_id=1&area_id=2",
+        "q=x",
+        "area_type=EEZ",
+    ):
+        assert (
+            await client.get("api.curated_slicks/items?" + query)
+        ).status_code == 422
+    for query in (
+        "area_type=eez",
+        "area_type=EEZ,IHO",
+        "identifiers=x",
+        "q=",
+        "bbox=0,0,1,1",
+    ):
+        assert (await client.get("api.area_catalog/items?" + query)).status_code == 422
+
+
+async def check_pagination(client, handler, monkeypatch):
+    monkeypatch.delenv("K_SERVICE", raising=False)
+    path = "api.raw_detections/items"
+    empty = await client.get(path + "?filter-lang=cql2-json&filter=false&cursor=1")
+    assert empty.json()["features"] == [] and "next" not in empty.links
+    params = {
+        "limit": 2,
+        "bbox": "0,0,6,6",
+        "active": "true",
+        "properties": "scene_id",
+        "datetime": "2025-05-01T00:00:00Z/2025-05-02T00:00:00Z",
+        "filter": "classification IS NULL OR id = 1",
+    }
+    exact = await client.get(path, params={**params, "count": "exact", "limit": 100})
+    expected = [f["id"] for f in exact.json()["features"]]
+    assert exact.json()["numberMatched"] == len(expected) == 5
+    counted = await client.get(path, params={**params, "count": "exact"})
+    assert counted.links["next"]["url"].startswith("http://test/")
+    assert httpx.URL(counted.links["next"]["url"]).params["offset"] == "2"
+    assert (await client.get(counted.links["next"]["url"])).json()["numberMatched"] == 5
+    legacy = await client.get("public.cls/items?limit=1&extra=x")
+    assert legacy.json()["numberMatched"] > 1
+
+    with monkeypatch.context() as patch:
+        patch.setenv("K_SERVICE", "test-tipg")
+        counted = await client.get(path, params={**params, "count": "exact"})
+        assert counted.links["next"]["url"].startswith("https://test/")
+        patch.setattr(
+            handler.PgCollection,
+            "_features_count_query",
+            lambda *a, **kw: pytest.fail("unexpected exact count"),
+        )
+        first = await client.get(path, params={**params, "count": "none"})
+        assert first.links["next"]["url"].startswith("https://test/")
+        assert all(
+            link["href"].startswith("https://test/") for link in first.json()["links"]
+        )
+        assert first.json()["numberMatched"] is None
+        assert first.json()["numberReturned"] == 2
+        second = await client.get(first.links["next"]["url"])
+        assert second.url.params["cursor"] == str(expected[1])
+        assert "offset" not in second.url.params
+        last = await client.get(second.links["next"]["url"])
+        assert [
+            f["id"] for p in (first, second, last) for f in p.json()["features"]
+        ] == expected
+        assert "next" not in last.links
+        curated = (
+            "api.curated_slicks/items?limit=1&bbox=0,0,6,6&filter=source_count%20>=0"
+        )
+        head = await client.get(curated)
+        tail = await client.get(head.links["next"]["url"])
+        skipped = await client.get(curated + "&offset=1")
+        assert skipped.json()["features"] == tail.json()["features"]
+        assert [f["id"] for f in tail.json()["features"]] == [3]
+        assert "next" not in tail.links and "next" not in skipped.links
+        assert (await client.get(curated + "&offset=2")).json()["features"] == []
+        for p, following in [(first, second), (second, last)]:
+            url = next(
+                link["href"] for link in p.json()["links"] if link["rel"] == "next"
+            )
+            assert (await client.get(url)).json()["features"] == following.json()[
+                "features"
+            ]
+        for url in (path + "?sortby=-id", "api.classification_catalog/items?sortby=id"):
+            page = await client.get(url + "&limit=1")
+            assert httpx.URL(page.links["next"]["url"]).params["offset"] == "1"
+            assert (await client.get(url + "&cursor=1")).status_code == 422
+        for option in (
+            "cursor=a",
+            "cursor=-1",
+            "cursor=9223372036854775808",
+            "cursor=1&count=exact",
+            "count=estimate",
+            "active=true&active=false",
+            "limit=0",
+        ):
+            assert (await client.get(path + "?" + option)).status_code == 422
+        assert (await client.get(path + "?geom-column=bogus")).status_code == 404
+        maximum = handler.features_settings.max_features_per_query
+        assert (await client.get(path + f"?limit={maximum}")).status_code == 200
+        assert (await client.get(path + f"?limit={maximum + 1}")).status_code == 422
+        html = await client.get(path + "?limit=1&f=html")
+        assert "cursor=1" in html.text and "Math.ceil(None" not in html.text
+        csv = await client.get(path + "?limit=1&f=csv&tag=a&tag=b")
+        assert "tag=a&tag=b&cursor=1" in csv.links["next"]["url"]

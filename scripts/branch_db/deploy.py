@@ -94,17 +94,44 @@ def isolate(conn, admin, route, password, archive):
             ALTER DATABASE {0} ALLOW_CONNECTIONS true
         """).format(db_id)
         )
+        reader = sql.Identifier(TEST_ADMIN)
         with connect(**dict(admin, dbname=NEXT)) as owner:
             owner.execute(
-                "CREATE EXTENSION postgis; GRANT CREATE ON SCHEMA public TO cerulean_test_branch"
+                sql.SQL("""
+                CREATE EXTENSION postgis;
+                GRANT CREATE ON SCHEMA public TO cerulean_test_branch;
+                GRANT USAGE ON SCHEMA public TO {}
+                """).format(reader)
             )
         db = dict(admin, dbname=NEXT, user=BRANCH_ROLE, password=password)
-        restoring = time.monotonic()
-        snapshot.restore(db, archive)
-        elapsed = time.monotonic() - restoring
-        print(f"Restored {archive.stat().st_size} bytes in {elapsed:.2f}s", counts)
-        snapshot.measure(db)
-        head = upgrade(db, counts)
+        # Both pg_restore and Alembic create objects as the branch login. Set its
+        # defaults in this database first so new application schemas are covered too.
+        with connect(**db) as branch:
+            branch.execute(
+                sql.SQL("""
+                ALTER DEFAULT PRIVILEGES GRANT USAGE ON SCHEMAS TO {0};
+                ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO {0};
+                ALTER DEFAULT PRIVILEGES GRANT SELECT ON SEQUENCES TO {0}
+                """).format(reader)
+            )
+        # Either restore or Alembic creates the API schemas, depending on the
+        # snapshot revision. Limit CREATE to this unpublished candidate.
+        conn.execute(
+            sql.SQL("GRANT CREATE ON DATABASE {} TO cerulean_test_branch").format(db_id)
+        )
+        try:
+            restoring = time.monotonic()
+            snapshot.restore(db, archive)
+            elapsed = time.monotonic() - restoring
+            print(f"Restored {archive.stat().st_size} bytes in {elapsed:.2f}s", counts)
+            snapshot.measure(db)
+            head = upgrade(db, counts)
+        finally:
+            conn.execute(
+                sql.SQL(
+                    "REVOKE CREATE ON DATABASE {} FROM cerulean_test_branch"
+                ).format(db_id)
+            )
         conn.execute(sql.SQL("ALTER DATABASE {} ALLOW_CONNECTIONS false").format(db_id))
     except Exception:
         cutover.discard_candidate(conn)
@@ -158,7 +185,7 @@ def promote(conn, admin, archive):
 
 def run(action, work):
     env = os.environ
-    archive, schema = work / "sample.dump", work / "public.schema"
+    archive, schema = work / "sample.dump", work / "application.schema"
     if action == "snapshot":
         if env.get("GITHUB_ACTIONS") or not sys.stdin.isatty():
             raise SystemExit("Build snapshots privately from a maintainer terminal")

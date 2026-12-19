@@ -20,7 +20,8 @@ EMPTY = "sessions accounts verifications aoi_user filter subscription".split()
 MAX_ARCHIVE_BYTES, MAX_DATABASE_BYTES = 1024**3, 4 * 1024**3
 PREFIX = "cerulean/v4"
 KEY = re.compile(rf"{PREFIX}/\d{{8}}T\d{{6}}Z-\w+\.dump")
-RESTORE = "pg_restore --schema=public --no-owner --no-acl --no-tablespaces".split()
+SCHEMAS = ("--schema=public", "--schema=api", "--schema=api_private")
+RESTORE = ["pg_restore", *SCHEMAS, "--no-owner", "--no-acl", "--no-tablespaces"]
 
 
 def pg(db, *args):
@@ -32,12 +33,43 @@ def pg(db, *args):
 
 
 def dump(db, path, *options):
-    flags = "-Fc -n public --no-comments --no-acl --no-security-labels --no-publications --no-subscriptions --lock-wait-timeout=5s"
-    pg(db, "pg_dump", *flags.split(), *options, "-f", path, db["dbname"])
+    flags = "-Fc --no-comments --no-acl --no-security-labels --no-publications --no-subscriptions --lock-wait-timeout=5s"
+    pg(
+        db,
+        "pg_dump",
+        *SCHEMAS,
+        *flags.split(),
+        "--exclude-table-data=api_private.detection_version",
+        *options,
+        "-f",
+        path,
+        db["dbname"],
+    )
 
 
 def restore(db, path, *options):
+    # pg_restore --schema skips CREATE SCHEMA. Only create namespaces present
+    # in this archive. On pre-v2 snapshots Alembic creates both instead.
+    schemas = []
+    if "--section=post-data" not in options:
+        toc = subprocess.check_output(["pg_restore", "--list", path])
+        schemas = re.findall(rb"(?m)^\d+; \d+ \d+ SCHEMA - (api|api_private) ", toc)
+    if schemas:
+        with connect(**db) as conn:
+            for name in schemas:
+                conn.execute(
+                    sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(name.decode()))
+                )
     pg(db, *RESTORE, "--exit-on-error", "-d", db["dbname"], *options, path)
+    # --no-acl also drops the migration's restriction on this definer function.
+    if schemas:
+        with connect(**db) as conn:
+            if conn.execute(
+                "SELECT to_regprocedure('api_private.touch_detection()')"
+            ).fetchone()[0]:
+                conn.execute(
+                    "REVOKE ALL ON FUNCTION api_private.touch_detection() FROM PUBLIC"
+                )
 
 
 def ddl_digest(path, *, skip_indexes=False):
@@ -61,7 +93,9 @@ def copy_rows(src, dst):
         # Derive COPY columns from the explicit SQL projection, never the table.
         fields = src.execute(query + " LIMIT 0").description
         columns = sql.SQL(",").join(sql.Identifier(c.name) for c in fields)
-        load = sql.SQL("COPY {} ({}) FROM STDIN").format(sql.Identifier(table), columns)
+        load = sql.SQL("COPY {} ({}) FROM STDIN").format(
+            sql.Identifier(*table.split(".")), columns
+        )
         with src.copy(f"COPY ({query}) TO STDOUT") as rows, dst.copy(load) as target:
             for block in rows:
                 target.write(block)
@@ -196,7 +230,7 @@ def build(prod, db, schema, approved):
         digest = ddl_digest(schema)
         if digest != approved:
             raise ValueError(
-                f"Review public DDL before export. Schema SHA256: {digest}"
+                f"Review application DDL before export. Schema SHA256: {digest}"
             )
         restore(db, schema, "--section=pre-data")
         with connect(**db) as target, target.cursor() as dst:

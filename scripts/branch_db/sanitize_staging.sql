@@ -14,7 +14,7 @@ BEGIN
     PERFORM pg_catalog.set_config('search_path', 'pg_catalog, public, pg_temp', true);
     IF EXISTS (
         SELECT FROM pg_namespace
-        WHERE nspname NOT IN ('pg_catalog','pg_toast','information_schema','public')
+        WHERE nspname NOT IN ('pg_catalog','pg_toast','information_schema','public','api','api_private')
           AND nspname !~ '^pg_(toast_)?temp_[0-9]+$'
     ) THEN
         RAISE EXCEPTION 'Unexpected database schema';

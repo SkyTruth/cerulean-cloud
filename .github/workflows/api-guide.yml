@@ -1,0 +1,51 @@
+name: Publish Cerulean API explorer
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - docs/cerulean-api-explorer.html
+      - docs/cerulean-api-preview.png
+      - test/cerulean-api-explorer.cjs
+      - .github/workflows/api-guide.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check API requests and interactive results in Chrome
+        run: |
+          npm install --prefix "$RUNNER_TEMP/explorer" --no-save --ignore-scripts playwright-core@1.56.1
+          CHROME_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/explorer/node_modules" node test/cerulean-api-explorer.cjs
+      - name: Package the standalone explorer and its link preview
+        run: |
+          install -D -m 644 docs/cerulean-api-explorer.html _site/index.html
+          install -m 644 docs/cerulean-api-preview.png _site/
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+  deploy:
+    needs: check
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
