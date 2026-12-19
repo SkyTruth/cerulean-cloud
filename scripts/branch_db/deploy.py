@@ -12,7 +12,7 @@ from pathlib import Path
 import psycopg
 from psycopg import connect, sql
 
-from stack.branch_database import BACKUP, BRANCH_ROLE, LIVE, NEXT, ROUTE, check_target
+from stack.branch_database import BRANCH_ROLE, LIVE, NEXT, ROUTE, check_target
 from . import cutover, snapshot
 from .cutover import mark
 from .sample import scene_url_sql
@@ -121,11 +121,8 @@ def pulumi(*args):
 
 
 def promote(conn, admin, archive):
-    from alembic.script import ScriptDirectory
-
     route = os.environ["TEST_DB_ROUTE"]
     password = os.environ.pop("TEST_BRANCH_PASSWORD")
-    rollback = os.environ.get("TEST_ROLLBACK", "")
     if not ROUTE.fullmatch(route):
         raise ValueError("Invalid TEST deployment ID")
     role = conn.execute("""
@@ -137,47 +134,26 @@ def promote(conn, admin, archive):
         raise ValueError("Provision a restricted TEST login without role memberships")
     serving = pulumi("stack", "output", "active_database")
     login = dict(admin, user=BRANCH_ROLE, password=password)
-    _, state, previous, _, backup = cutover.current(conn, login, serving)
+    _, state, previous, _ = cutover.current(conn, login, serving)
     if (
         state == "live"
         and serving == LIVE
         and pulumi("stack", "output", "test_db_route") != previous
     ):
         raise ValueError("Pulumi disagrees with the live TEST deployment")
-    if rollback:
-        head = ScriptDirectory("alembic").get_current_head()
-        if (
-            os.environ["GITHUB_RUN_ATTEMPT"] != "1"
-            or not backup
-            or backup.deployment("backup")[1:] != (rollback, head)
-        ):
-            raise ValueError(
-                "Dispatch a fresh rollback with the backup ID and matching Alembic head"
-            )
-        cutover.discard_candidate(conn)
-    else:
-        head = isolate(conn, admin, route, password, archive)
+    head = isolate(conn, admin, route, password, archive)
 
     # The UI uses the same login as desktop clients. Stop accepting requests
     # until its new revision has the new session and cache namespace.
     with connect(**login, autocommit=True) as branch:
         try:
             cutover.scale_ui("0")
-            cutover.switch(conn, branch, login, serving, route, head, rollback)
+            cutover.switch(conn, branch, login, serving, route, head)
         except Exception:
             if state == "live" and cutover.current(conn, login, serving)[2] == previous:
                 cutover.scale_ui("auto")
             raise
-    _, backup_id, revision = cutover.inventory(conn)[BACKUP].deployment("backup")
-    message = (
-        f"Switched TEST to `{route}`. The offline backup has rollback ID "
-        f"`{backup_id}` and Alembic revision `{revision}`. "
-        "Use this ID in `rollback_test` on a branch with the matching revision to restore it."
-    )
-    print(message)
-    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(summary, "a") as report:
-            print(message, file=report)
+    print(f"Switched TEST to {route} at Alembic revision {head}.")
 
 
 def run(action, work):

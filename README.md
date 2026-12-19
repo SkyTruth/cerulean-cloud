@@ -224,30 +224,27 @@ psql ${database_url_alembic}
 
 ### Migrations
 
-**TEST connections.** After the first stable-name deployment, set DBeaver's
+**TEST is disposable.** Every deployment replaces all TEST data, including
+committed changes. Export anything you need before deploying. Set DBeaver's
 **Database** to `cerulean-cloud-test-database` once. Keep the TEST instance, proxy
-and login. Save work before deploying. The switch disconnects clients and rolls
-back uncommitted transactions. Reconnect after the deployment finishes.
+and login. Reconnect after the deployment finishes.
 
 **Test and Deploy.** Sync older branches with main before dispatching. Older
-workflows can switch TEST back to a numbered database. Leave `rollback_test`
-blank for a fresh deployment. The job restores the approved sanitized PROD sample
-(up to 1,000 runs) into `cerulean-cloud-test-database-next`, migrates to the
-branch head and checks the data and views while the current database stays live.
+workflows can switch TEST back to a numbered database. The job restores the
+approved sanitized PROD sample (up to 1,000 runs) into
+`cerulean-cloud-test-database-next`, migrates to the branch head and checks the
+data and views while the current database stays live.
 Editing or removing a deployed migration fails.
 
 After validation, the job pauses the hosted TEST UI, disconnects the TEST
 application and owner sessions, then swaps database names in one transaction.
-The previous database becomes `cerulean-cloud-test-database-last-deploy` with
-connections disabled. The first deployment adopts the protected numbered database
-selected by Pulumi. An unexpected owner, marker or remaining connection blocks the
-swap. Leave room for the live database, the candidate and the previous backup.
+An unexpected owner, marker or remaining connection blocks the swap.
 
-Each deployment, including a rollback, gets a new `<run_id>_<attempt>` ID.
+Each deployment gets a new `<run_id>_<attempt>` ID.
 Backend connections check this ID against the database before using it. The UI
 resumes with a fresh Redis and session namespace. Sign in again. After the TiPG
-and UI checks pass, cleanup removes superseded copies. Scheduled cleanup never
-deletes the live database or its last-deploy backup.
+and UI checks pass, cleanup deletes the previous database and any copies
+retired by interrupted deployments.
 
 **Verify or recover TEST.**
 
@@ -259,18 +256,9 @@ deletes the live database or its last-deploy backup.
   SELECT split_part(shobj_description(oid, 'pg_database'), ':', 3)
   FROM pg_database WHERE datname = current_database();
   ```
-- For a failed restore or migration, fix the branch and dispatch again. If a
-  rollout stops **after the swap**, the UI may stay paused until recovery.
-  A fresh deployment keeps the previous verified backup during the retry.
-- To restore the backup, open **Test and Deploy** on a trusted branch with the
-  corresponding code and Alembic head. Enter the rollback ID from the latest
-  switch's job summary in `rollback_test`. Use a new dispatch. The job rejects
-  reruns, stale IDs and mismatched revisions. It swaps the backup back into
-  service without migrating it and deploys the selected branch. Writes made
-  since the original switch stay with the displaced database.
-- If interrupted before the summary, connect to `postgres` on TEST and run
-  `SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = 'cerulean-cloud-test-database-last-deploy';`.
-  The backup comment is `cerulean-test-v2:backup:<rollback ID>:<Alembic head>`.
+- A failed restore or migration leaves the current database in place. If a
+  rollout stops **after the swap**, the UI may stay paused. Fix the failure
+  and dispatch **Test and Deploy** again to rebuild TEST from the sample.
 
 TEST runs INFRA after inference and VESSEL/DARK on the daily schedule according to
 `dryrun_asa`. The manual queue cell reads `test_db_route` from the TEST stack.
