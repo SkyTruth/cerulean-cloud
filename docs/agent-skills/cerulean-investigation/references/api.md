@@ -1,6 +1,6 @@
 # Cerulean API v2 with curl
 
-Start with screened detections or go straight to a vessel or structure. The [interactive explorer](https://skytruth.github.io/cerulean-cloud/) is a **draft for review and testing only**. Check the selected server and its v2 collections before pressing **Send**. You can inspect each request and response in the explorer.
+Start with screened detections or go straight to a vessel or structure. The [interactive explorer](https://skytruth.github.io/cerulean-cloud/) defaults to PROD. Check the selected server before pressing **Send**. You can inspect each request and response in the explorer.
 
 ## Quick start
 
@@ -123,14 +123,15 @@ cerulean_get api.source_type_catalog/items types.geojson --data-urlencode f=geoj
 
 ## Query rules
 
+- V2 `/items` searches return HTTP 422 for unknown, repeated or empty filters. Match the collection’s field names exactly. Attribution keys (`utm_*` and `tag`) are exempt. Use `properties=` to omit all properties.
 - Scope by time, bbox or IDs. `bbox=west,south,east,north` uses WGS84 degrees and selects intersections without clipping. Split antimeridian crossings into two boxes and deduplicate IDs. For a polygon use a closed ring in CQL2, such as `S_INTERSECTS(geometry, POLYGON((14 36, 15 36, 15 37, 14 37, 14 36)))`.
-- `datetime` defaults to image time. For [refreshes](#refreshes), add `datetime-column=updated_at`. Use full UTC timestamps. Include the start and exclude the end. For a whole day, end at the following midnight. Use `sortby=-slick_timestamp,-id` for newest first.
-- `filter` accepts CQL2 comparisons, `IN`, `AND` and `OR`. For positive matches use `source_score > 0`. Keep verified-only pairs distinct. Older deployments can return the same rows for `IS NOT NULL` as for `IS NULL`. Until you verify the deployment, check nulls locally on a complete, scoped result.
+- `datetime` defaults to image time. For [refreshes](#refreshes), add `datetime-column=updated_at`. Use full UTC timestamps. With both endpoints provided, the start is included and the end is excluded. An open start (`../end`) includes the end instant. For a whole day, end at the following midnight. Use `sortby=-slick_timestamp,-id` for newest first.
+- `filter` accepts CQL2 comparisons, `IN`, `AND` and `OR`. Group mixed `AND` and `OR` conditions with parentheses. For positive matches use `source_score > 0`. Keep verified-only pairs distinct. Older deployments can return the same rows for `IS NOT NULL` as for `IS NULL`. Until you verify the deployment, check nulls locally on a complete, scoped result.
 - `limit` defaults to 10 and tops out at 50,000. Start with 100. With the default `count=none`, GeoJSON reports `numberMatched: null`. For a total, repeat the original scope without a cursor using `count=exact`, `limit=1`, `bbox-only=true` and `properties=id`. Read `numberMatched`. A global count can time out. Keep geometry enabled for `bbox` queries. For small ID batches use `ids=`.
 - For downloads keep ascending `id` order. Save each page separately and follow the HTTP `Link` with `rel="next"` in the saved headers. For numeric IDs it resumes after the last returned ID using `cursor`. Text IDs and other sorts use offsets. GeoJSON also provides an offset fallback in `links`, relative to any cursor. With `count=exact`, use the GeoJSON links. Keep a stable sort ending in `id`.
 - Stop when there is no next link. Verify `numberReturned` against the features on each page. Pages do not share a snapshot. A detection that becomes curated behind the cursor can be missed. For reported totals reconcile unique IDs with the exact count. Retry a narrow window on changed totals, duplicates or an early empty page. A failed or incomplete request gives an unknown total.
-- Use `f=geojson` explicitly to preserve features and nested IDs. Use `f=csv` for flat exports. Keep raw files separate from analysis. Check geometry format and record any conversion.
-- Stop on 401 or 403. Correct malformed requests and parameters on 400 or 422. Check availability on 404. Back off on 429, 502, 503 or 504. Bound retries and report persistent failures.
+- Use `f=geojson` explicitly to preserve features and nested IDs. V2 timestamps include a UTC offset. Use `f=csv` for flat exports. For a single row, use `/items?ids=123&f=csv` to get plain WKT. The `/items/123` CSV route wraps geometry in tuple syntax. An empty CSV selection returns HTTP 204 with no body. Keep raw files separate from analysis. Check geometry format and record any conversion.
+- Stop on 401 or 403. Correct malformed requests and parameters on 400 or 422. Check availability on 404. For a 504 query timeout, narrow the time or area or omit `count=exact` before retrying. Back off on 429, 502 or 503. Bound retries and report persistent failures.
 
 ## Recover a missing ID
 

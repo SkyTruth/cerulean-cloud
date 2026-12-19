@@ -1,8 +1,13 @@
 name: Publish Cerulean API explorer
 
 on:
-  push:
-    branches: [main, t3/proposed-changes-walkthrough]
+  pull_request:
+    branches: [main]
+    paths:
+      - docs/cerulean-api-explorer.html
+      - docs/cerulean-api-preview.png
+      - test/cerulean-api-explorer.cjs
+      - .github/workflows/api-guide.yml
   workflow_dispatch:
 
 permissions:
@@ -33,6 +38,7 @@ jobs:
 
   deploy:
     needs: check
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       pages: write

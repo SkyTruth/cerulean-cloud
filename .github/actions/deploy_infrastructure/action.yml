@@ -188,13 +188,27 @@ runs:
           --cpu 4 --memory 16Gi --concurrency 1000 --max-instances "${INFER_GPUS}" \
           --update-env-vars WEB_CONCURRENCY=4,PREDICT_SLOTS=2,OMP_NUM_THREADS=1
 
-    - name: Verify deployed TiPG guidance
+    - name: Verify the deployed public TiPG collections and guidance
       shell: bash
       env:
         TIPG_URL: ${{ steps.pulumi.outputs.cloud_run_tipg_url }}
       run: |
         set -euo pipefail
         DOC_CHECK_DIR="$(mktemp -d)"
+        # Instances can start before Alembic finishes. /register only refreshes
+        # the instance it hits, so allow for the five-minute catalog TTL.
+        deadline=$((SECONDS + 360))
+        until curl -fsS --max-time 20 "${TIPG_URL}/register?utm_medium=agentic&utm_source=skytruth-deploy-check" > /dev/null &&
+          curl -fsS --max-time 20 "${TIPG_URL}/collections?f=json&limit=100&utm_medium=agentic&utm_source=skytruth-deploy-check" |
+          jq -e --slurpfile expected docs/agent-skills/cerulean-investigation-maintenance/expected_contract.json \
+            '([.collections[].id] | sort) == ($expected[0].collections | sort)' > /dev/null
+        do
+          if (( SECONDS >= deadline )); then
+            echo "::error::Public TiPG catalog failed to match the expected collections after refresh"
+            exit 1
+          fi
+          sleep 10
+        done
         curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 3 --max-time 20 \
           --get "${TIPG_URL}/guide" \
           --data-urlencode 'utm_medium=agentic' --data-urlencode 'utm_source=skytruth-deploy-check' \

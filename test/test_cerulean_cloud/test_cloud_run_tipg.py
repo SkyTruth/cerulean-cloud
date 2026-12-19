@@ -3,9 +3,11 @@
 import asyncio
 import importlib
 import json
+from html import unescape
 from pathlib import Path
 
 import httpx
+import psycopg
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -142,6 +144,8 @@ async def test_curated_collections(postgresql, monkeypatch):
             SELECT h.id, h.slick, u.id, c.id, '2025-05-03'
             FROM (VALUES (1,1,'SEA_ICE'), (2,1,'VESSEL'), (3,7,'ARTEFACT')) h(id,slick,code)
             JOIN cls c ON c.short_name=h.code JOIN users u ON u.email='review@example.org';
+            INSERT INTO tag(short_name,long_name,public,source_profile)
+            VALUES ('exc','Exclude',true,false) ON CONFLICT DO NOTHING;
             INSERT INTO source (id, type, ext_id)
             SELECT v.id, t.id, v.ext_id FROM (VALUES (1,'VESSEL','001234567'),
                 (2,'INFRA','p1'), (3,'DARK','D85'), (4,'VESSEL','rejected'),
@@ -183,7 +187,8 @@ async def test_curated_collections(postgresql, monkeypatch):
             (1,101),(1,102),(1,104),(1,105),(3,102),(6,101);
     """)
     postgresql.commit()
-    command.upgrade(config, "e327b85fc4d6")
+    command.upgrade(config, "f71ac44ea21c")
+    await check_exclusion_locks(postgresql, url)
     postgresql.execute("INSERT INTO aoi_user (aoi_id) VALUES (105)")
     postgresql.commit()
     monkeypatch.setenv("DATABASE_URL", url)
@@ -285,10 +290,17 @@ async def test_curated_collections(postgresql, monkeypatch):
             await client.get("api.curated_slicks/items?area_id=101")
         ).status_code == 422
         await check_pagination(client, handler, monkeypatch)
+        await check_query_errors(client, handler, monkeypatch)
         result = await client.get("api.curated_slicks/items?bbox=0,0,6,6")
         slicks = result.json()["features"]
         assert [row["id"] for row in slicks] == [1, 3]
         props = slicks[0]["properties"]
+        assert props["slick_timestamp"].endswith(("+00:00", "Z"))
+        assert props["reviewed_at"].endswith(("+00:00", "Z"))
+        detail = await client.get("api.source_associations/items/11")
+        assert detail.json()["properties"]["association_created_at"].endswith(
+            ("+00:00", "Z")
+        )
         assert props["classification"] == "VESSEL"
         assert props["max_source_score"] == 0.4
         assert props["source_ids"] == {"VESSEL": ["001234567"], "INFRA": ["p1"]}
@@ -384,9 +396,8 @@ async def test_curated_collections(postgresql, monkeypatch):
         assert [f["id"] for f in result.json()["features"]] == [11, 12]
         result = await client.get(path + "?source_type=VESSEL&source_ext_id=001234567")
         assert result.json()["numberReturned"] == 1
-        assert (
-            await client.get(path + "?mmsi_or_structure_id=001234567")
-        ).status_code == 422
+        legacy = await client.get(path + "?mmsi_or_structure_id=001234567")
+        assert legacy.status_code == 422 and "source_ext_id" in legacy.json()["detail"]
         assert (await client.get("api_private.candidates/items")).status_code == 404
         assert (await client.get("public.cls/items")).status_code == 200
         # Exercise the maintenance script against this small, non-Sicilian
@@ -452,12 +463,153 @@ async def test_curated_collections(postgresql, monkeypatch):
         SELECT analysis_status, detection_count FROM api.scene_inventory WHERE id=2
     """).fetchone() == ("complete", 1)
     postgresql.rollback()
+    await check_first_match_commit(postgresql)
     postgresql.execute("DROP VIEW api.check_access")
     postgresql.commit()
     command.downgrade(config, "ae31b7c92f04")
     assert postgresql.execute("SELECT id FROM api.curated_slicks").fetchall() == [(3,)]
     postgresql.commit()
     command.downgrade(config, "9c73b5c1d2e4")
+
+
+_EXCLUDE_SOURCE = """
+    INSERT INTO source_to_tag(source_ext_id,source_type,tag)
+    SELECT s.ext_id,s.type,t.id FROM source s,tag t WHERE s.id=2 AND t.short_name='exc'
+"""
+_UPSERT_MATCH = """
+    INSERT INTO slick_to_source (id,slick,source,active,collated_score,geometry,geojson_fc)
+    VALUES (81,2,2,true,0,'POINT(0 0)','{}')
+    ON CONFLICT (slick,source) DO UPDATE SET active=true, rank=1
+"""
+
+
+async def check_exclusion_locks(editor, url):
+    from cerulean_cloud.database_client import DatabaseClient, get_engine
+
+    # ASA locks the parent before reranking. An edit to source 2 must wait
+    # there, before it locks match 12 or touches the shared version row.
+    with editor.transaction(force_rollback=True):
+        editor.execute("SET LOCAL lock_timeout='200ms'")
+        engine = get_engine(url.replace("postgresql:", "postgresql+asyncpg:"))
+        try:
+            async with DatabaseClient(engine) as asa, asa.session.begin():
+                await asa.lock_slick(1)
+                with (
+                    pytest.raises(psycopg.errors.LockNotAvailable),
+                    editor.transaction(),
+                ):
+                    editor.execute(_EXCLUDE_SOURCE)
+                # The first review must be free to check the version's FK
+                # before ASA requests the same version row.
+                editor.execute("UPDATE hitl_slick SET confidence=confidence WHERE id=2")
+        finally:
+            await engine.dispose()
+        editor.execute(_EXCLUDE_SOURCE)
+        assert editor.execute(
+            "SELECT active FROM slick_to_source WHERE id=12"
+        ).fetchone() == (False,)
+        # Slick 2 has no association to this source yet. Its first insert
+        # must wait for the tag even though there was no match to lock.
+        with psycopg.connect(editor.info.dsn) as writer:
+            writer.execute("SET LOCAL lock_timeout='200ms'")
+            with pytest.raises(psycopg.errors.LockNotAvailable), writer.transaction():
+                writer.execute(_UPSERT_MATCH)
+
+
+async def check_first_match_commit(editor):
+    """A match committed while EXC waits must be locked before it is changed."""
+    pid = editor.info.backend_pid
+    with (
+        editor.transaction(force_rollback=True),
+        psycopg.connect(editor.info.dsn) as first,
+        psycopg.connect(editor.info.dsn) as asa,
+    ):
+        editor.execute("SET LOCAL statement_timeout='5s'")
+        first.execute(_UPSERT_MATCH)
+        asa.execute("SELECT id FROM slick WHERE id=2 FOR NO KEY UPDATE")
+        asa.execute("SET LOCAL lock_timeout='1s'")
+        edit = asyncio.create_task(asyncio.to_thread(editor.execute, _EXCLUDE_SOURCE))
+
+        async def wait_for_blocker(conn):
+            async with asyncio.timeout(2):
+                while (
+                    conn.info.backend_pid
+                    not in conn.execute(
+                        "SELECT pg_blocking_pids(%s)", (pid,)
+                    ).fetchone()[0]
+                ):
+                    assert not edit.done(), (
+                        "EXC updated a match without waiting for its writer"
+                    )
+                    await asyncio.sleep(0.01)
+
+        try:
+            await wait_for_blocker(first)
+            first.commit()
+            await wait_for_blocker(asa)
+            asa.execute(
+                _UPSERT_MATCH
+            )  # Existing pairs must not wait on the EXC source lock.
+            asa.commit()
+        finally:
+            first.rollback()
+            asa.rollback()
+            await edit
+        assert editor.execute(
+            "SELECT active FROM slick_to_source WHERE id=81"
+        ).fetchone() == (False,)
+
+
+async def check_query_errors(client, handler, monkeypatch):
+    path = "api.curated_slicks/items"
+    missing = await client.get("api.not_registered/items")
+    assert missing.status_code == 404 and missing.headers["cache-control"] == "no-store"
+    interval = await client.get(path + "?datetime=a/b/c")
+    assert interval.status_code == 422 and "start/end" in interval.json()["detail"]
+    for query in (
+        "ids=",
+        "ids=abc",
+        "bbox=0,0,1,1&geom-column=",
+        "bbox=oops,1,2,3",
+        "bbox=nan,0,1,1",
+        "bbox=1,1,0,0",
+        "geometry=oops",
+        "simplify=-1",
+        "simplify=nan",
+        "datetime=2025-05-02T00:00:00Z/2025-05-01T00:00:00Z",
+        "filter-lang=cql2-json",
+        "filter=classification%20%3D",
+        "filter=misspelled%20IS%20NULL",
+        "filter=classification%20%3D%20id",
+        "properties=id,scne_id",
+    ):
+        assert (await client.get(f"{path}?{query}")).status_code == 422, query
+    assert (await client.get(path + "?properties=")).json()["features"][0][
+        "properties"
+    ] == {}
+    assert (
+        await client.get("api.raw_detections/items?active=maybe")
+    ).status_code == 422
+    assert (
+        await client.get("api.raw_detections/items?precursor_ids=%7B6%7D")
+    ).status_code == 422
+    assert (await client.get("api.area_catalog/items?bbox=0,0,1,1")).status_code == 422
+    for suffix in ("&f=csv", "&count=exact"):
+        empty = await client.get(
+            path + "?ids=99999" + suffix, headers={"Accept": "text/csv"}
+        )
+        assert empty.status_code == 204 and not empty.content
+    html = await client.get(path + "?bbox=0,0,1,1&limit=1&f=html")
+    assert str(html.url.copy_set_param("f", "geojson")) in unescape(html.text)
+
+    async def slow_count(self, conn, **kwargs):
+        await conn.execute("SET statement_timeout='5ms'")
+        await conn.execute("SELECT pg_sleep(0.1)")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(handler.PgCollection, "_features_count_query", slow_count)
+        timeout = await client.get(path + "?count=exact")
+        assert timeout.status_code == 504 and "Narrow" in timeout.json()["detail"]
 
 
 async def check_refresh(client, db):
@@ -572,6 +724,9 @@ async def check_areas(client, version="1"):
     for query in (
         "AREA_ID=101",
         "area-id=101",
+        "area_ids=106",
+        "scne_id=42",
+        "slick_id=1",
         "area_id=104",
         "area_id=101,105",
         "area_id=x",
@@ -595,6 +750,8 @@ async def check_areas(client, version="1"):
 async def check_pagination(client, handler, monkeypatch):
     monkeypatch.delenv("K_SERVICE", raising=False)
     path = "api.raw_detections/items"
+    empty = await client.get(path + "?filter-lang=cql2-json&filter=false&cursor=1")
+    assert empty.json()["features"] == [] and "next" not in empty.links
     params = {
         "limit": 2,
         "bbox": "0,0,6,6",
@@ -610,7 +767,8 @@ async def check_pagination(client, handler, monkeypatch):
     assert counted.links["next"]["url"].startswith("http://test/")
     assert httpx.URL(counted.links["next"]["url"]).params["offset"] == "2"
     assert (await client.get(counted.links["next"]["url"])).json()["numberMatched"] == 5
-    assert (await client.get("public.cls/items?limit=1")).json()["numberMatched"] > 1
+    legacy = await client.get("public.cls/items?limit=1&extra=x")
+    assert legacy.json()["numberMatched"] > 1
 
     with monkeypatch.context() as patch:
         patch.setenv("K_SERVICE", "test-tipg")
@@ -663,6 +821,7 @@ async def check_pagination(client, handler, monkeypatch):
             "cursor=9223372036854775808",
             "cursor=1&count=exact",
             "count=estimate",
+            "active=true&active=false",
             "limit=0",
         ):
             assert (await client.get(path + "?" + option)).status_code == 422

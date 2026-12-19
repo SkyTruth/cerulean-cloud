@@ -442,13 +442,21 @@ If you want to look at common operations with `alembic` make sure to check out t
 - [Adding columns to existing tables](alembic/versions/0a4536575154_add_simplified_eez_geom.py [OUTDATED])
 - And much more!
 
-During the deployment process with GitHub Actions, migrations will be automatically run when new revisions are included in the branch/commit.
-
-**API v2 ships before shared-datasets.** The migrations through `e327b85fc4d6`
+**API v2 ships before shared-datasets.** The migrations through `f71ac44ea21c`
 use the existing schema. A later shared-datasets migration must preserve the public
 `sea_ice_date` field and update both `api.raw_detections` and the revision trigger
 on `orchestrator_run` before dropping the original column. Test that upgrade from a
 populated v2 database.
+
+For the first v2 rollout, schedule a quiet write window. Trigger installation
+can queue ingestion behind a long transaction. Rehearse the migration on STAGING,
+check ingestion and ASA write times, and test an exclusion with the tagging role.
+It needs UPDATE permission on `public.slick` to lock affected rows. Batch large
+imports because each new source identity takes an advisory lock until commit.
+After an interrupted concurrent index build, check `pg_index.indisvalid` for
+`idx_api_*` before retrying. An invalid index can cause `IF NOT EXISTS` to
+skip the rebuild. Once PROD serves the v2 collections,
+[publish the explorer](docs/agent-skills/README.md) from `main`.
 
 **Publishing public areas.** The first release registers existing public EEZ, IHO
 and MPA rows. Preserve `api_private.area_identity.id` across imports. Register new
@@ -467,6 +475,8 @@ publishing. Switch definitions and matches together and advance the type’s
 `api_private.area_publication.area_version` in that transaction. Leave detection
 `updated_at` alone. Withdraw a type by removing its publication row. Rerun
 `scripts/branch_db/reader.sql` before building the next TEST snapshot.
+
+During the deployment process with GitHub Actions, migrations will be automatically run when new revisions are included in the branch/commit.
 
 ### Regenerating the database schema
 

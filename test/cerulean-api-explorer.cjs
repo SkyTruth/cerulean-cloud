@@ -37,7 +37,7 @@ async function check(browser) {
     const headers = { "Access-Control-Allow-Origin": "*", "Access-Control-Expose-Headers": "Link" }
     const json = replies.shift() ?? collection([])
     if (json === nextPage) headers.Link = '<?cursor=42>; rel="next"'
-    return route.fulfill({ headers, status: json.detail ? 404 : 200, json })
+    return route.fulfill({ headers, status: json.status ?? (json.detail ? 404 : 200), json })
   })
   await page.route("https://explorer.test/**", (route) => {
     const v2 = html.replace(/<!-- BEGIN ARCHIVABLE V1 -->[\s\S]*?<!-- END ARCHIVABLE V1 -->/, "")
@@ -94,6 +94,7 @@ async function check(browser) {
     if (key === "raw" || key === "screen") replies.push(one({ is_curated: false, exclusion_reason: "inactive" }))
     if (key === "count" || key === "size") replies.push(collection([slicks[0]], 17))
     if (key === "size") replies.push(collection([slicks[0]], 4))
+    if (key === "observations") replies.push({ ...nextPage }, collection([slicks[1]]))
     if (key === "export") replies.push(nextPage, collection([slicks[1]]))
     if (key === "membership" || key === "areaCoverage")
       replies.push(one({ aoi_id: 42 }), collection([slicks[0]]))
@@ -120,9 +121,11 @@ async function check(browser) {
     }
     if (key === "count") assert.deepEqual(output, { total: 17, received: 1 })
     if (key === "screen") assert.equal(output.features[0].properties.exclusion_reason, "inactive")
-    if (key === "export") {
+    if (key === "export" || key === "observations") {
       assert.deepEqual(output.features.map(f => f.id), [42, 43])
-      assert.equal(requests[start + 1].searchParams.get("cursor"), "42")
+      const next = requests[start + 1].searchParams
+      if (key === "observations") assert.equal(next.get("offset"), "1")
+      else assert.equal(next.get("cursor"), "42")
     }
     await ui(lab, "views").selectOption("Requests")
     for (const text of await lab.locator(".request code").allTextContents()) {
@@ -142,9 +145,9 @@ async function check(browser) {
   }
   await page.goto("https://explorer.test/v2")
   const quick = page.locator("#quickstart .lab")
-  assert.equal(await page.inputValue("#environment"), "test")
-  assert.equal(await page.innerText("#baseUrl"), testOrigin)
-  await expectLive(quick)
+  assert.equal(await page.inputValue("#environment"), "production")
+  assert.equal(await page.innerText("#baseUrl"), productionOrigin)
+  await expectLive(quick, "PRODUCTION")
   assert.equal(await page.locator('[data-ui="modes"]').count(), 0)
   assert.match(await ui(quick, "viewport").innerText(), /Press Send/)
   assert.equal(requests.length, 0)
@@ -205,9 +208,8 @@ async function check(browser) {
   }))
   await ui(quick, "copy").click()
   assert.equal(await page.evaluate(() => window.copied), first)
-  const warning = "DRAFT, DO NOT USE"
-  assert((await page.title()).startsWith(warning))
-  assert.equal(await page.getAttribute('meta[name="robots"]', "content"), "noindex, nofollow")
+  assert.equal(await page.title(), "Cerulean API v2 · Documentation")
+  assert.doesNotMatch(html, /DRAFT, DO NOT USE|noindex/i)
   // Link crawlers only see the initial HTML. Keep card metadata ahead of the inline assets.
   const head = html.split('<link rel="icon"')[0]
   const preview = fs.readFileSync("docs/cerulean-api-preview.png")
@@ -218,9 +220,6 @@ async function check(browser) {
     "image:width": preview.readUInt32BE(16),
     "image:height": preview.readUInt32BE(20),
   })) assert(head.includes(`property="og:${key}" content="${value}"`))
-  assert.match(head, /property="og:description" content="Draft for review only\./)
-  assert.deepEqual(await page.locator(".draft-banner").allInnerTexts(), [warning, warning])
-  assert((await page.innerText("#interpretation")).includes(warning))
   // The standalone guide should load its typeface offline and follow the same theme as Cerulean.
   await page.evaluate(() => document.fonts.ready)
   assert.match(await page.locator("body").evaluate((el) => getComputedStyle(el).fontFamily), /^Roboto/)
@@ -497,16 +496,22 @@ console.log(data)`))
   await waitForRun(inventory, "ready")
   await ui(inventory, "send").click()
   await waitForRun(inventory, "error")
-  await choose("inventory", {
-    type: "FeatureCollection",
-    features: [
-      {
-        type: "Feature",
-        geometry: region,
-        properties: { scene_id: "empty_scene", start_time: "2025-05-04T00:00:00Z" },
-      },
-    ],
-  })
+  const scene = {
+    type: "Feature", geometry: region,
+    properties: { scene_id: "empty_scene", start_time: "2025-05-04T00:00:00Z" },
+  }
+  for (const partial of [
+    { links: nextPage.links }, { links: [{ rel: "prev" }] },
+    { links: [{ rel: "self", href: "?cursor=42" }] },
+    { numberMatched: 2 }, { numberReturned: 2 },
+  ]) {
+    await choose("inventory", { ...collection([scene]), ...partial })
+    await waitForRun(inventory, "ready")
+    await ui(inventory, "send").click()
+    await waitForRun(inventory, "error")
+    assert.match(await ui(inventory, "fileStatus").innerText(), /Incomplete scene inventory/)
+  }
+  await choose("inventory", { type: "FeatureCollection", features: [scene] })
   await waitForRun(inventory, "ready")
   await ui(inventory, "send").click()
   await waitForRun(inventory)
@@ -563,7 +568,7 @@ console.log(data)`))
 
   await page.emulateMedia({ colorScheme: "dark" })
   requests.length = 0
-  await page.goto("https://explorer.test/#example-batch")
+  await page.goto("https://explorer.test/?env=test#example-batch")
   await expectLive(page.locator('#scenes .lab[data-active="batch"]'))
   assert.equal(requests.length, 0)
   await checkTarget('#scenes .lesson[data-examples="batch"]')
@@ -597,8 +602,8 @@ console.log(data)`))
       const paint = lab.querySelector("pre")
       return Math.abs(code.scrollHeight - paint.scrollHeight) <= 1
     })
-    const notice = await page.locator("header .draft-banner").boundingBox()
-    assert(notice.y >= 0 && notice.y + notice.height < 150, "visible draft warning at " + width)
+    const notice = await page.locator("header #environment").boundingBox()
+    assert(notice.y >= 0 && notice.y + notice.height < 150, "visible environment selector at " + width)
     if (width >= 960) {
       const bounds = await map.boundingBox()
       assert(Math.abs(bounds.width - bounds.height) <= 1, "square result map at " + width)
@@ -645,10 +650,11 @@ console.log(data)`))
   assert((await page.innerText("#snippet")).includes(testOrigin))
   assert.equal(requests[0].href, await ui(quick, "url").textContent())
   await editor.fill(withParam(live, "scne_id: 42"))
+  replies.push({ status: 422, detail: "Unknown parameter scne_id for api.curated_slicks." })
   await ui(quick, "send").click()
   await waitForRun(quick, "error")
-  assert.match(await quick.getByRole("alert").innerText(), /Unknown parameter.*scne_id/)
-  assert.equal(requests.length, 1)
+  assert.match(await quick.getByRole("alert").innerText(), /422.*Unknown parameter.*scne_id/)
+  assert.equal(requests.pop().searchParams.get("scne_id"), "42")
   await editor.fill(live.replace("-slick_timestamp,-id", "bad_field"))
   replies.push({ detail: "Invalid column bad_field" })
   await ui(quick, "send").click()
@@ -711,16 +717,16 @@ console.log(data)`))
   assert.equal(await page.inputValue("#environment"), "staging")
   assert.equal(await page.innerText("#baseUrl"), stagingOrigin)
   await page.goto("https://explorer.test/?env=https://other.test/#quickstart")
-  await expectLive(quick)
-  assert.equal(await page.inputValue("#environment"), "test")
+  await expectLive(quick, "PRODUCTION")
+  assert.equal(await page.inputValue("#environment"), "production")
   assert.equal(requests.length, 2)
-  await page.route(testOrigin + "/**", route => route.abort("internetdisconnected"))
+  await page.route(productionOrigin + "/**", route => route.abort("internetdisconnected"))
   await ui(quick, "send").click()
   await waitForRun(quick, "error")
   assert.match(await quick.getByRole("alert").innerText(), /Could not reach/)
   assert.equal(await quick.locator("[data-point]").count(), 0)
   assert(await ui(quick, "json").isDisabled())
-  assert.equal(new URL(await ui(quick, "url").textContent()).origin, testOrigin)
+  assert.equal(new URL(await ui(quick, "url").textContent()).origin, productionOrigin)
   assert.deepEqual(errors, [])
   console.log(
     "Passed standalone example replay, editing, map, export, search, keyboard, layout and mocked live paging checks.",

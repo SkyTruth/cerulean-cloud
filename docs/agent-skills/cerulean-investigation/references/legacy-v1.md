@@ -16,7 +16,7 @@ Use only when the historical contract is needed and the service still lists the 
 
 ## Historical queries
 
-Use the [agent attribution rules](../SKILL.md#identify-agentic-use-and-the-user) on all requests. Set `API=https://api.cerulean.skytruth.org/collections`, `CERULEAN_UTM_MEDIUM=agentic` and the correct `CERULEAN_UTM_SOURCE`. Use full UTC intervals with exclusive ends. Follow [paging rules](api.md#query-rules) with the keys below.
+Use the [agent attribution rules](../SKILL.md#identify-agentic-use-and-the-user) on all requests. Set `API=https://api.cerulean.skytruth.org/collections`, `CERULEAN_UTM_MEDIUM=agentic` and the correct `CERULEAN_UTM_SOURCE`. Use full UTC intervals with exclusive ends. For v1, follow each GeoJSON `links` entry with `rel="next"` using its offset. Verify that the final number of unique IDs equals `numberMatched`. Treat duplicates or changing totals as incomplete results.
 
 ```sh
 curl -fsS --get "$API/public.slick_plus/items" \

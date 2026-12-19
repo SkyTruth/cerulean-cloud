@@ -27,10 +27,9 @@ are not published.
 
 The [v2 explorer](https://skytruth.github.io/cerulean-cloud/) runs directly from
 [one HTML file](../cerulean-api-explorer.html). The [Pages workflow](../../.github/workflows/api-guide.yml)
-checks the examples in Chrome and publishes the HTML and its link preview PNG on pushes to `main`
-and `t3/proposed-changes-walkthrough`. Both branches update the same site.
-Remove the preview branch from the trigger and Pages environment when it retires.
-API releases remain separate. Publishing documentation does not deploy TiPG.
+checks explorer changes in Chrome on pull requests to `main`. After confirming that PROD serves the
+required collections, run **Publish Cerulean API explorer** manually from `main`
+to publish the HTML and its link preview PNG. Publishing does not deploy TiPG.
 
 ### Retiring v1
 
@@ -56,7 +55,7 @@ cd docs/agent-skills && zip -r -X /tmp/cerulean-investigation.zip cerulean-inves
 
 ### Check a deployment
 
-The draft explorer defaults to TEST.
+The explorer defaults to PROD. Use [the TEST link](https://skytruth.github.io/cerulean-cloud/?env=test) to try a branch deployment.
 Use the header to select TEST, STAGING or PROD for requests and copyable URLs.
 Reading and editing make no API calls. **Send** runs the example against the selected server.
 
