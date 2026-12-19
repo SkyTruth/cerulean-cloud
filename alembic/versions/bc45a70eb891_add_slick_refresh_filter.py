@@ -26,7 +26,8 @@ def upgrade() -> None:
             "idx_api_score ON public.slick_to_source (slick, collated_score DESC) "
             "WHERE active AND hitl_verification IS NOT FALSE AND collated_score IS NOT NULL",
             "idx_api_raw_time ON public.slick (slick_timestamp, id)",
-            "idx_api_scene_time ON public.sentinel1_grd ((start_time AT TIME ZONE 'UTC'), id)",
+            # PostgreSQL 18.6 and 18.7 deparse AT TIME ZONE with different parentheses in indexes.
+            "idx_api_scene_time ON public.sentinel1_grd (timezone('UTC', start_time), id)",
             f"idx_api_scene_geom ON public.sentinel1_grd USING gist (({_SCENE_GEOMETRY}))",
         ):
             op.execute(f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {index}")

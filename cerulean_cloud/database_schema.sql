@@ -3549,7 +3549,7 @@ END));
 -- Name: idx_api_scene_time; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX idx_api_scene_time ON public.sentinel1_grd USING btree ((start_time AT TIME ZONE 'UTC'::text), id);
+CREATE INDEX idx_api_scene_time ON public.sentinel1_grd USING btree (timezone('UTC'::text, start_time), id);
 
 
 --

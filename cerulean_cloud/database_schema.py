@@ -258,9 +258,7 @@ class Sentinel1Grd(Base):
             ),
             postgresql_using="gist",
         ),
-        Index(
-            "idx_api_scene_time", text("((start_time AT TIME ZONE 'UTC'::text))"), "id"
-        ),
+        Index("idx_api_scene_time", text("(timezone('UTC'::text, start_time))"), "id"),
         Index("idx_sentinel1_grd_geometry", "geometry", postgresql_using="gist"),
         Index("idx_sentinel1_grd_scene_id", "scene_id", unique=True),
     )
