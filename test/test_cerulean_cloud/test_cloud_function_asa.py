@@ -59,6 +59,33 @@ def test_analyzer_projects_in_a_utm_zone_at_the_scene(monkeypatch, footprint, zo
     assert f"+zone={zone} " in analyzer.crs_meters
 
 
+@pytest.mark.parametrize(
+    "structures",
+    [
+        [],
+        [{"structure_start_date": 1483228800000, "structure_end_date": ""}],  # Jan 2017
+    ],
+    ids=["empty-tile", "scene-before-coverage"],
+)
+def test_no_infrastructure_at_scene_date(asa_main, monkeypatch, structures):
+    import geopandas as gpd
+    from geoalchemy2.shape import from_shape
+    from shapely.geometry import box
+
+    infra = asa_main.ASA_MAPPING["INFRA"]
+    features = [{"properties": structure} for structure in structures]
+    monkeypatch.setattr(
+        infra, "download_mvt_tile", lambda self: {"main": {"features": features}}
+    )
+    scene = SimpleNamespace(
+        scene_id="S1A_IW_GRDH_1SDV_20141012T051913",
+        geometry=from_shape(box(0, 0, 1, 1), srid=4326),
+    )
+    slick = gpd.GeoDataFrame(geometry=[box(0.1, 0.1, 0.2, 0.2)], crs=4326)
+
+    assert infra(scene).compute_coincidence_scores(slick).empty
+
+
 def test_ais_cutoff_uses_the_latest_published_day(asa_main, monkeypatch):
     monkeypatch.setattr(asa_main, "gfw_credentials", Mock())
     client = Mock()

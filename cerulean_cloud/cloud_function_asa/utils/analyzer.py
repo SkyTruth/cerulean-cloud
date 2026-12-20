@@ -1098,8 +1098,10 @@ class InfrastructureAnalyzer(PointAnalyzer):
         """
 
         # zxy = self.select_enveloping_tile() # Something's wrong with this code. Ex. [3105854, 'S1A_IW_GRDH_1SDV_20230806T221833_20230806T221858_049761_05FBD2_577C"] should have 2 nearby infras
-        mvt_data = self.download_mvt_tile()
-        df = pd.DataFrame([d["properties"] for d in mvt_data["main"]["features"]])
+        features = self.download_mvt_tile()["main"]["features"]
+        if not features:
+            return gpd.GeoDataFrame(geometry=[], crs="EPSG:4326")
+        df = pd.DataFrame([d["properties"] for d in features])
         for field in ["structure_start_date", "structure_end_date"]:
             df[field] = pd.to_datetime(
                 pd.to_numeric(df[field].replace("", np.nan)), unit="ms"
@@ -1108,7 +1110,7 @@ class InfrastructureAnalyzer(PointAnalyzer):
         sites["ext_id"] = sites["structure_id"].astype(str)
         sites["type"] = self.source_type
         gdf = sites[
-            sites.is_oil
+            sites.is_oil.astype(bool)  # An empty object mask would select columns.
             # & (sites.is_persistent | sites.is_visible_today)  # Using tag "exc" instead of persistence
             # & sites.is_current  # Using tag "exc" instead of current
         ]
