@@ -2675,8 +2675,9 @@
               <code>POST /collections/api.curated_slicks/search</code> reads records. Its JSON body
               carries <code>intersects</code> (a GeoJSON Polygon or MultiPolygon), optional
               <code>datetime</code> and <code>limit</code>. Keep the body within 5 MB and use up to
-              50,000 longitude and latitude pairs, including closing points and holes. Split polygons
-              at the date line. Send the same body to each next-page URL.
+              50,000 longitude and latitude pairs, including closing points and holes. Each edge may
+              span at most 180° of longitude. Add intermediate vertices along wider edges. Split
+              polygons that cross the date line. Send the same body to each next-page URL.
               Use <strong>Copy curl</strong> to include both the address and the body.
             </p>
             <h3>Keep the polygon in your browser</h3>
@@ -3495,6 +3496,8 @@
           return { features: items }
         }
         const outline = { type: "MultiPolygon", coordinates: items.flatMap((f) => polygons(f.geometry)) }
+        // POST checks each edge on the server. Only local examples need a single narrow bbox.
+        if (input.dataset.ui === "search") return outline
         const [w, s, e, n] = bounds(outline)
         if (e - w > 180 || w >= e || s >= n)
           throw Error("Use one nonempty region at a time. Split date-line crossings.")

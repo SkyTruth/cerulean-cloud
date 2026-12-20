@@ -28,7 +28,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from geojson_pydantic import MultiPolygon, Polygon
 from mangum import Mangum
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from pygeofilter import ast
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
@@ -212,6 +212,13 @@ _ITEM_CONTROLS = frozenset(
 ).union(_AREA_FILTERS)
 
 
+def _check_datetime_interval(value: str | None):
+    if value and value.count("/") > 1:
+        raise HTTPException(
+            422, "Use one timestamp or a single datetime=start/end interval."
+        )
+
+
 async def _collection_access(request: Request):
     """Apply v2 connection settings to collections, tiles and single items."""
     collection = request.path_params.get("collectionId", "")
@@ -226,10 +233,7 @@ async def _collection_access(request: Request):
             raise HTTPException(422, "Use source filters on an /items search.")
     if "datetime-column" in params and not params.get("datetime"):
         raise HTTPException(422, "Use datetime-column with datetime=start/end.")
-    if params.get("datetime", "").count("/") > 1:
-        raise HTTPException(
-            422, "Use one timestamp or a single datetime=start/end interval."
-        )
+    _check_datetime_interval(params.get("datetime"))
     # TiPG 1.0 skips the spatial predicate entirely when geometry is disabled.
     if "bbox" in params and params.get("geom-column", "").lower() == "none":
         raise HTTPException(
@@ -533,6 +537,7 @@ class _PagedCollection(PgCollection):
         # streaming when there is no row to supply column names.
         if (
             not page["items"]
+            and request.scope["route"].name == "items"
             and ItemsOutputType(request, params.get("f")) == MediaType.csv
         ):
             raise HTTPException(204)
@@ -597,6 +602,10 @@ async def _collection(request: Request, collection=Depends(CollectionParams)):
     return collection
 
 
+_MAX_POSITIONS = 50_000
+_POSITION_LIMIT_DETAIL = f"Use at most {_MAX_POSITIONS:,} positions across all rings."
+
+
 def _limit_search_body(app):
     """Bound POST input before FastAPI parses JSON, including chunked uploads."""
 
@@ -604,13 +613,20 @@ def _limit_search_body(app):
         if scope.get("method") != "POST":
             return await app(scope, receive, send)
         remaining = 5_000_000
+        # Bound JSON parsing even for densely packed points. At most one ring
+        # and polygon per four positions, plus the coordinates and bbox arrays.
+        arrays_left = _MAX_POSITIONS + 2 * (_MAX_POSITIONS // 4) + 2
 
         async def read():
-            nonlocal remaining
+            nonlocal remaining, arrays_left
             message = await receive()
-            remaining -= len(message.get("body", b""))
+            chunk = message.get("body", b"")
+            remaining -= len(chunk)
             if remaining < 0:
                 raise HTTPException(413, "Keep the search body within 5 MB.")
+            arrays_left -= chunk.count(b"[")
+            if arrays_left < 0:
+                raise HTTPException(413, _POSITION_LIMIT_DETAIL)
             return message
 
         await app(scope, read, send)
@@ -628,24 +644,42 @@ class PolygonSearch(BaseModel, extra="forbid"):
         le=features_settings.max_features_per_query,
     )
 
+    @field_validator("intersects", mode="before")
+    @classmethod
+    def check_position_count(cls, shape):
+        """Check ring lengths before geojson-pydantic validates each position."""
+        if not isinstance(shape, dict):
+            return shape
+        rings = shape.get("coordinates")
+        if not isinstance(rings, list):
+            return shape
+        if shape.get("type") == "MultiPolygon":
+            rings = chain.from_iterable(
+                part for part in rings if isinstance(part, list)
+            )
+        if sum(len(r) for r in rings if isinstance(r, list)) > _MAX_POSITIONS:
+            raise HTTPException(413, _POSITION_LIMIT_DETAIL)
+        return shape
+
     def ewkt(self) -> str:
         """Validate the 2D search bounds before checking topology in PostGIS."""
         shape = self.intersects
         parts = [shape.coordinates] if isinstance(shape, Polygon) else shape.coordinates
         if not parts or not all(parts):
             raise HTTPException(422, "Supply a nonempty polygon.")
-        rings = list(chain.from_iterable(parts))
-        if sum(map(len, rings)) > 50_000:
-            raise HTTPException(413, "Use at most 50,000 positions across all rings.")
         # geojson-pydantic checks ring closure, so the last point covers the first.
-        for ring in rings:
+        for ring in chain.from_iterable(parts):
             for previous, point in pairwise(ring):
                 if len(point) != 2 or not (
                     -180 <= point[0] <= 180 and -90 <= point[1] <= 90
                 ):
                     raise HTTPException(422, "Use WGS84 longitude and latitude pairs.")
                 if abs(point[0] - previous[0]) > 180:
-                    raise HTTPException(422, "Split polygons at the date line.")
+                    raise HTTPException(
+                        422,
+                        "Keep each edge within 180° of longitude. Add intermediate "
+                        "vertices or split polygons at the date line.",
+                    )
         return f"SRID=4326;{shape.wkt}"
 
 
@@ -671,6 +705,7 @@ async def search(
         raise HTTPException(422, "Choose a spatial v2 collection.")
     if body.datetime and not collection.datetime_columns:
         raise HTTPException(422, f"{collection.id} has no datetime column.")
+    _check_datetime_interval(body.datetime)
     for key in request.query_params:
         if key not in {"offset", "cursor", "count", "f", "tag"} and not key.startswith(
             "utm_"

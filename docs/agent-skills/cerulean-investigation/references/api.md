@@ -182,7 +182,8 @@ curl -fsS "$API/api.curated_slicks/search?utm_medium=$CERULEAN_UTM_MEDIUM&utm_so
 
 - `datetime` and `limit` are optional body fields. Use `datetime` only on collections with a time field. Add `&count=exact` to the initial URL for a total.
 - **POST the same body to each next URL** in the HTTP `Link` header or GeoJSON `links` array. Keep the body with the URL to reproduce the search. Each page uses a short cursor or offset.
-- Keep the JSON body within 5 MB (5,000,000 bytes). Use up to 50,000 WGS84 longitude and latitude pairs across all rings, including closing points. Split polygons at the date line and avoid self-intersections.
+- Keep the JSON body within 5 MB (5,000,000 bytes). Use up to 50,000 WGS84 longitude and latitude pairs across all rings, including closing points.
+- Each edge may span at most 180° of longitude. Add intermediate vertices along wider edges. Split polygons that cross the date line and avoid self-intersections.
 - For larger outlines or to keep the exact boundary local, query the bounding box, retrieve [every page](#query-rules) of full geometries and intersect them locally. The box count can include slicks outside the polygon.
 
 ## Query rules

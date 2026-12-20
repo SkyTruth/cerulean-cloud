@@ -545,11 +545,16 @@ console.log(data)`))
     await waitForRun(search, "error")
   }
   assert.equal(requests.length, beforePost)
-  await choose("search", region)
+  // A MultiPolygon split at the date line has a wide bbox but short edges.
+  const split = {
+    type: "MultiPolygon",
+    coordinates: [[rectangle(-180, 0, -179, 1)], [rectangle(179, 0, 180, 1)]],
+  }
+  await choose("search", split)
   await waitForRun(search, "ready")
   await ui(search, "send").click()
   await waitForRun(search)
-  assert.deepEqual(JSON.parse(requests.at(-1).body).intersects, region)
+  assert.deepEqual(JSON.parse(requests.at(-1).body).intersects, split)
   await ui(search, "clearFiles").click()
   await waitForRun(search, "ready")
   const beforeUploads = requests.length

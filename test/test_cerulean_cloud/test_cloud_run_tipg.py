@@ -594,12 +594,28 @@ async def check_polygon_search(client):
     ring = {"type": "Polygon", "coordinates": [outer, hole]}
     result = await client.post(path, json={"intersects": ring})
     assert [feature["id"] for feature in result.json()["features"]] == [3]
-    assert not (
-        await client.post(path, json={**body, "datetime": "2024-01-01T00:00:00Z"})
-    ).json()["features"]
+    empty = await client.post(
+        path,
+        json={**body, "datetime": "2024-01-01T00:00:00Z"},
+        headers={"Accept": "text/csv"},
+    )
+    assert empty.status_code == 200
+    assert empty.headers["content-type"] == "application/geo+json"
+    assert empty.json()["type"] == "FeatureCollection"
+    assert empty.json()["features"] == []
+    interval = await client.post(path, json={**body, "datetime": "a/b/c"})
+    assert interval.status_code == 422 and "start/end" in interval.json()["detail"]
 
-    # A detailed outline must stay in the POST body on subsequent pages.
-    edge = [[i / 2000, 0] for i in range(8000)]
+    wide = [[-100, 0], [100, 0], [100, 10], [-100, 10], [-100, 0]]
+    area = {"intersects": {"type": "Polygon", "coordinates": [wide]}}
+    result = await client.post(path, json=area)
+    assert result.status_code == 422 and "180°" in result.json()["detail"]
+    wide.insert(3, [0, 10])
+    wide.insert(1, [0, 0])
+    assert (await client.post(path, json=area)).status_code == 200
+
+    # An outline at the position limit must stay in the POST body on subsequent pages.
+    edge = [[i / 10000, 0] for i in range(50_000 - 4)]
     body["intersects"] = {
         "type": "MultiPolygon",
         "coordinates": [[[*edge, [6, 0], [6, 6], [0, 6], [0, 0]]]],
@@ -629,18 +645,23 @@ async def check_polygon_search(client):
     assert (await client.post(path + "?bbox=0,0,1,1", json=small)).status_code == 422
     assert (await client.post("public.cls/search", json=small)).status_code == 404
     assert (await client.post("api.area_catalog/search", json=small)).status_code == 422
-    huge = {"type": "Polygon", "coordinates": [triangle * 12501]}
+    # Count across parts before validating individual points or ring closure.
+    huge = {
+        "type": "MultiPolygon",
+        "coordinates": [[triangle * 6250], [triangle * 6250 + [[1, 1]]]],
+    }
     assert (await client.post(path, json={"intersects": huge})).status_code == 413
 
-    async def chunks():
-        yield b" " * 5_000_000
-        yield b"{}"
+    async def chunks(chunk):
+        yield chunk
+        yield chunk
+        pytest.fail("Read the rest of an oversized search before rejecting it")
 
-    assert (
-        await client.post(
-            path, content=chunks(), headers={"Content-Type": "application/json"}
+    for chunk in (b" " * 2_500_001, b"[0,0]," * 40_000):
+        response = await client.post(
+            path, content=chunks(chunk), headers={"Content-Type": "application/json"}
         )
-    ).status_code == 413
+        assert response.status_code == 413
 
 
 async def check_classification_filters(client):
