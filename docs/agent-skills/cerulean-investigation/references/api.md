@@ -134,14 +134,42 @@ cerulean_get api.classification_catalog/items classes.geojson --data-urlencode f
 cerulean_get api.source_type_catalog/items types.geojson --data-urlencode f=geojson --data-urlencode limit=100
 ```
 
+## Search with a custom polygon
+
+Replace `bbox` with a CQL2 `filter`. Write each pair as longitude then latitude in WGS84 degrees. Repeat the first pair to close the ring. The server returns whole slicks that touch or overlap the polygon.
+
+```sh
+day=2020-08-01T00:00:00Z/2020-08-02T00:00:00Z
+cerulean_get api.curated_slicks/items triangle.geojson \
+  --data-urlencode f=geojson --data-urlencode "datetime=$day" \
+  --data-urlencode 'filter=S_INTERSECTS(geometry,POLYGON((48.7 28.1,49 28.1,48.7 28.4,48.7 28.1)))' \
+  --data-urlencode limit=100
+```
+
+To use a GeoJSON polygon, pass the geometry as the second argument in a CQL2 JSON filter. This requests the same triangle.
+
+```sh
+cerulean_get api.curated_slicks/items triangle-json.geojson \
+  --data-urlencode f=geojson --data-urlencode "datetime=$day" \
+  --data-urlencode filter-lang=cql2-json \
+  --data-urlencode 'filter={"op":"s_intersects","args":[{"property":"geometry"},{"type":"Polygon","coordinates":[[[48.7,28.1],[49,28.1],[48.7,28.4],[48.7,28.1]]]}]}' \
+  --data-urlencode limit=100
+```
+
+Aim for **8,000 bytes or less** for the complete encoded URL, including other parameters and room for pagination. This [HTTP compatibility target](https://www.rfc-editor.org/rfc/rfc9110.html#section-4.1) fits roughly **340 vertices in compact CQL2 text** or **250 in CQL2 JSON** for a single ring with positive two-digit coordinates at six decimal places. The repeated closing point takes space. More digits, negative signs and extra rings reduce the count.
+
+Limits vary by client and server. On TEST, a 65,221-byte CQL2 text URL with 2,950 vertices worked. A 65,661-byte URL with 2,970 returned HTTP 413. Even a successful 8,241-byte request lost the next-page header. Check the GeoJSON `links` array before stopping.
+
+For long outlines or HTTP 413/414, query the bounding box, retrieve [every page](#query-rules) of full geometries and intersect them locally with the original polygon. The box count can include slicks outside the polygon.
+
 ## Query rules
 
 - V2 `/items` searches return HTTP 422 for unknown, repeated or empty filters. Match the collection’s field names exactly. Attribution keys (`utm_*` and `tag`) are exempt. Use `properties=` to omit all properties.
-- Scope by time, bbox or IDs. `bbox=west,south,east,north` uses WGS84 degrees and selects intersections without clipping. Split antimeridian crossings into two boxes and deduplicate IDs. For a polygon use a closed ring in CQL2, such as `S_INTERSECTS(geometry, POLYGON((14 36, 15 36, 15 37, 14 37, 14 36)))`.
+- Scope by time, [polygon](#search-with-a-custom-polygon), bbox or IDs. `bbox=west,south,east,north` uses WGS84 degrees and selects intersections without clipping. Split antimeridian crossings into two boxes and deduplicate IDs.
 - `datetime` defaults to image time. For [refreshes](#refreshes), add `datetime-column=updated_at`. Use full UTC timestamps. With both endpoints provided, the start is included and the end is excluded. An open start (`../end`) includes the end instant. For a whole day, end at the following midnight. Use `sortby=-slick_timestamp,-id` for newest first.
 - `filter` accepts CQL2 comparisons, `IN`, `AND` and `OR`. Group mixed `AND` and `OR` conditions with parentheses. For positive matches use `source_score > 0`. Keep verified-only pairs distinct. Older deployments can return the same rows for `IS NOT NULL` as for `IS NULL`. Until you verify the deployment, check nulls locally on a complete, scoped result.
 - `limit` defaults to 10 and tops out at 50,000. Start with 100. With the default `count=none`, GeoJSON reports `numberMatched: null`. For a total, repeat the original scope without a cursor using `count=exact`, `limit=1`, `bbox-only=true` and `properties=id`. Read `numberMatched`. A global count can time out. Keep geometry enabled for `bbox` queries. For small ID batches use `ids=`.
-- For downloads keep ascending `id` order. Save each page separately and follow the HTTP `Link` with `rel="next"` in the saved headers. For numeric IDs it resumes after the last returned ID using `cursor`. Text IDs and other sorts use offsets. GeoJSON also provides an offset fallback in `links`, relative to any cursor. With `count=exact`, use the GeoJSON links. Keep a stable sort ending in `id`.
+- For downloads keep ascending `id` order. Save each page separately and follow the HTTP `Link` with `rel="next"` in the saved headers. For numeric IDs it resumes after the last returned ID using `cursor`. Text IDs and other sorts use offsets. If the header lacks a next link, check GeoJSON `links` for `rel="next"` and follow its offset relative to any cursor. With `count=exact`, use the GeoJSON links. Keep a stable sort ending in `id`.
 - Stop when there is no next link. Verify `numberReturned` against the features on each page. Pages do not share a snapshot. A detection that becomes curated behind the cursor can be missed. For reported totals reconcile unique IDs with the exact count. Retry a narrow window on changed totals, duplicates or an early empty page. A failed or incomplete request gives an unknown total.
 - Use `f=geojson` explicitly to preserve features and nested IDs. V2 timestamps include a UTC offset. Use `f=csv` for flat exports. For a single row, use `/items?ids=123&f=csv` to get plain WKT. The `/items/123` CSV route wraps geometry in tuple syntax. An empty CSV selection returns HTTP 204 with no body. Keep raw files separate from analysis. Check geometry format and record any conversion.
 - Stop on 401 or 403. Correct malformed requests and parameters on 400 or 422. Check availability on 404. For a 504 query timeout, narrow the time or area or omit `count=exact` before retrying. Back off on 429, 502 or 503. Bound retries and report persistent failures.

@@ -2639,9 +2639,36 @@
           <section id="boundaries">
             <h2>Check a protected area for slicks</h2>
             <p>
-              A rectangular search can pick up slicks just outside a reserve. Check the actual
-              boundary before counting them. Start with the Sicily search box, then load a reserve
-              boundary below. Even a small overlap counts. The result keeps the whole slick.
+              A rectangular search can pick up slicks just outside a reserve. Use a polygon to count
+              only the slicks that touch or overlap the boundary. Each match keeps its full outline.
+            </p>
+            <div class="lesson" data-examples="polygon"></div>
+            <p>
+              Aim for <strong>8,000 bytes or less</strong> for the entire encoded URL, including dates,
+              other filters and room for a pagination cursor. That fits about <strong>340 vertices</strong> in
+              compact CQL2 text or <strong>250</strong> with GeoJSON in <code>filter-lang=cql2-json</code>.
+              After sending, open <strong>Request URL</strong> to see the byte count.
+            </p>
+            <details>
+              <summary>Why aim for 8,000 bytes?</summary>
+              <p>
+                <a href="https://www.rfc-editor.org/rfc/rfc9110.html#section-4.1">HTTP recommends support
+                for at least 8,000 bytes</a>. Longer URLs can work, but an 8,241-byte request on TEST
+                returned results without the next-page header. Check the GeoJSON <code>links</code>
+                array for <code>rel="next"</code> before you stop.
+              </p>
+              <p>
+                On TEST, a 65,221-byte CQL2 text URL with 2,950 vertices worked. A 65,661-byte URL
+                with 2,970 returned HTTP 413. Limits vary by client and server. Our estimates use one
+                ring with positive, two-digit coordinates at six decimal places. We count the closing
+                vertex once. Negative signs, more digits and extra rings take more space.
+              </p>
+            </details>
+            <h3>Check a detailed boundary in your browser</h3>
+            <p>
+              For a detailed outline, use the file example below. It sends the bounding box
+              and dates, downloads every page of full slick outlines and checks them against the
+              original polygon in your browser. Start with the Sicily box or load your own GeoJSON.
             </p>
             <div class="lab" data-examples="boundary">
               <div class="files">
@@ -2663,8 +2690,7 @@
               MultiPolygon, Feature or FeatureCollection up to 5 MB.
               Multiple polygons form a single study area. The browser tests straight edges in longitude
               and latitude. Split crossings of the date line first and check complex edges in a GIS.
-              <code>boundary</code> contains the outline. The supplied filter sends its bounding box and
-              dates to the server. The full file data appears in the editor, copied code and run log.
+              The full file data appears in the editor, copied code and run log.
               Check the code before sending a request or sharing your work.
             </p>
             <div class="lesson" data-examples="inventory">
@@ -2697,10 +2723,10 @@
             <details>
               <summary>How do I check that I received every page?</summary>
               <p>
-                Keep the default ID order. The server sends the next page address in the
-                <code>Link</code> header, part of the information that comes with the response.
-                Follow the link marked <code>rel="next"</code> until it disappears. The GeoJSON <code>links</code> array
-                also offers an offset fallback. Text IDs, custom sorts like <code>-slick_timestamp,-id</code>
+                Keep the default ID order. Follow <code>rel="next"</code> in the HTTP <code>Link</code>
+                header. If it’s missing, check the GeoJSON <code>links</code> array for a next page
+                before you stop. Long URLs can lose the header.
+                Text IDs, custom sorts like <code>-slick_timestamp,-id</code>
                 and <code>count=exact</code> use offsets. Remove any cursor before requesting an exact count.
               </p>
               <p>
@@ -2835,7 +2861,8 @@
                     <td>
                       West, south, east, north in WGS84 degrees. A footprint qualifies when it intersects the
                       box, even if part of it lies outside. Split crossings of the date line into two
-                      boxes and deduplicate results by ID.
+                      boxes and deduplicate results by ID. For a custom outline, replace <code>bbox</code>
+                      with a <a href="#example-polygon">polygon filter</a>.
                     </td>
                   </tr>
                   <tr>
@@ -2876,6 +2903,7 @@
                       Use a condition like <code data-group="filters">area_m2 &gt; 5000000</code> for slicks larger than
                       5 km². Combine conditions in the CQL2 filter language with
                       <code>AND</code> or <code>OR</code>. Use single quotes for string values.
+                      Use <a href="#example-polygon"><code>S_INTERSECTS</code></a> to search by polygon.
                       Older deployments can return the same rows for <code>IS NOT NULL</code> and
                       <code>IS NULL</code>. Until verified, check nulls locally on a complete, scoped result.
                     </td>
@@ -3035,6 +3063,13 @@
                     </td>
                   </tr>
                   <tr>
+                    <td><code>413</code> or <code>414</code></td>
+                    <td>
+                      Check the encoded URL length. For a <a href="#boundaries">large polygon</a>,
+                      request its bounding box and check the full outlines locally.
+                    </td>
+                  </tr>
+                  <tr>
                     <td><code>429</code> or <code>5xx</code></td>
                     <td>
                       For a 504 query timeout, narrow the dates or area or remove <code>count=exact</code>.
@@ -3137,7 +3172,7 @@
         </div>
         <div data-ui="parts"></div>
         <div class="row spread">
-          <strong>Full URL</strong>
+          <strong>Full URL · <span data-ui="urlSize"></span> bytes</strong>
           <button data-ui="copyUrl">Copy URL</button>
           <code data-ui="url"></code>
         </div>
@@ -3908,6 +3943,17 @@ console.log(Object.entries(groups).map(([types, ids]) =>
         1,
       )
       example(
+        "polygon", "Send a polygon instead of a bounding box",
+        "Replace the sample triangle in S_INTERSECTS with your own longitude and latitude pairs in WGS84 degrees. Repeat the first pair at the end to close the ring.",
+        `${address(slicks, parameterCode({
+          filter: "S_INTERSECTS(geometry,POLYGON((48.7 28.1,49 28.1,48.7 28.4,48.7 28.1)))",
+          datetime: "2020-08-01T00:00:00Z/2020-08-02T00:00:00Z",
+          limit: 100,
+        }))}
+console.log(await readPages(url))${paging}`,
+        'To compare, replace the filter line with bbox: "48.7,28.1,49,28.4", and send again. Coordinates in the URL may be logged.',
+      )
+      example(
         "boundary", "Check a reserve boundary",
         "Compare the highlighted boundary with the slick outlines. Use JSON for the two counts.",
         `const boundary = studyArea()
@@ -4596,6 +4642,7 @@ console.log(data)`,
               `<code class="param"><i>${i ? "&amp;" : "?"}</i>${escapeHtml(key)}=</code><code>${escapeHtml(value)}</code>` +
               `<span class="meaning">${escapeHtml(meaning)}</span></div>`
           }).join("")
+          $("urlSize").textContent = new TextEncoder().encode(entry.url).length.toLocaleString("en-US")
           $("url").innerHTML = coloredUrl(entry.url)
           $("summary").textContent = "Request URL"
           $("urlBar").hidden = false

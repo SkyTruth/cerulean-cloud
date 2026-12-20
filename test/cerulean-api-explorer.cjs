@@ -99,7 +99,7 @@ async function check(browser) {
     if (key === "raw" || key === "screen") replies.push(one({ is_curated: false, exclusion_reason: "inactive" }))
     if (key === "count" || key === "size") replies.push(collection([slicks[0]], 17))
     if (key === "size") replies.push(collection([slicks[0]], 4))
-    if (key === "observations") replies.push({ ...nextPage }, collection([slicks[1]]))
+    if (key === "observations" || key === "polygon") replies.push({ ...nextPage }, collection([slicks[1]]))
     if (key === "export") replies.push(nextPage, collection([slicks[1]]))
     if (key === "membership" || key === "areaCoverage")
       replies.push(one({ aoi_id: 42 }), collection([slicks[0]]))
@@ -109,6 +109,12 @@ async function check(browser) {
     assert.equal(replies.length, 0, key)
     assert(requests.length > start, key)
     const first = requests[start]
+    if (key === "polygon") {
+      assert.equal(first.searchParams.has("bbox"), false)
+      assert.equal(first.searchParams.get("filter"), "S_INTERSECTS(geometry,POLYGON((48.7 28.1,49 28.1,48.7 28.4,48.7 28.1)))")
+      assert.equal(requests[start + 1].searchParams.get("filter"), first.searchParams.get("filter"))
+      assert.equal(await ui(lab, "urlSize").textContent(), Buffer.byteLength(first.href).toLocaleString("en-US"))
+    }
     if (key === "byArea") assert.equal(first.searchParams.get("area_id"), "7,8")
     if (key === "review") assert.equal(first.searchParams.get("classification"), "ANTHRO,NATURAL")
     if (key === "linked") {
@@ -133,11 +139,11 @@ async function check(browser) {
     }
     if (key === "count") assert.deepEqual(output, { total: 17, received: 1 })
     if (key === "screen") assert.equal(output.features[0].properties.exclusion_reason, "inactive")
-    if (key === "export" || key === "observations") {
+    if (key === "export" || key === "observations" || key === "polygon") {
       assert.deepEqual(output.features.map(f => f.id), [42, 43])
       const next = requests[start + 1].searchParams
-      if (key === "observations") assert.equal(next.get("offset"), "1")
-      else assert.equal(next.get("cursor"), "42")
+      if (key === "export") assert.equal(next.get("cursor"), "42")
+      else assert.equal(next.get("offset"), "1")
     }
     await ui(lab, "views").selectOption("Requests")
     for (const text of await lab.locator(".request code").allTextContents()) {
@@ -427,7 +433,7 @@ console.log(data)`))
   assert.equal(await page.locator("#retired").count(), 0)
   // The guide explains every follow-up before the reader opens its editor.
   const seen = new Set()
-  assert.equal(await page.locator("article .lesson").count(), 19)
+  assert.equal(await page.locator("article .lesson").count(), 20)
   assert.equal(await page.locator("article .lesson textarea").count(), 0)
   assert.equal(await page.locator("article .lab .choices button, .request-key").count(), 0)
   assert.equal(await page.locator('#contents a[href="#refresh"]').count(), 1)
@@ -444,7 +450,7 @@ console.log(data)`))
     await inspect(lab, key)
     seen.add(key)
   }
-  assert.equal(seen.size, 33)
+  assert.equal(seen.size, 34)
   await ui(example("raw"), "views").selectOption("Rows")
   assert.deepEqual(await example("raw").locator(".record tr", {hasText: "exclusion_reason"})
     .locator("th, td").allTextContents(), ["exclusion_reason", "inactive"])
@@ -591,7 +597,7 @@ console.log(data)`))
   await expectLive(page.locator('#scenes .lab[data-active="batch"]'))
   assert.equal(requests.length, 0)
   await checkTarget('#scenes .lesson[data-examples="batch"]')
-  assert.equal(await page.locator("article .lab").count(), 33)
+  assert.equal(await page.locator("article .lab").count(), 34)
   assert.equal(await page.locator("article .lesson textarea").count(), 1)
   assert(await example("one").isVisible())
   if (await page.locator("#enable").count()) {
