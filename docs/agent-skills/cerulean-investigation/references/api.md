@@ -4,7 +4,7 @@ Start with screened detections or go straight to a vessel or structure. The [int
 
 ## Quick start
 
-This public OGC API Features service accepts anonymous HTTPS GET requests. In a fresh directory, define the helper below. It saves the unmodified response and prints the HTTP status and exact URL. Record the UTC retrieval time. Replace the public identifier with your organization or handle. **Agents** must use `CERULEAN_UTM_MEDIUM=agentic` and follow the [attribution rules](../SKILL.md#identify-agentic-use-and-the-user) for every request, retry and evidence link.
+This public OGC API Features service accepts anonymous HTTPS GET requests and [read-only POST searches](#post-a-detailed-polygon). In a fresh directory, define the helper below. It saves the unmodified response and prints the HTTP status and exact URL. Record the UTC retrieval time. Replace the public identifier with your organization or handle. **Agents** must use `CERULEAN_UTM_MEDIUM=agentic` and follow the [attribution rules](../SKILL.md#identify-agentic-use-and-the-user) for every request, retry and evidence link.
 
 ```sh
 API=https://api.cerulean.skytruth.org/collections
@@ -156,11 +156,34 @@ cerulean_get api.curated_slicks/items triangle-json.geojson \
   --data-urlencode limit=100
 ```
 
-Aim for **8,000 bytes or less** for the complete encoded URL, including other parameters and room for pagination. This [HTTP compatibility target](https://www.rfc-editor.org/rfc/rfc9110.html#section-4.1) fits roughly **340 vertices in compact CQL2 text** or **250 in CQL2 JSON** for a single ring with positive two-digit coordinates at six decimal places. The repeated closing point takes space. More digits, negative signs and extra rings reduce the count.
+For GET, aim for **8,000 bytes or less** for the complete encoded URL, including other parameters and room for pagination. This [HTTP compatibility target](https://www.rfc-editor.org/rfc/rfc9110.html#section-4.1) fits roughly **340 vertices in compact CQL2 text** or **250 in CQL2 JSON** for a single ring with positive two-digit coordinates at six decimal places. The repeated closing point takes space. More digits, negative signs and extra rings reduce the count.
 
 Limits vary by client and server. On TEST, a 65,221-byte CQL2 text URL with 2,950 vertices worked. A 65,661-byte URL with 2,970 returned HTTP 413. Even a successful 8,241-byte request lost the next-page header. Check the GeoJSON `links` array before stopping.
 
-For long outlines or HTTP 413/414, query the bounding box, retrieve [every page](#query-rules) of full geometries and intersect them locally with the original polygon. The box count can include slicks outside the polygon.
+### POST a detailed polygon
+
+For long URLs or HTTP 413/414 on GET, send the full outline in the JSON body of `POST /collections/{collectionId}/search`. This read-only search returns GeoJSON. Use a spatial v2 collection and put a GeoJSON Polygon or MultiPolygon in `intersects`. The same triangle looks like this.
+
+```sh
+cat > search.json <<'JSON'
+{
+  "intersects": {
+    "type": "Polygon",
+    "coordinates": [[[48.7,28.1],[49,28.1],[48.7,28.4],[48.7,28.1]]]
+  },
+  "datetime": "2020-08-01T00:00:00Z/2020-08-02T00:00:00Z",
+  "limit": 100
+}
+JSON
+curl -fsS "$API/api.curated_slicks/search?utm_medium=$CERULEAN_UTM_MEDIUM&utm_source=$CERULEAN_UTM_SOURCE" \
+  -H 'Content-Type: application/json' --data-binary @search.json \
+  --dump-header page-1.headers -o page-1.geojson
+```
+
+- `datetime` and `limit` are optional body fields. Use `datetime` only on collections with a time field. Add `&count=exact` to the initial URL for a total.
+- **POST the same body to each next URL** in the HTTP `Link` header or GeoJSON `links` array. Keep the body with the URL to reproduce the search. Each page uses a short cursor or offset.
+- Keep the JSON body within 5 MB (5,000,000 bytes). Use up to 50,000 WGS84 longitude and latitude pairs across all rings, including closing points. Split polygons at the date line and avoid self-intersections.
+- For larger outlines or to keep the exact boundary local, query the bounding box, retrieve [every page](#query-rules) of full geometries and intersect them locally. The box count can include slicks outside the polygon.
 
 ## Query rules
 

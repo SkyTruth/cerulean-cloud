@@ -2644,7 +2644,7 @@
             </p>
             <div class="lesson" data-examples="polygon"></div>
             <p>
-              Aim for <strong>8,000 bytes or less</strong> for the entire encoded URL, including dates,
+              For GET, aim for <strong>8,000 bytes or less</strong> for the entire encoded URL, including dates,
               other filters and room for a pagination cursor. That fits about <strong>340 vertices</strong> in
               compact CQL2 text or <strong>250</strong> with GeoJSON in <code>filter-lang=cql2-json</code>.
               After sending, open <strong>Request URL</strong> to see the byte count.
@@ -2664,10 +2664,25 @@
                 vertex once. Negative signs, more digits and extra rings take more space.
               </p>
             </details>
-            <h3>Check a detailed boundary in your browser</h3>
+            <div class="lesson" data-examples="search">
+              <div class="files">
+                <label>POST boundary <input type="file" data-ui="search" accept=".geojson,.json" /></label>
+                <button data-ui="clearFiles">Clear file</button>
+                <span role="status" data-ui="fileStatus">Sample triangle</span>
+              </div>
+            </div>
             <p>
-              For a detailed outline, use the file example below. It sends the bounding box
-              and dates, downloads every page of full slick outlines and checks them against the
+              <code>POST /collections/api.curated_slicks/search</code> reads records. Its JSON body
+              carries <code>intersects</code> (a GeoJSON Polygon or MultiPolygon), optional
+              <code>datetime</code> and <code>limit</code>. Keep the body within 5 MB and use up to
+              50,000 longitude and latitude pairs, including closing points and holes. Split polygons
+              at the date line. Send the same body to each next-page URL.
+              Use <strong>Copy curl</strong> to include both the address and the body.
+            </p>
+            <h3>Keep the polygon in your browser</h3>
+            <p>
+              This example sends the bounding box and dates to the server. It downloads
+              every page of full slick outlines and checks them against the
               original polygon in your browser. Start with the Sicily box or load your own GeoJSON.
             </p>
             <div class="lab" data-examples="boundary">
@@ -2862,7 +2877,8 @@
                       West, south, east, north in WGS84 degrees. A footprint qualifies when it intersects the
                       box, even if part of it lies outside. Split crossings of the date line into two
                       boxes and deduplicate results by ID. For a custom outline, replace <code>bbox</code>
-                      with a <a href="#example-polygon">polygon filter</a>.
+                      with a <a href="#example-polygon">polygon filter</a> or
+                      <a href="#example-search">POST a GeoJSON polygon</a>.
                     </td>
                   </tr>
                   <tr>
@@ -3021,7 +3037,8 @@
             <p>
               The API returns 10 rows by default and accepts up to 50,000 per page. Each v2 database
               statement has a 10-second timeout. Narrow the date range or bounding box if a query times out.
-              The editor supports <code>fetch(url)</code> for GeoJSON on the selected server. It runs
+              The editor supports GeoJSON GET requests and <a href="#example-search">POST polygon searches</a>
+              on the selected server. It runs
               your code in isolation and allows up to 40 requests, 1,000 rows per page and 60 seconds per run.
             </p>
             <div class="tablewrap">
@@ -3065,8 +3082,8 @@
                   <tr>
                     <td><code>413</code> or <code>414</code></td>
                     <td>
-                      Check the encoded URL length. For a <a href="#boundaries">large polygon</a>,
-                      request its bounding box and check the full outlines locally.
+                      For a long GET URL, try a <a href="#example-search">POST search</a>.
+                      If the polygon exceeds the POST limit, <a href="#example-boundary">check it locally</a>.
                     </td>
                   </tr>
                   <tr>
@@ -3193,15 +3210,15 @@
       let printed
       console.log = value => { printed = value }
       self.fetch = (url, options) => new Promise((resolve, reject) => {
-        if (options !== undefined || !(typeof url === "string" || url instanceof URL))
-          throw Error("Use fetch(url) with a Cerulean URL. This guide only reads records.")
+        if (!(typeof url === "string" || url instanceof URL))
+          throw Error("Use a Cerulean URL.")
         pending.set(++seq, {
           resolve: ({raw, status, link}) => resolve(new Response(raw, {
             status, headers: link ? {Link: link} : {}
           })),
           reject,
         })
-        postMessage({seq, address: String(url)})
+        postMessage({seq, address: String(url), options})
       })
     </script>
     <script>
@@ -3564,13 +3581,13 @@ const data = await response.json()`
         address(collection, params) + "\n\n" + fetchPage + "\n" + output
 
       // Include the full function in every example that needs a complete download.
-      async function readPages(url, keyOf = f => f.id ?? f.properties.id) {
+      async function readPages(url, options, keyOf = f => f.id ?? f.properties.id) {
         const features = []
         const seen = new Set()
         let total
         for (let page = 1; ; page++) {
           if (page > 40) throw Error("Narrow the search to fewer pages.")
-          const response = await fetch(url)
+          const response = await fetch(url, options)
           if (!response.ok) throw Error("HTTP " + response.status)
           const data = await response.json()
           if (page === 1) total = data.numberMatched
@@ -3620,14 +3637,16 @@ const data = await response.json()`
       const quickstart = { ...sicilyFilters, "bbox-only": false, limit: 100, sortby: "id" }
       const testQuickstart = { filter: "source_count > 0", limit: 10, sortby: "-slick_timestamp,-id", "bbox-only": false }
       const quickstartParams = () => environment.value === "test" ? testQuickstart : quickstart
+      const sampleTriangle = poly([[48.7, 28.1], [49, 28.1], [48.7, 28.4]])
 
       function codeFor(item) {
         let code = item.code.replaceAll("{{server}}", environments[environment.value])
         if (item.key === "area") code = code.replace("{{quickstart}}", parameterCode(quickstartParams()))
         // Uploaded inputs travel with copied geometry examples, never as implicit variables.
-        if (item.key === "boundary" || item.local) {
-          code += item.local ? withCoverage : spatial
-          const shape = uploads.boundary || (item.local ? null : box(sicily))
+        if (item.key === "search" || item.key === "boundary" || item.local) {
+          if (item.key !== "search") code += item.local ? withCoverage : spatial
+          const shape = item.key === "search" ? uploads.search || sampleTriangle
+            : uploads.boundary || (item.local ? null : box(sicily))
           code += "\n\nfunction studyArea() {\n  return " + JSON.stringify(shape) + "\n}"
           if (item.local)
             code += "\n\nfunction sceneFile() {\n  return " + JSON.stringify(uploads.inventory || null) + "\n}"
@@ -3954,6 +3973,25 @@ console.log(await readPages(url))${paging}`,
         'To compare, replace the filter line with bbox: "48.7,28.1,49,28.4", and send again. Coordinates in the URL may be logged.',
       )
       example(
+        "search", "Send a detailed polygon with POST",
+        "Try the same triangle or choose a GeoJSON file. Pressing Send shares the full outline with the selected server. The polygon stays out of the URL.",
+        `const url = new URL("{{server}}/collections/api.curated_slicks/search")
+url.search = new URLSearchParams({
+  ${parameterCode(requestDefaults)}
+})
+const data = await readPages(url, {
+  method: "POST",
+  headers: {"Content-Type": "application/json"},
+  body: JSON.stringify({
+    intersects: studyArea(),
+    datetime: "2020-08-01T00:00:00Z/2020-08-02T00:00:00Z",
+    limit: 100
+  })
+})
+console.log(data)${paging}`,
+        "The code and run log include the boundary. Change the date range to match your study.",
+      )
+      example(
         "boundary", "Check a reserve boundary",
         "Compare the highlighted boundary with the slick outlines. Use JSON for the two counts.",
         `const boundary = studyArea()
@@ -4092,7 +4130,7 @@ ${address("public.source_plus", `sortby: "slick_id,source_id",
 for (let i = 0; i < ids.length; i += 100) {
   const batch = ids.slice(i, i + 100).join(",")
   url.searchParams.set("filter", "slick_id IN (" + batch + ") AND source_collated_score > 0")
-  const pairs = await readPages(url, f => f.properties.slick_id + ":" + f.properties.source_id)
+  const pairs = await readPages(url, undefined, f => f.properties.slick_id + ":" + f.properties.source_id)
   matches.push(...pairs.features.map(f => f.properties))
 }
 const pending = [] // only IDs with explicit pending evidence
@@ -4257,7 +4295,10 @@ onmessage=e=>{
       let snippetLanguage = 0
       let snippetUrl
       // Keep shell metacharacters in an edited query literal.
-      const curl = ({url}) => 'curl -fsS "' + url.replace(/[$`\\]/g, encodeURIComponent) + '"'
+      const curl = ({url, body}) => {
+        const command = 'curl -fsS "' + url.replace(/[$`\\]/g, encodeURIComponent) + '"'
+        return body ? command + " -H 'Content-Type: application/json' --data-binary @- <<'JSON'\n" + body + "\nJSON" : command
+      }
       function renderSnippet(url = snippetUrl) {
         snippetUrl = url
         buttonGroup($("languages"), snippetLanguage)
@@ -4481,8 +4522,8 @@ console.log(data)`,
       function coloredUrl(url) {
         const separator = url.indexOf("?")
         const path = separator < 0 ? url : url.slice(0, separator)
-        const base = escapeHtml(path).replace(/\/collections\/([^/]+)\/items/,
-          '/collections/<span data-group="collection">$1</span>/items')
+        const base = escapeHtml(path).replace(/\/collections\/([^/]+)\//,
+          '/collections/<span data-group="collection">$1</span>/')
         if (separator < 0) return base
         return base + "?" + url.slice(separator + 1).split("&").map(pair => {
           const [group] = note(pair.split("=")[0])
@@ -4505,7 +4546,7 @@ console.log(data)`,
         if (value.startsWith("console.log(")) return "log"
       }
       const studios = new Map()
-      // Both protected-area examples use the same boundary. Scenes only affect coverage.
+      // Only an explicit POST file selection may supply the server with an outline.
       const uploads = {}
       const fileErrors = {}
       const study = $("boundaries")
@@ -4529,12 +4570,14 @@ console.log(data)`,
       })
       study.addEventListener("click", event => {
         if (!event.target.matches('[data-ui="clearFiles"]')) return
+        const post = event.target.closest(".lab").dataset.examples === "search"
         for (const input of study.querySelectorAll('input[type="file"]')) {
+          if ((input.dataset.ui === "search") !== post) continue
           input.value = ""
           delete uploads[input.dataset.ui]
           delete fileErrors[input.dataset.ui]
         }
-        study.dispatchEvent(new Event("fileschange"))
+        study.dispatchEvent(new CustomEvent("fileschange", {detail: post ? "search" : "boundary"}))
       })
       function createStudio(root) {
         root.append(document.getElementById("workbench").content.cloneNode(true))
@@ -4552,16 +4595,19 @@ console.log(data)`,
           view = 0
         const drafts = new Map()
         const draftKey = (key) => active.local ? key : environment.value + "/" + key
-        const usesFiles = id === "boundary" || id === "inventory"
-        const fileError = () => fileErrors.boundary || (id === "inventory" && fileErrors.inventory)
+        const post = id === "search"
+        const usesFiles = post || id === "boundary" || id === "inventory"
+        const fileError = () => fileErrors[id] || (id === "inventory" && fileErrors.boundary)
         if (usesFiles) {
           study.addEventListener("fileschange", event => {
+            if ((event.detail === "search") !== post) return
             if (event.detail === "inventory" && id === "boundary") return
             drafts.clear()
             const status = $("fileStatus")
             status.classList.toggle("bad", !!fileError())
             status.textContent = fileError() || (id === "inventory" && (!uploads.inventory || !uploads.boundary)
-              ? "Choose a boundary and a scene file." : event.detail ? "Press Send to recalculate." : "Sicily search box")
+              ? "Choose a boundary and a scene file." : uploads[id] ? "Press Send to recalculate."
+              : post ? "Sample triangle" : "Sicily search box")
             show(id)
           })
         }
@@ -4632,7 +4678,7 @@ console.log(data)`,
           const url = new URL(entry.url)
           const path = url.pathname.split("/")
           $("address").innerHTML = "<span>" + escapeHtml(url.origin) + '</span>/collections/<strong data-group="collection">' +
-            escapeHtml(path[2]) + "</strong>/items"
+            escapeHtml(path[2]) + "</strong>/" + path[3]
           let previous
           $("parts").innerHTML = [...url.searchParams].map(([key, value], i) => {
             const [group, , meaning] = note(key)
@@ -4644,19 +4690,29 @@ console.log(data)`,
           }).join("")
           $("urlSize").textContent = new TextEncoder().encode(entry.url).length.toLocaleString("en-US")
           $("url").innerHTML = coloredUrl(entry.url)
-          $("summary").textContent = "Request URL"
+          $("summary").textContent = post ? "POST request · Copy curl to include the body" : "Request URL"
+          $("copyUrl").textContent = post ? "Copy curl" : "Copy URL"
           $("urlBar").hidden = false
           if (id === "area") renderSnippet(entry.url)
         }
-        async function request(task, { address, seq }) {
+        async function request(task, { address, seq, options }) {
           if (active.local) throw Error("Choose a collection example to make a request.")
           if (typeof address !== "string" || !Number.isInteger(seq)) throw Error("Use fetch(url).")
           if (run.requests.length >= 40) throw Error("40 requests reached. Narrow the search.")
           const url = new URL(address)
           const collection = url.pathname.split("/")[2]
           if (url.origin !== environments[run.environment] || url.username || url.password || url.hash ||
-              url.pathname !== "/collections/" + collection + "/items" || !collections.has(collection))
+              url.pathname !== "/collections/" + collection + (post ? "/search" : "/items") || !collections.has(collection))
             throw Error("Use a collection URL on the server selected in the header.")
+          if (!post && options !== undefined) throw Error("Use fetch(url) for GET requests.")
+          if (post) {
+            if (!collection.startsWith("api.") || options?.method !== "POST" || typeof options.body !== "string" ||
+                options.headers?.["Content-Type"] !== "application/json" || Object.keys(options.headers).length !== 1 ||
+                Object.keys(options).length !== 3) throw Error("Use POST with a JSON body on a v2 search URL.")
+            const query = JSON.parse(options.body)
+            numeric(query.limit ?? 10, 1, 1000)
+            run.boundary = query.intersects
+          }
           const params = url.searchParams
           if (new Set(params.keys()).size !== params.size) throw Error("Use each parameter only once.")
           if (params.get("f") !== "geojson") throw Error('Use f: "geojson" in the editor.')
@@ -4666,15 +4722,18 @@ console.log(data)`,
             throw Error("Keep the area filter by replacing geom-column: none with bbox-only: true.")
           if (params.has("limit")) numeric(params.get("limit"), 1, 1000)
           if (params.has("offset")) numeric(params.get("offset"), 0, 1e7)
-          const entry = {url: url.href, utc: new Date().toISOString(), status: "Sending"}
+          const entry = {url: url.href, method: post ? "POST" : "GET", body: options?.body, utc: new Date().toISOString(), status: "Sending"}
           run.requests.push(entry)
           if (run.requests.length === 1) {
             run.attribution = {utm_medium: params.get("utm_medium"), utm_source: params.get("utm_source")}
             showUrl(entry)
-          } else $("summary").textContent = "First URL of " + run.requests.length + " requests"
+          } else $("summary").textContent = "First of " + run.requests.length + " " + entry.method + " requests"
           $("status").textContent = run.environment.toUpperCase() + " · request " + run.requests.length
           const before = performance.now()
           const res = await fetch(entry.url, {
+            method: entry.method,
+            body: entry.body,
+            headers: post ? {"Content-Type": "application/json"} : {},
             cache: "no-cache",
             signal: task.abort.signal,
             credentials: "omit",
@@ -4714,6 +4773,7 @@ console.log(data)`,
               try {
                 const detail = JSON.parse(failed.raw).detail
                 if (typeof detail === "string") problem += " · " + detail
+                else if (detail?.[0]?.msg) problem += " · " + detail[0].msg
               } catch { /* The server may return a plain error page. */ }
             }
           }
@@ -4727,7 +4787,7 @@ console.log(data)`,
             source + " · " + (problem ? "Stopped" : (n === null ? "" : n === 1 ? "1 row · " : n + " rows · ") +
               (output?.links?.some?.(link => link.rel === "next") ? "More available" : ms + " ms"))
           $("dirty").textContent = active.local ? "Local calculation"
-            : run.environment.toUpperCase() + " · GET only"
+            : run.environment.toUpperCase() + (post ? " · POST" : " · GET")
           display(problem ? 1 : active.view)
         }
         window.addEventListener("message", async (event) => {
@@ -4785,7 +4845,7 @@ console.log(data)`,
               display(1)
               return
             }
-            run.boundary = uploads.boundary || box(sicily)
+            if (!post) run.boundary = uploads.boundary || box(sicily)
             if (active.local) run.inventory = uploads.inventory
           }
           const source = `"use strict";
@@ -4941,7 +5001,7 @@ ${run.code}
             panel.innerHTML = run.requests
               .map(
                 (r, i) =>
-                  `<div class="request"><div class="row spread"><b>${i + 1} · ${escapeHtml(r.status)} ${r.ms != null ? "· " + r.ms + " ms" : ""}${r.returned != null ? " · " + r.returned + (r.matched == null ? " returned" : " of " + r.matched) : ""}</b><button data-url="${i}">Copy URL</button><button data-curl="${i}">Copy curl</button></div><code>${coloredUrl(r.url)}</code>${r.utc}</div>`,
+                  `<div class="request"><div class="row spread"><b>${i + 1} · ${r.method} ${escapeHtml(r.status)} ${r.ms != null ? "· " + r.ms + " ms" : ""}${r.returned != null ? " · " + r.returned + (r.matched == null ? " returned" : " of " + r.matched) : ""}</b><button data-url="${i}" ${r.body ? "hidden" : ""}>Copy URL</button><button data-curl="${i}">Copy curl</button></div><code>${coloredUrl(r.url)}</code>${r.utc}</div>`,
               )
               .join("")
             panel.querySelectorAll("[data-url]").forEach((btn) =>
@@ -5142,7 +5202,7 @@ ${run.code}
         environment.addEventListener("change", () => {
           if (!active.local) show(active.key)
         })
-        $("copyUrl").onclick = () => copy($("copyUrl"), run.requests[0].url)
+        $("copyUrl").onclick = () => copy($("copyUrl"), post ? curl(run.requests[0]) : run.requests[0].url)
         $("views").onchange = () => display($("views").selectedIndex)
         $("reset").onclick = () => {
           show(active.key, true)

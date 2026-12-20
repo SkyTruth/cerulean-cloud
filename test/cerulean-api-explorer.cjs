@@ -33,7 +33,12 @@ async function check(browser) {
   await page.route("https://**/*", route => {
     const url = new URL(route.request().url())
     requests.push(url)
-    assert.equal(route.request().method(), "GET")
+    const post = url.pathname.endsWith("/search")
+    assert.equal(route.request().method(), post ? "POST" : "GET")
+    if (post) {
+      assert.equal(route.request().headers()["content-type"], "application/json")
+      url.body = route.request().postData()
+    }
     const headers = { "Access-Control-Allow-Origin": "*", "Access-Control-Expose-Headers": "Link" }
     const json = replies.shift() ?? collection([])
     if (json === nextPage) headers.Link = '<?cursor=42>; rel="next"'
@@ -70,9 +75,11 @@ async function check(browser) {
     }
     const actual = await blank.evaluate(async ({code, requests}) => {
       let result, index = 0
-      const fetch = async url => {
+      const fetch = async (url, options) => {
         const req = requests[index++]
         if (String(url) !== req.url) throw Error("Edited URL differs from the request")
+        if ((options?.method ?? "GET") !== req.method || options?.body !== req.body)
+          throw Error("Method or body differs from the request")
         return new Response(req.raw, { headers: req.link ? { Link: req.link } : {} })
       }
       const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor
@@ -100,7 +107,7 @@ async function check(browser) {
     if (key === "count" || key === "size") replies.push(collection([slicks[0]], 17))
     if (key === "size") replies.push(collection([slicks[0]], 4))
     if (key === "observations" || key === "polygon") replies.push({ ...nextPage }, collection([slicks[1]]))
-    if (key === "export") replies.push(nextPage, collection([slicks[1]]))
+    if (key === "export" || key === "search") replies.push(nextPage, collection([slicks[1]]))
     if (key === "membership" || key === "areaCoverage")
       replies.push(one({ aoi_id: 42 }), collection([slicks[0]]))
     const start = requests.length
@@ -109,6 +116,16 @@ async function check(browser) {
     assert.equal(replies.length, 0, key)
     assert(requests.length > start, key)
     const first = requests[start]
+    if (key === "search") {
+      assert.equal(first.pathname, "/collections/api.curated_slicks/search")
+      assert(!first.searchParams.has("intersects"))
+      assert.equal(JSON.parse(first.body).intersects.type, "Polygon")
+      assert.equal(requests[start + 1].body, first.body)
+      await ui(lab, "summary").click()
+      await ui(lab, "copyUrl").click()
+      const curl = await page.evaluate(() => window.copied)
+      assert(curl.includes(first.href) && curl.includes(first.body))
+    }
     if (key === "polygon") {
       assert.equal(first.searchParams.has("bbox"), false)
       assert.equal(first.searchParams.get("filter"), "S_INTERSECTS(geometry,POLYGON((48.7 28.1,49 28.1,48.7 28.4,48.7 28.1)))")
@@ -139,10 +156,10 @@ async function check(browser) {
     }
     if (key === "count") assert.deepEqual(output, { total: 17, received: 1 })
     if (key === "screen") assert.equal(output.features[0].properties.exclusion_reason, "inactive")
-    if (key === "export" || key === "observations" || key === "polygon") {
+    if (["export", "observations", "polygon", "search"].includes(key)) {
       assert.deepEqual(output.features.map(f => f.id), [42, 43])
       const next = requests[start + 1].searchParams
-      if (key === "export") assert.equal(next.get("cursor"), "42")
+      if (key === "export" || key === "search") assert.equal(next.get("cursor"), "42")
       else assert.equal(next.get("offset"), "1")
     }
     await ui(lab, "views").selectOption("Requests")
@@ -433,7 +450,7 @@ console.log(data)`))
   assert.equal(await page.locator("#retired").count(), 0)
   // The guide explains every follow-up before the reader opens its editor.
   const seen = new Set()
-  assert.equal(await page.locator("article .lesson").count(), 20)
+  assert.equal(await page.locator("article .lesson").count(), 21)
   assert.equal(await page.locator("article .lesson textarea").count(), 0)
   assert.equal(await page.locator("article .lab .choices button, .request-key").count(), 0)
   assert.equal(await page.locator('#contents a[href="#refresh"]').count(), 1)
@@ -450,7 +467,7 @@ console.log(data)`))
     await inspect(lab, key)
     seen.add(key)
   }
-  assert.equal(seen.size, 34)
+  assert.equal(seen.size, 35)
   await ui(example("raw"), "views").selectOption("Rows")
   assert.deepEqual(await example("raw").locator(".record tr", {hasText: "exclusion_reason"})
     .locator("th, td").allTextContents(), ["exclusion_reason", "inactive"])
@@ -517,6 +534,24 @@ console.log(data)`))
   assert.equal(await boundary.locator("[data-point]").count(), 1)
   assert.match(await boundary.locator(".readout").innerText(), /42/)
   assert.match(await ui(boundary, "url").textContent(), /bbox=11.9%2C36.8%2C15.75%2C37.75/)
+  const search = example("search")
+  await waitForRun(search)
+  const postCode = await ui(search, "code").inputValue()
+  assert(!postCode.includes(JSON.stringify(region)))
+  const beforePost = requests.length
+  for (const invalid of [postCode.replace("/search", "/items"), postCode.replace("POST", "PUT")]) {
+    await ui(search, "code").fill(invalid)
+    await ui(search, "send").click()
+    await waitForRun(search, "error")
+  }
+  assert.equal(requests.length, beforePost)
+  await choose("search", region)
+  await waitForRun(search, "ready")
+  await ui(search, "send").click()
+  await waitForRun(search)
+  assert.deepEqual(JSON.parse(requests.at(-1).body).intersects, region)
+  await ui(search, "clearFiles").click()
+  await waitForRun(search, "ready")
   const beforeUploads = requests.length
   await waitForRun(inventory, "ready")
   await ui(inventory, "send").click()
@@ -597,7 +632,7 @@ console.log(data)`))
   await expectLive(page.locator('#scenes .lab[data-active="batch"]'))
   assert.equal(requests.length, 0)
   await checkTarget('#scenes .lesson[data-examples="batch"]')
-  assert.equal(await page.locator("article .lab").count(), 34)
+  assert.equal(await page.locator("article .lab").count(), 35)
   assert.equal(await page.locator("article .lesson textarea").count(), 1)
   assert(await example("one").isVisible())
   if (await page.locator("#enable").count()) {

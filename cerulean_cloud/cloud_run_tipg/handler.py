@@ -16,8 +16,9 @@ import re
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
+from itertools import chain, pairwise
 from pathlib import Path
-from typing import Any, List, Optional
+from typing import Any, List, Literal, Optional
 
 import asyncpg
 import jinja2
@@ -25,7 +26,9 @@ import pydantic_settings
 from buildpg import Func, SqlBlock, V, clauses
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
+from geojson_pydantic import MultiPolygon, Polygon
 from mangum import Mangum
+from pydantic import BaseModel, Field
 from pygeofilter import ast
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
@@ -43,6 +46,7 @@ from tipg.dependencies import (
     FilterLang,
     ItemsOutputType,
     bbox_query,
+    datetime_query,
     filter_query,
 )
 from tipg.errors import (
@@ -54,6 +58,7 @@ from tipg.errors import (
 from tipg.factory import Endpoints
 from tipg.middleware import CacheControlMiddleware
 from tipg.resources.enums import MediaType
+from tipg.resources.response import GeoJSONResponse
 from tipg.settings import APISettings, DatabaseSettings
 
 from cerulean_cloud.cloud_run_tipg.agent_docs import (
@@ -585,10 +590,127 @@ async def _collection(request: Request, collection=Depends(CollectionParams)):
     if collection.dbschema == "api" and request.scope["route"].name in (
         "item",
         "items",
+        "search",
     ):
         # Keep page state off the shared catalog entry.
         return _PagedCollection.model_construct(**vars(collection))
     return collection
+
+
+def _limit_search_body(app):
+    """Bound POST input before FastAPI parses JSON, including chunked uploads."""
+
+    async def limited(scope, receive, send):
+        if scope.get("method") != "POST":
+            return await app(scope, receive, send)
+        remaining = 5_000_000
+
+        async def read():
+            nonlocal remaining
+            message = await receive()
+            remaining -= len(message.get("body", b""))
+            if remaining < 0:
+                raise HTTPException(413, "Keep the search body within 5 MB.")
+            return message
+
+        await app(scope, read, send)
+
+    return limited
+
+
+class PolygonSearch(BaseModel, extra="forbid"):
+    intersects: Polygon | MultiPolygon = Field(discriminator="type")
+    datetime: str | None = Field(None, min_length=1)
+    limit: int = Field(
+        features_settings.default_features_limit,
+        strict=True,
+        ge=1,
+        le=features_settings.max_features_per_query,
+    )
+
+    def ewkt(self) -> str:
+        """Validate the 2D search bounds before checking topology in PostGIS."""
+        shape = self.intersects
+        parts = [shape.coordinates] if isinstance(shape, Polygon) else shape.coordinates
+        if not parts or not all(parts):
+            raise HTTPException(422, "Supply a nonempty polygon.")
+        rings = list(chain.from_iterable(parts))
+        if sum(map(len, rings)) > 50_000:
+            raise HTTPException(413, "Use at most 50,000 positions across all rings.")
+        # geojson-pydantic checks ring closure, so the last point covers the first.
+        for ring in rings:
+            for previous, point in pairwise(ring):
+                if len(point) != 2 or not (
+                    -180 <= point[0] <= 180 and -90 <= point[1] <= 90
+                ):
+                    raise HTTPException(422, "Use WGS84 longitude and latitude pairs.")
+                if abs(point[0] - previous[0]) > 180:
+                    raise HTTPException(422, "Split polygons at the date line.")
+        return f"SRID=4326;{shape.wkt}"
+
+
+@app.post(
+    "/collections/{collectionId}/search",
+    dependencies=[Depends(_collection_access)],
+    response_class=GeoJSONResponse,
+    tags=["OGC Features API"],
+)
+async def search(
+    request: Request,
+    body: PolygonSearch,
+    collection=Depends(_collection),
+    offset: int = Query(0, ge=0),
+    cursor: str | None = None,
+    count: Literal["none", "exact"] = "none",
+    f: Literal["geojson"] = "geojson",
+):
+    """Intersect a spatial v2 collection with a WGS84 polygon. POST the same body to each next link."""
+    if collection.dbschema != "api":
+        raise HTTPException(404, "Polygon search requires an API v2 collection.")
+    if not collection.geometry_column:
+        raise HTTPException(422, "Choose a spatial v2 collection.")
+    if body.datetime and not collection.datetime_columns:
+        raise HTTPException(422, f"{collection.id} has no datetime column.")
+    for key in request.query_params:
+        if key not in {"offset", "cursor", "count", "f", "tag"} and not key.startswith(
+            "utm_"
+        ):
+            raise HTTPException(422, f"Unsupported search parameter: {key}.")
+
+    # Bind one constant geometry for both the count and the page, just like bbox.
+    polygon = body.ewkt()
+    async with request.app.state.pool.acquire() as conn:
+        if not await conn.fetchval("SELECT ST_IsValid($1::text::geometry)", polygon):
+            raise HTTPException(422, "Use a valid polygon without self-intersections.")
+    collection._area_filter = Func(
+        "ST_Intersects", V(collection.geometry_column.name), polygon
+    )
+    page = await collection.features(
+        request,
+        datetime_filter=datetime_query(body.datetime),
+        limit=body.limit,
+        offset=offset,
+        geom=None,
+        properties=None,
+        simplify=None,
+        sortby=None,
+        cql_filter=None,
+        function_parameters={},
+    )
+    links = []
+    if next_page := getattr(request.state, "next_page", None):
+        links.append(
+            {"rel": "next", "href": str(next_page), "method": "POST", "merge": True}
+        )
+    return GeoJSONResponse(
+        {
+            "type": "FeatureCollection",
+            "features": page["items"],
+            "links": links,
+            "numberMatched": page["matched"],
+            "numberReturned": len(page["items"]),
+        }
+    )
 
 
 # Register endpoints.
@@ -597,6 +719,7 @@ endpoints = Endpoints(
 )
 app.include_router(endpoints.router, dependencies=[Depends(_collection_access)])
 app.include_router(agent_docs_router)
+app.add_middleware(_limit_search_body)
 app.add_middleware(AgentDiscoveryMiddleware)
 
 
@@ -606,7 +729,7 @@ if settings.cors_origins:
         CORSMiddleware,
         allow_origins=settings.cors_origins,
         allow_credentials=True,
-        allow_methods=["GET", "HEAD"],
+        allow_methods=["GET", "HEAD", "POST"],
         allow_headers=["*"],
         expose_headers=["Link", "ETag"],
     )

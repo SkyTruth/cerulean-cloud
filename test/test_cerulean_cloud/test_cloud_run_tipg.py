@@ -285,6 +285,7 @@ async def test_curated_collections(postgresql, monkeypatch):
             await client.get("api.curated_slicks/items?area_id=101")
         ).status_code == 422
         await check_pagination(client, handler, monkeypatch)
+        await check_polygon_search(client)
         await check_query_errors(client, handler, monkeypatch)
         await check_classification_filters(client)
         result = await client.get("api.curated_slicks/items?bbox=0,0,6,6")
@@ -557,6 +558,89 @@ async def check_first_match_commit(editor):
         assert editor.execute(
             "SELECT active FROM slick_to_source WHERE id=81"
         ).fetchone() == (False,)
+
+
+async def check_polygon_search(client):
+    path = "api.curated_slicks/search"
+    preflight = await client.options(
+        path,
+        headers={
+            "origin": "https://skytruth.github.io",
+            "access-control-request-method": "POST",
+            "access-control-request-headers": "content-type",
+        },
+    )
+    assert preflight.status_code == 200
+    triangle = [[0, 0], [6, 0], [0, 6], [0, 0]]
+    shape = {"type": "Polygon", "coordinates": [triangle]}
+    body = {
+        "intersects": shape,
+        "datetime": "2025-05-01T00:00:00Z/2025-05-02T00:00:00Z",
+        "limit": 1,
+    }
+    # The box includes slick 3, but the triangle does not.
+    expected = await client.get(
+        "api.curated_slicks/items",
+        params={
+            "filter": "S_INTERSECTS(geometry,POLYGON((0 0,6 0,0 6,0 0)))",
+        },
+    )
+    page = (await client.post(path + "?count=exact", json=body)).json()
+    assert page["numberMatched"] == page["numberReturned"] == 1
+    assert page["features"][0]["id"] == 1
+    assert page["features"][0]["geometry"] == expected.json()["features"][0]["geometry"]
+    hole = [[-1, -1], [3, -1], [3, 3], [-1, 3], [-1, -1]]
+    outer = [[-2, -2], [7, -2], [7, 7], [-2, 7], [-2, -2]]
+    ring = {"type": "Polygon", "coordinates": [outer, hole]}
+    result = await client.post(path, json={"intersects": ring})
+    assert [feature["id"] for feature in result.json()["features"]] == [3]
+    assert not (
+        await client.post(path, json={**body, "datetime": "2024-01-01T00:00:00Z"})
+    ).json()["features"]
+
+    # A detailed outline must stay in the POST body on subsequent pages.
+    edge = [[i / 2000, 0] for i in range(8000)]
+    body["intersects"] = {
+        "type": "MultiPolygon",
+        "coordinates": [[[*edge, [6, 0], [6, 6], [0, 6], [0, 0]]]],
+    }
+    for query, token in [("", "cursor"), ("&count=exact", "offset")]:
+        first = await client.post(path + "?utm_source=test" + query, json=body)
+        assert len(first.request.content) > 65536
+        assert first.json()["features"][0]["id"] == 1
+        (link,) = first.json()["links"]
+        assert link["method"] == "POST" and link["href"] == first.links["next"]["url"]
+        assert link["href"].endswith(f"/search?utm_source=test{query}&{token}=1")
+        last = (await client.post(link["href"], json=body)).json()
+        assert last["features"][0]["id"] == 3 and not last["links"]
+
+    for coords in [
+        [],
+        [*triangle[:-1], [1, 1]],
+        [[0, 0], [2, 2], [0, 2], [2, 0], [0, 0]],
+        [[0, 0], [181, 0], [0, 1], [0, 0]],
+        [[179, 0], [-179, 0], [179, 1], [179, 0]],
+    ]:
+        bad = {"type": "Polygon", "coordinates": [coords]}
+        assert (await client.post(path, json={"intersects": bad})).status_code == 422
+    small = {"intersects": ring}
+    for bad in [{}, {**small, "bbox": [0, 0, 6, 6]}, {**small, "limit": 0}]:
+        assert (await client.post(path, json=bad)).status_code == 422
+    assert (await client.post(path + "?bbox=0,0,1,1", json=small)).status_code == 422
+    assert (await client.post("public.cls/search", json=small)).status_code == 404
+    assert (await client.post("api.area_catalog/search", json=small)).status_code == 422
+    huge = {"type": "Polygon", "coordinates": [triangle * 12501]}
+    assert (await client.post(path, json={"intersects": huge})).status_code == 413
+
+    async def chunks():
+        yield b" " * 5_000_000
+        yield b"{}"
+
+    assert (
+        await client.post(
+            path, content=chunks(), headers={"Content-Type": "application/json"}
+        )
+    ).status_code == 413
 
 
 async def check_classification_filters(client):
