@@ -87,9 +87,15 @@ async def test_published_skill_and_install_bundle():
         assert schema.status_code == 200
         assert schema.json()["externalDocs"]["url"].endswith("/guide")
         items = schema.json()["paths"]["/collections/{collectionId}/items"]["get"]
-        assert {"q", "area_type", "area_id", "count", "cursor"} <= {
-            p["name"] for p in items["parameters"] if p["in"] == "query"
-        }
+        assert {
+            "q",
+            "area_type",
+            "area_id",
+            "classification",
+            "automatic_classification",
+            "count",
+            "cursor",
+        } <= {p["name"] for p in items["parameters"] if p["in"] == "query"}
         assert (await client.get("/robots.txt")).status_code == 200
 
 

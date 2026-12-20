@@ -286,6 +286,7 @@ async def test_curated_collections(postgresql, monkeypatch):
         ).status_code == 422
         await check_pagination(client, handler, monkeypatch)
         await check_query_errors(client, handler, monkeypatch)
+        await check_classification_filters(client)
         result = await client.get("api.curated_slicks/items?bbox=0,0,6,6")
         slicks = result.json()["features"]
         assert [row["id"] for row in slicks] == [1, 3]
@@ -558,6 +559,50 @@ async def check_first_match_commit(editor):
         ).fetchone() == (False,)
 
 
+async def check_classification_filters(client):
+    # Slick 1 has a VESSEL review overriding LAND. Slick 3 is automatically
+    # VESSEL but unreviewed, so only the first belongs in a human search.
+    path = "api.curated_slicks/items"
+    result = await client.get(path + "?classification=anthro&count=exact")
+    assert result.json()["numberMatched"] == 1
+    (slick,) = result.json()["features"]
+    assert slick["id"] == 1 and slick["properties"]["classification"] == "VESSEL"
+    exact = await client.get(path, params={"filter": "classification = 'ANTHRO'"})
+    assert exact.json()["features"] == []
+    assert (await client.get(path + "?classification=ANTHRO&cursor=1")).json()[
+        "features"
+    ] == []
+    raw = await client.get(
+        "api.raw_detections/items?classification=anthro&automatic_classification=not_oil"
+    )
+    assert [row["id"] for row in raw.json()["features"]] == [1]
+    pairs = await client.get(
+        "api.source_associations/items?classification=ANTHRO&source_type=INFRA"
+    )
+    assert [row["id"] for row in pairs.json()["features"]] == [12]
+
+    catalog = "api.classification_catalog/items"
+    result = await client.get(catalog + "?classification=Anthro")
+    assert {row["id"] for row in result.json()["features"]} == {
+        "ANTHRO",
+        "INFRA",
+        "VESSEL",
+        "OLD_VESSEL",
+        "REC_VESSEL",
+        "COIN_VESSEL",
+    }
+    result = await client.get(catalog + "?classification=rec_vessel,NATURAL&sortby=id")
+    assert [row["id"] for row in result.json()["features"]] == [
+        "COIN_VESSEL",
+        "NATURAL",
+        "REC_VESSEL",
+    ]
+    for value in ("ANTHRO,typo", "ANTHRO,", "typo"):
+        assert (
+            await client.get(path, params={"classification": value})
+        ).status_code == 422
+
+
 async def check_query_errors(client, handler, monkeypatch):
     path = "api.curated_slicks/items"
     missing = await client.get("api.not_registered/items")
@@ -686,7 +731,13 @@ async def check_curated_sources(client):
         "INFRA": ["p1"],
     }
     assert "next" not in (await client.get(combined)).links
-    for extra in ("offset=1", "cursor=1", "bbox=5,5,6,6", "filter=id%20%3D%203"):
+    for extra in (
+        "offset=1",
+        "cursor=1",
+        "bbox=5,5,6,6",
+        "filter=id%20%3D%203",
+        "classification=NATURAL",
+    ):
         assert (await client.get(f"{combined}&{extra}")).json()["features"] == []
 
     # The verified infrastructure match has a negative score. Its slick still qualifies.

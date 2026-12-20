@@ -2572,6 +2572,8 @@
               Before quoting a count, check which detections a person has reviewed.
               <code>classification_name</code> gives the latest human assessment. A blank value means
               no human classification is recorded. Keep ambiguous reviews separate.
+              Try <code>classification=anthro</code> to include infrastructure, vessels and
+              all their subclasses. Each result keeps the specific label the reviewer chose.
             </p>
             <div class="lab" data-examples="review"></div>
             <p>
@@ -2879,8 +2881,15 @@
                     </td>
                   </tr>
                   <tr>
+                    <td><code>classification</code></td>
+                    <td>Match a human review code and all its subclasses. Codes ignore case.
+                      Use commas to include several groups. For just the parent label, use
+                      <code>filter=classification = 'ANTHRO'</code>. On raw detections,
+                      <code>automatic_classification</code> searches automatic labels separately.</td>
+                  </tr>
+                  <tr>
                     <td>Field name</td>
-                    <td>For an exact match, use a field as the parameter name. For example,
+                    <td>Other fields match the exact value. For example,
                       <code data-group="filters">source_type=VESSEL</code> selects vessel matches in <code>api.source_associations</code>.</td>
                   </tr>
                 </tbody>
@@ -3723,7 +3732,7 @@ if (ids?.length) {
         ],
         [
           "classes", "classification_catalog", "Read a review label",
-          "Follow parent_id from COIN_VESSEL to REC_VESSEL, then VESSEL. This lets you group specific reviews under broader labels.",
+          "Follow parent_id from COIN_VESSEL to REC_VESSEL, VESSEL and ANTHRO. Add classification: \"anthro\" to the query to list just that group.",
           "Use this list as a dictionary. A detection’s classification field records the actual human review.",
         ],
         [
@@ -3820,13 +3829,11 @@ console.log(data.features.map(({id, properties: p}) => ({
       )
       example(
         "review", "Find human-reviewed detections",
-        "Try adding AMBIGUOUS to the list. Which record appears?",
-        `const codes = ["ANTHRO", "INFRA", "NATURAL", "VESSEL",
-  "OLD_VESSEL", "REC_VESSEL", "COIN_VESSEL"]
-${pageCode(slicks, `${area},
-  filter: "classification IN ('" + codes.join("','") + "')",
+        "Enter anthro to see anthropogenic reviews, or vessel to narrow the search to vessel subclasses.",
+        pageCode(slicks, `${area},
+  classification: "ANTHRO,NATURAL",
   properties: "id,classification,classification_name,reviewed_at,is_event_fragment",
-  limit: 100`)}`,
+  limit: 100`),
         "This starts with reviews that indicate apparent oil. A blank classification means no human label is available.",
         1,
       )
@@ -4389,6 +4396,8 @@ console.log(data)`,
         q: ["filters", "Name or ID", "Search an area name, EEZ sovereign or exact provider ID."],
         area_type: ["filters", "Area type", "Use a code from api.area_type_catalog."],
         area_id: ["filters", "Area IDs", "Use Cerulean IDs from api.area_catalog."],
+        classification: ["filters", "Review classes", "Include each code and all its subclasses. Separate codes with commas."],
+        automatic_classification: ["filters", "Automatic classes", "Match automatic codes and subclasses before human review."],
         source_type: ["filters", "Source type", "Choose a type of source, such as a vessel or platform."],
         source_ext_id: ["filters", "Source ID", "The provider’s identifier, including any leading zeros."],
         filter: ["filters", "Condition", "Keep records that meet a condition, such as a minimum slick area."],
@@ -4413,7 +4422,7 @@ console.log(data)`,
         json: ["", "Read data", "Read the JSON reply as a JavaScript value."],
         log: ["", "Show result", "The guide shows the last value printed here. Elsewhere it appears in the console."],
       }
-      // A collection field used as a query parameter is an equality filter.
+      // Other collection fields match by equality.
       const fieldFilter = ["filters", "Match field", "Keep records with this exact field value."]
       const note = key => Object.hasOwn(lineNotes, key) ? lineNotes[key] : fieldFilter
       for (const code of document.querySelectorAll("article code")) {
@@ -4533,6 +4542,7 @@ console.log(data)`,
           area: date, observations: date, empty: date,
           places: ["Name or ID", "text", /^(\s*q:\s*")((?:[^"\\\x00-\x1f]|\\["\\])*)(?=")/m],
           byArea: ["Area IDs", "text", /^(\s*area_id:\s*")([\d,]*)(?=")/m],
+          review: ["Class codes", "text", /^(\s*classification:\s*")([\w, ]*)(?=")/m],
           memberships: ["Detection ID", "text", /^(\s*slick_id:\s*")(\d+)(?=")/m],
           raw: detection, precursors: detection, one: detection, scene: detection,
           vessel: ["Vessel MMSI", "text", source],
@@ -4556,6 +4566,7 @@ console.log(data)`,
           caption.firstChild.textContent = control[0]
           input.type = control[1]
           input.pattern = id === "places" ? ".*" : id === "byArea" ? "[0-9]+(,[0-9]+)*" :
+            id === "review" ? "[A-Za-z0-9_]+(, *[A-Za-z0-9_]+)*" :
             control === detection || id === "memberships" ? "[0-9]+" : "[a-zA-Z0-9_.\\-]+"
           const value = id === "places" ? JSON.parse('"' + match[2] + '"') : match[2]
           if (input.value !== value) input.value = value

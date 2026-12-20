@@ -110,6 +110,7 @@ async function check(browser) {
     assert(requests.length > start, key)
     const first = requests[start]
     if (key === "byArea") assert.equal(first.searchParams.get("area_id"), "7,8")
+    if (key === "review") assert.equal(first.searchParams.get("classification"), "ANTHRO,NATURAL")
     if (key === "linked") {
       assert.equal(first.pathname, "/collections/api.curated_slicks/items")
       assert.equal(first.searchParams.get("source_type"), "VESSEL")
@@ -455,6 +456,7 @@ console.log(data)`))
     ["places", "Name or ID", "France", "q"],
     ["places", "Name or ID", "05677", "q"],
     ["places", "Name or ID", "5677", "q"],
+    ["review", "Class codes", "anthro", "classification"],
     ["vessel", "Vessel MMSI", "000000013", "source_ext_id"],
     ["raw", "Detection ID", "1039", "ids"],
     ["memberships", "Detection ID", "43", "slick_id"],

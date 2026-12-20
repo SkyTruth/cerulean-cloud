@@ -272,6 +272,7 @@ class _PagedCollection(PgCollection):
     """Use TiPG's feature query without its unconditional full count."""
 
     _id_window: Optional[tuple[int, int]] = None
+    _class_filters: dict[str, list[str]] = {}
     _area_filter: Optional[SqlBlock] = None
     _source_filter: Optional[SqlBlock] = None
 
@@ -299,6 +300,13 @@ class _PagedCollection(PgCollection):
             ) from exc
 
     def _where(self, **filters):
+        if self._class_filters:
+            # Replace TiPG's equality on the requested codes, leaving CQL2 exact.
+            filters["properties"] = [
+                (key, value)
+                for key, value in filters["properties"]
+                if key not in self._class_filters
+            ]
         try:
             where = super()._where(**filters)
         except TypeError as exc:
@@ -307,6 +315,9 @@ class _PagedCollection(PgCollection):
             raise HTTPException(
                 422, "Check the field names and types in filter."
             ) from exc
+        for key, codes in self._class_filters.items():
+            field = "id" if self.id == "api.classification_catalog" else key
+            where.logic &= V(field) == Func("ANY", codes)
         if self._area_filter is not None:
             where.logic &= self._area_filter
         if self._source_filter is not None:
@@ -325,6 +336,34 @@ class _PagedCollection(PgCollection):
         )
         return clauses.Where(V("id") == Func("ANY", Func("ARRAY", ids)))
 
+    async def _prepare_classes(self, request: Request):
+        params = request.query_params
+        groups = {
+            key: {code.strip().upper() for code in params[key].split(",")}
+            for key in ("classification", "automatic_classification")
+            if key in params
+        }
+        if not groups:
+            return
+        async with request.app.state.pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT root.short_name, member.short_name
+                FROM public.cls root
+                CROSS JOIN LATERAL public.get_slick_subclses(root.id) member
+                WHERE root.short_name = ANY($1) AND member.short_name IS NOT NULL
+                """,
+                list(set.union(*groups.values())),
+            )
+        for key, roots in groups.items():
+            if not roots.issubset(root for root, _ in rows):
+                raise HTTPException(
+                    422, f"Use {key} codes from api.classification_catalog."
+                )
+            self._class_filters[key] = sorted(
+                {code for root, code in rows if root in roots}
+            )
+
     async def _prepare_filters(self, request: Request):
         params = request.query_params
         curated = self.id == "api.curated_slicks"
@@ -338,6 +377,8 @@ class _PagedCollection(PgCollection):
                     "Use source_type with source_ext_id on api.curated_slicks or api.source_associations.",
                 )
             column = self.get_column(key)
+            if key == "classification" and self.id == "api.classification_catalog":
+                column = self.id_column
             if key not in controls and column is None:
                 raise HTTPException(422, f"Unknown parameter {key} for {self.id}.")
             if column and column.json_type == "array":
@@ -356,6 +397,7 @@ class _PagedCollection(PgCollection):
                         422, f"Use one {key} value on {' or '.join(collections)}."
                     )
 
+        await self._prepare_classes(request)
         if self.id == "api.area_catalog" and "identifiers" in params:
             raise HTTPException(422, "Use q to search for a provider ID.")
         if "geometry" in params:

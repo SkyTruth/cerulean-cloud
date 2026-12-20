@@ -121,7 +121,9 @@ cerulean_get api.source_catalog/items structures.geojson \
   --data-urlencode f=geojson --data-urlencode bbox=11,32,20,42 --data-urlencode sortby=id
 ```
 
-**Rank large detections, then check reviews.** This example restricts the list to positive matches and full areas over 5 km². Compare against the unfiltered scoped count. For human-classified apparent oil use `classification IN ('ANTHRO','NATURAL','INFRA','VESSEL','OLD_VESSEL','REC_VESSEL','COIN_VESSEL')`. Report ambiguous and unreviewed detections separately.
+**Find a review class and its subclasses.** On `api.curated_slicks`, `api.raw_detections` and `api.source_associations`, `classification=anthro` finds human reviews labeled `ANTHRO`, `INFRA`, `VESSEL` or any more specific subclass, including `COIN_VESSEL`. Each result keeps its actual review code. Try the same parameter on `api.classification_catalog/items` to list the included codes. For only the parent label use `filter=classification = 'ANTHRO'`. On raw detections, use `automatic_classification` to search the automatic labels separately.
+
+**Rank large detections, then check reviews.** This example restricts the list to positive matches and full areas over 5 km². Compare against the unfiltered scoped count. For human-classified apparent oil add `classification=ANTHRO,NATURAL`. Commas match either group. Report ambiguous and unreviewed detections separately.
 
 ```sh
 cerulean_get api.curated_slicks/items ranked.geojson \
