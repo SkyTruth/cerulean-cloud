@@ -692,145 +692,87 @@ CREATE TABLE public.slick (
 --
 
 CREATE VIEW api.raw_detections AS
- SELECT d.id,
-    d.slick_timestamp,
-    d.geometry,
-    d.created_at,
-    d.scene_id,
-    d.processing_git_tag,
-    d.sea_ice_date,
-    d.vessel_analyzed_at,
-    d.infrastructure_analyzed_at,
-    d.area_m2,
-    d.length_m,
-    d.perimeter_m,
-    d.polsby_popper,
-    d.fill_factor,
-    d.aspect_ratio_factor,
-    d.slick_confidence,
-    d.classification,
-    d.classification_name,
-    d.reviewed_at,
-    d.review_confidence,
-    d.is_event_fragment,
-    d.max_source_score,
-    d.slick_url,
-    d.active,
-    d.automatic_classification,
-    d.run_id,
-    d.precursor_ids,
-    d.exclusion_reason,
-    d.is_curated,
-    d.source_count,
-    d.verified_source_count,
-    d.source_ids,
+ SELECT s.id,
+    s.slick_timestamp,
+    (s.geometry)::public.geometry AS geometry,
+    s.create_time AS created_at,
+    scene.scene_id,
+    r.git_tag AS processing_git_tag,
+    r.sea_ice_date,
+    NULLIF(r.asa_vessel_time, '1970-01-01 00:00:00'::timestamp without time zone) AS vessel_analyzed_at,
+    NULLIF(r.asa_infra_time, '1970-01-01 00:00:00'::timestamp without time zone) AS infrastructure_analyzed_at,
+    s.area AS area_m2,
+    s.length AS length_m,
+    s.perimeter AS perimeter_m,
+    s.polsby_popper,
+    s.fill_factor,
+    s.aspect_ratio_factor,
+    s.geometric_slick_potential AS slick_confidence,
+    c.short_name AS classification,
+    c.long_name AS classification_name,
+    review.update_time AS reviewed_at,
+    review.confidence AS review_confidence,
+    review.is_duplicate AS is_event_fragment,
+    score.max_source_score,
+    (((('https://cerulean.skytruth.org/slicks/'::text || s.id) || '?slick_id='::text) || s.id) || '&utm_source=cerulean_api&utm_medium=referral&utm_campaign=slick_details'::text) AS slick_url,
+    s.active,
+    automatic.short_name AS automatic_classification,
+    s.orchestrator_run AS run_id,
+    s.precursor_slicks AS precursor_ids,
+    screen.exclusion_reason,
+    (screen.exclusion_reason IS NULL) AS is_curated,
+    matches.source_count,
+    matches.verified_source_count,
+    matches.source_ids,
     v.updated_at,
     COALESCE(v.revision, (0)::bigint) AS revision
-   FROM (( SELECT d_1.id,
-            d_1.slick_timestamp,
-            d_1.geometry,
-            d_1.created_at,
-            d_1.scene_id,
-            d_1.processing_git_tag,
-            d_1.sea_ice_date,
-            d_1.vessel_analyzed_at,
-            d_1.infrastructure_analyzed_at,
-            d_1.area_m2,
-            d_1.length_m,
-            d_1.perimeter_m,
-            d_1.polsby_popper,
-            d_1.fill_factor,
-            d_1.aspect_ratio_factor,
-            d_1.slick_confidence,
-            d_1.classification,
-            d_1.classification_name,
-            d_1.reviewed_at,
-            d_1.review_confidence,
-            d_1.is_event_fragment,
-            d_1.max_source_score,
-            d_1.slick_url,
-            d_1.active,
-            d_1.automatic_classification,
-            d_1.run_id,
-            d_1.precursor_ids,
-            d_1.exclusion_reason,
-            (d_1.exclusion_reason IS NULL) AS is_curated,
-            matches.source_count,
-            matches.verified_source_count,
-            matches.source_ids
-           FROM (( SELECT s.id,
-                    s.slick_timestamp,
-                    (s.geometry)::public.geometry AS geometry,
-                    s.create_time AS created_at,
-                    scene.scene_id,
-                    r.git_tag AS processing_git_tag,
-                    r.sea_ice_date,
-                    NULLIF(r.asa_vessel_time, '1970-01-01 00:00:00'::timestamp without time zone) AS vessel_analyzed_at,
-                    NULLIF(r.asa_infra_time, '1970-01-01 00:00:00'::timestamp without time zone) AS infrastructure_analyzed_at,
-                    s.area AS area_m2,
-                    s.length AS length_m,
-                    s.perimeter AS perimeter_m,
-                    s.polsby_popper,
-                    s.fill_factor,
-                    s.aspect_ratio_factor,
-                    s.geometric_slick_potential AS slick_confidence,
-                    c.short_name AS classification,
-                    c.long_name AS classification_name,
-                    review.update_time AS reviewed_at,
-                    review.confidence AS review_confidence,
-                    review.is_duplicate AS is_event_fragment,
-                    score.max_source_score,
-                    (((('https://cerulean.skytruth.org/slicks/'::text || s.id) || '?slick_id='::text) || s.id) || '&utm_source=cerulean_api&utm_medium=referral&utm_campaign=slick_details'::text) AS slick_url,
-                    s.active,
-                    automatic.short_name AS automatic_classification,
-                    s.orchestrator_run AS run_id,
-                    s.precursor_slicks AS precursor_ids,
-                        CASE
-                            WHEN (NOT s.active) THEN 'inactive'::text
-                            WHEN (COALESCE(review.cls, (s.cls)::bigint) IN ( WITH RECURSIVE excluded AS (
-                                     SELECT cls.id
-                                       FROM public.cls
-                                      WHERE (cls.short_name = 'NOT_OIL'::text)
-                                    UNION
-                                     SELECT x.id
-                                       FROM (public.cls x
-                                         JOIN excluded e ON ((x.supercls = e.id)))
-                                    )
-                             SELECT excluded.id
-                               FROM excluded)) THEN 'not_oil'::text
-                            WHEN (score.max_source_score <= (0)::double precision) THEN 'nonpositive_score'::text
-                            WHEN ((score.max_source_score IS NULL) AND ((s.geometric_slick_potential > (0.8)::double precision) IS NOT TRUE)) THEN 'low_or_missing_confidence'::text
-                            ELSE NULL::text
-                        END AS exclusion_reason
-                   FROM ((((((public.slick s
-                     LEFT JOIN public.orchestrator_run r ON ((r.id = s.orchestrator_run)))
-                     LEFT JOIN public.sentinel1_grd scene ON ((scene.id = r.sentinel1_grd)))
-                     LEFT JOIN public.cls automatic ON ((automatic.id = s.cls)))
-                     LEFT JOIN LATERAL ( SELECT h.cls,
-                            h.update_time,
-                            h.confidence,
-                            h.is_duplicate
-                           FROM public.hitl_slick h
-                          WHERE (h.slick = s.id)
-                          ORDER BY h.update_time DESC, h.id DESC
-                         LIMIT 1) review ON (true))
-                     LEFT JOIN public.cls c ON ((c.id = review.cls)))
-                     LEFT JOIN LATERAL ( SELECT a.collated_score AS max_source_score
-                           FROM public.slick_to_source a
-                          WHERE ((a.slick = s.id) AND a.active AND (a.hitl_verification IS NOT FALSE) AND (a.collated_score IS NOT NULL))
-                          ORDER BY a.collated_score DESC
-                         LIMIT 1) score ON (true))) d_1
-             LEFT JOIN LATERAL ( SELECT (COALESCE(sum(grouped.n), (0)::numeric))::bigint AS source_count,
-                    (COALESCE(sum(grouped.verified), (0)::numeric))::bigint AS verified_source_count,
-                    COALESCE(jsonb_object_agg(grouped.source_type, grouped.ids), '{}'::jsonb) AS source_ids
-                   FROM ( SELECT candidates.source_type,
-                            count(*) AS n,
-                            count(*) FILTER (WHERE candidates.source_verified) AS verified,
-                            jsonb_agg(candidates.source_ext_id ORDER BY candidates.source_ext_id) AS ids
-                           FROM api_private.candidates
-                          WHERE (candidates.slick_id = d_1.id)
-                          GROUP BY candidates.source_type) grouped) matches ON ((d_1.exclusion_reason IS NULL)))) d
-     LEFT JOIN api_private.detection_version v ON ((v.slick_id = d.id)));
+   FROM (((((((((public.slick s
+     LEFT JOIN public.orchestrator_run r ON ((r.id = s.orchestrator_run)))
+     LEFT JOIN public.sentinel1_grd scene ON ((scene.id = r.sentinel1_grd)))
+     LEFT JOIN public.cls automatic ON ((automatic.id = s.cls)))
+     LEFT JOIN LATERAL ( SELECT h.cls,
+            h.update_time,
+            h.confidence,
+            h.is_duplicate
+           FROM public.hitl_slick h
+          WHERE (h.slick = s.id)
+          ORDER BY h.update_time DESC, h.id DESC
+         LIMIT 1) review ON (true))
+     LEFT JOIN public.cls c ON ((c.id = review.cls)))
+     LEFT JOIN LATERAL ( SELECT a.collated_score AS max_source_score
+           FROM public.slick_to_source a
+          WHERE ((a.slick = s.id) AND a.active AND (a.hitl_verification IS NOT FALSE) AND (a.collated_score IS NOT NULL))
+          ORDER BY a.collated_score DESC
+         LIMIT 1) score ON (true))
+     CROSS JOIN LATERAL ( SELECT
+                CASE
+                    WHEN (NOT s.active) THEN 'inactive'::text
+                    WHEN (COALESCE(review.cls, (s.cls)::bigint) IN ( WITH RECURSIVE excluded AS (
+                             SELECT cls.id
+                               FROM public.cls
+                              WHERE (cls.short_name = 'NOT_OIL'::text)
+                            UNION
+                             SELECT x.id
+                               FROM (public.cls x
+                                 JOIN excluded e ON ((x.supercls = e.id)))
+                            )
+                     SELECT excluded.id
+                       FROM excluded)) THEN 'not_oil'::text
+                    WHEN (score.max_source_score <= (0)::double precision) THEN 'nonpositive_score'::text
+                    WHEN ((score.max_source_score IS NULL) AND ((s.geometric_slick_potential > (0.8)::double precision) IS NOT TRUE)) THEN 'low_or_missing_confidence'::text
+                    ELSE NULL::text
+                END AS exclusion_reason) screen)
+     LEFT JOIN LATERAL ( SELECT (COALESCE(sum(grouped.n), (0)::numeric))::bigint AS source_count,
+            (COALESCE(sum(grouped.verified), (0)::numeric))::bigint AS verified_source_count,
+            COALESCE(jsonb_object_agg(grouped.source_type, grouped.ids), '{}'::jsonb) AS source_ids
+           FROM ( SELECT candidates.source_type,
+                    count(*) AS n,
+                    count(*) FILTER (WHERE candidates.source_verified) AS verified,
+                    jsonb_agg(candidates.source_ext_id ORDER BY candidates.source_ext_id) AS ids
+                   FROM api_private.candidates
+                  WHERE (candidates.slick_id = s.id)
+                  GROUP BY candidates.source_type) grouped) matches ON ((screen.exclusion_reason IS NULL)))
+     LEFT JOIN api_private.detection_version v ON ((v.slick_id = s.id)));
 
 
 --
@@ -2986,6 +2928,13 @@ CREATE INDEX idx_aoi_i18n_locale_published ON public.aoi_i18n USING btree (local
 --
 
 CREATE INDEX idx_aoi_type_i18n_locale_published ON public.aoi_type_i18n USING btree (locale) WHERE (status = 'published'::text);
+
+
+--
+-- Name: idx_api_area_type; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_api_area_type ON public.aoi_type USING btree (short_name) WHERE (short_name = ANY (ARRAY['EEZ'::text, 'IHO'::text, 'MPA'::text]));
 
 
 --

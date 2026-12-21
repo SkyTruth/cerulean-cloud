@@ -68,6 +68,28 @@ def test_blank_upgrade(database, postgresql):
     assert snapshot.revision(postgresql.cursor()) == scripts.get_current_head()
 
 
+def test_v2_retry_rejects_invalid_index(database, postgresql):
+    config = Config("alembic.ini")
+    command.upgrade(config, BASE)
+    postgresql.autocommit = True
+    postgresql.execute("""
+        INSERT INTO sentinel1_grd (scene_id, start_time, end_time, url, geometry)
+        SELECT 'scene-' || n, now(), now(), 'private', 'POLYGON((0 0,1 0,1 1,0 0))'
+        FROM generate_series(1, 2) n
+    """)
+    # A failed concurrent build leaves a real invalid index under the expected name.
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        postgresql.execute(
+            "CREATE UNIQUE INDEX CONCURRENTLY idx_api_scene_time ON sentinel1_grd (start_time)"
+        )
+    with pytest.raises(RuntimeError, match=r"Invalid index public\.idx_api_scene_time"):
+        command.upgrade(config, V2)
+    assert snapshot.revision(postgresql.cursor()) == BASE
+    postgresql.execute("DROP INDEX CONCURRENTLY public.idx_api_scene_time")
+    command.upgrade(config, V2)
+    assert snapshot.revision(postgresql.cursor()) == V2
+
+
 @pytest.fixture
 def history(database, postgresql, tmp_path, monkeypatch, request):
     command.upgrade(Config("alembic.ini"), BASE)

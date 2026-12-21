@@ -441,13 +441,23 @@ on `orchestrator_run` before dropping the original column. Test that upgrade fro
 populated v2 database.
 
 For the first v2 rollout, schedule a quiet write window. Trigger installation
-can queue ingestion behind a long transaction. Rehearse the migration on STAGING,
-check ingestion and ASA write times, and test an exclusion with the tagging role.
-It needs UPDATE permission on `public.slick` to lock affected rows. Batch large
-imports because each new source identity takes an advisory lock until commit.
-After an interrupted concurrent index build, check `pg_index.indisvalid` for
-`idx_api_*` before retrying. An invalid index can cause `IF NOT EXISTS` to
-skip the rebuild. Once PROD serves the v2 collections,
+can queue ingestion behind a long transaction. Rehearse on STAGING and check
+ingestion and ASA write times. As the tagging role, run this permission check
+before migrating. It should return zero rows without an error.
+
+```sql
+SELECT id FROM public.slick LIMIT 0 FOR NO KEY UPDATE;
+```
+
+The lock requires `SELECT` on `id` and `UPDATE` on at least one column of
+`public.slick`. After upgrading, test an exclusion with the same role. Batch
+large imports because each new source identity takes an advisory lock until
+commit.
+
+If a retry reports an invalid index, check `pg_stat_progress_create_index` for
+an active build. Once the build has stopped, verify the named index is still
+invalid in `pg_index`, drop only that index concurrently and retry the upgrade.
+Once PROD serves the v2 collections,
 [publish the explorer](docs/agent-skills/README.md) from `main`.
 
 **Publishing public areas.** The first release registers existing public EEZ, IHO

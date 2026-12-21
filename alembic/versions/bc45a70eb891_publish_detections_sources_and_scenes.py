@@ -7,6 +7,8 @@ down_revision = "9c73b5c1d2e4"
 branch_labels = None
 depends_on = None
 
+_PUBLIC_SOURCE_TYPES = "('VESSEL', 'INFRA', 'NATURAL')"
+
 # A Sentinel-1 scene is local. Split a wrapped ring at the date line before
 # planar bbox tests and GeoJSON serialization. Index the same expression.
 _SCENE_GEOMETRY = """
@@ -20,26 +22,41 @@ def upgrade() -> None:
     # Build on the live tables without blocking ingestion. The existing unique
     # (slick, source) constraint already covers lookups by slick alone.
     with op.get_context().autocommit_block():
-        for index in (
-            "idx_api_review ON public.hitl_slick (slick, update_time DESC, id DESC)",
-            "idx_api_time ON public.slick (slick_timestamp, id) WHERE active",
-            "idx_api_score ON public.slick_to_source (slick, collated_score DESC) "
-            "WHERE active AND hitl_verification IS NOT FALSE AND collated_score IS NOT NULL",
-            "idx_api_raw_time ON public.slick (slick_timestamp, id)",
+        conn = op.get_bind()
+        for name, definition in (
+            ("idx_api_review", "hitl_slick (slick, update_time DESC, id DESC)"),
+            ("idx_api_time", "slick (slick_timestamp, id) WHERE active"),
+            (
+                "idx_api_score",
+                "slick_to_source (slick, collated_score DESC) "
+                "WHERE active AND hitl_verification IS NOT FALSE AND collated_score IS NOT NULL",
+            ),
+            ("idx_api_raw_time", "slick (slick_timestamp, id)"),
             # PostgreSQL 18.6 and 18.7 deparse AT TIME ZONE with different parentheses in indexes.
-            "idx_api_scene_time ON public.sentinel1_grd (timezone('UTC', start_time), id)",
-            f"idx_api_scene_geom ON public.sentinel1_grd USING gist (({_SCENE_GEOMETRY}))",
+            ("idx_api_scene_time", "sentinel1_grd (timezone('UTC', start_time), id)"),
+            ("idx_api_scene_geom", f"sentinel1_grd USING gist (({_SCENE_GEOMETRY}))"),
         ):
-            op.execute(f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {index}")
+            op.execute(
+                f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} ON public.{definition}"
+            )
+            # IF NOT EXISTS also skips an invalid index left by an interrupted build.
+            valid = conn.exec_driver_sql(
+                f"SELECT indisvalid FROM pg_index WHERE indexrelid = 'public.{name}'::regclass"
+            ).scalar()
+            if not valid:
+                raise RuntimeError(
+                    f"Invalid index public.{name}. Confirm the build failed, "
+                    "then drop the index concurrently and retry the migration."
+                )
 
-    op.execute("""
+    op.execute(f"""
         CREATE SCHEMA api;
         CREATE SCHEMA api_private;
 
         -- Public type codes are item IDs. Together with the existing source
         -- (ext_id, type) key this also makes infrastructure IDs unambiguous.
         CREATE UNIQUE INDEX idx_api_source_type ON public.source_type (short_name)
-        WHERE short_name IN ('VESSEL', 'INFRA', 'NATURAL');
+        WHERE short_name IN {_PUBLIC_SOURCE_TYPES};
 
         CREATE VIEW api.classification_catalog AS
         SELECT c.short_name AS id, c.long_name AS name, c.description,
@@ -51,7 +68,7 @@ def upgrade() -> None:
         CREATE VIEW api.source_type_catalog AS
         SELECT short_name AS id, long_name AS name, citation, ext_id_name
         FROM public.source_type
-        WHERE short_name IN ('VESSEL', 'INFRA', 'NATURAL');
+        WHERE short_name IN {_PUBLIC_SOURCE_TYPES};
 
         -- Share one visibility rule between the summary and the individual matches.
         -- DARK identifiers encode length and cannot identify an individual source.
@@ -65,10 +82,12 @@ def upgrade() -> None:
         FROM public.slick_to_source a
         JOIN public.source s ON s.id = a.source
         JOIN public.source_type t ON t.id = s.type
-        WHERE t.short_name IN ('VESSEL', 'INFRA', 'NATURAL')
+        WHERE t.short_name IN {_PUBLIC_SOURCE_TYPES}
           AND a.active AND a.hitl_verification IS NOT FALSE
           AND (a.collated_score > 0 OR a.hitl_verification IS TRUE);
+    """)
 
+    op.execute("""
         -- Only touched detections get a revision. No historical backfill.
         CREATE TABLE api_private.detection_version (
             slick_id bigint PRIMARY KEY REFERENCES public.slick(id) ON DELETE CASCADE,
@@ -124,71 +143,69 @@ def upgrade() -> None:
 
         -- Keep the screening rules in one view. Human review overrides the automatic class.
         CREATE VIEW api.raw_detections AS
-        SELECT d.*, v.updated_at, COALESCE(v.revision, 0) AS revision
-        FROM (
-            SELECT d.*, d.exclusion_reason IS NULL AS is_curated,
-                   matches.source_count, matches.verified_source_count, matches.source_ids
+        SELECT s.id, s.slick_timestamp, s.geometry::geometry AS geometry,
+               s.create_time AS created_at, scene.scene_id, r.git_tag AS processing_git_tag,
+               r.sea_ice_date, NULLIF(r.asa_vessel_time, TIMESTAMP 'epoch') AS vessel_analyzed_at,
+               NULLIF(r.asa_infra_time, TIMESTAMP 'epoch') AS infrastructure_analyzed_at,
+               s.area AS area_m2, s.length AS length_m, s.perimeter AS perimeter_m,
+               s.polsby_popper, s.fill_factor, s.aspect_ratio_factor,
+               s.geometric_slick_potential AS slick_confidence,
+               c.short_name AS classification, c.long_name AS classification_name,
+               review.update_time AS reviewed_at, review.confidence AS review_confidence,
+               review.is_duplicate AS is_event_fragment, score.max_source_score,
+               'https://cerulean.skytruth.org/slicks/' || s.id || '?slick_id=' || s.id
+                 || '&utm_source=cerulean_api&utm_medium=referral&utm_campaign=slick_details'
+                 AS slick_url,
+               s.active, automatic.short_name AS automatic_classification,
+               s.orchestrator_run AS run_id, s.precursor_slicks AS precursor_ids,
+               screen.exclusion_reason, screen.exclusion_reason IS NULL AS is_curated,
+               matches.source_count, matches.verified_source_count, matches.source_ids,
+               v.updated_at, COALESCE(v.revision, 0) AS revision
+        FROM public.slick s
+        LEFT JOIN public.orchestrator_run r ON r.id = s.orchestrator_run
+        LEFT JOIN public.sentinel1_grd scene ON scene.id = r.sentinel1_grd
+        LEFT JOIN public.cls automatic ON automatic.id = s.cls
+        LEFT JOIN LATERAL (
+            SELECT h.cls, h.update_time, h.confidence, h.is_duplicate
+            FROM public.hitl_slick h WHERE h.slick = s.id
+            ORDER BY h.update_time DESC, h.id DESC LIMIT 1
+        ) review ON true
+        LEFT JOIN public.cls c ON c.id = review.cls
+        -- Hidden types still count for screening. Zero is different from no score.
+        LEFT JOIN LATERAL (
+            SELECT a.collated_score AS max_source_score
+            FROM public.slick_to_source a
+            WHERE a.slick = s.id AND a.active AND a.hitl_verification IS NOT FALSE
+              AND a.collated_score IS NOT NULL
+            ORDER BY a.collated_score DESC LIMIT 1
+        ) score ON true
+        CROSS JOIN LATERAL (
+            SELECT CASE
+                     WHEN NOT s.active THEN 'inactive'
+                     WHEN COALESCE(review.cls, s.cls) IN (
+                         WITH RECURSIVE excluded AS (
+                             SELECT id FROM public.cls WHERE short_name = 'NOT_OIL'
+                             UNION
+                             SELECT x.id FROM public.cls x JOIN excluded e ON x.supercls = e.id
+                         )
+                         SELECT id FROM excluded
+                     ) THEN 'not_oil'
+                     WHEN score.max_source_score <= 0 THEN 'nonpositive_score'
+                     WHEN score.max_source_score IS NULL AND
+                          (s.geometric_slick_potential > 0.8) IS NOT TRUE THEN 'low_or_missing_confidence'
+                   END AS exclusion_reason
+        ) screen
+        LEFT JOIN LATERAL (
+            SELECT COALESCE(sum(n), 0)::bigint AS source_count,
+                   COALESCE(sum(verified), 0)::bigint AS verified_source_count,
+                   COALESCE(jsonb_object_agg(source_type, ids), '{}') AS source_ids
             FROM (
-                SELECT s.id, s.slick_timestamp, s.geometry::geometry AS geometry,
-                       s.create_time AS created_at, scene.scene_id, r.git_tag AS processing_git_tag,
-                       r.sea_ice_date, NULLIF(r.asa_vessel_time, TIMESTAMP 'epoch') AS vessel_analyzed_at,
-                       NULLIF(r.asa_infra_time, TIMESTAMP 'epoch') AS infrastructure_analyzed_at,
-                       s.area AS area_m2, s.length AS length_m, s.perimeter AS perimeter_m,
-                       s.polsby_popper, s.fill_factor, s.aspect_ratio_factor,
-                       s.geometric_slick_potential AS slick_confidence,
-                       c.short_name AS classification, c.long_name AS classification_name,
-                       review.update_time AS reviewed_at, review.confidence AS review_confidence,
-                       review.is_duplicate AS is_event_fragment, score.max_source_score,
-                       'https://cerulean.skytruth.org/slicks/' || s.id || '?slick_id=' || s.id
-                         || '&utm_source=cerulean_api&utm_medium=referral&utm_campaign=slick_details'
-                         AS slick_url,
-                       s.active, automatic.short_name AS automatic_classification,
-                       s.orchestrator_run AS run_id, s.precursor_slicks AS precursor_ids,
-                       CASE
-                         WHEN NOT s.active THEN 'inactive'
-                         WHEN COALESCE(review.cls, s.cls) IN (
-                             WITH RECURSIVE excluded AS (
-                                 SELECT id FROM public.cls WHERE short_name = 'NOT_OIL'
-                                 UNION
-                                 SELECT x.id FROM public.cls x JOIN excluded e ON x.supercls = e.id
-                             )
-                             SELECT id FROM excluded
-                         ) THEN 'not_oil'
-                         WHEN score.max_source_score <= 0 THEN 'nonpositive_score'
-                         WHEN score.max_source_score IS NULL AND
-                              (s.geometric_slick_potential > 0.8) IS NOT TRUE THEN 'low_or_missing_confidence'
-                       END AS exclusion_reason
-                FROM public.slick s
-                LEFT JOIN public.orchestrator_run r ON r.id = s.orchestrator_run
-                LEFT JOIN public.sentinel1_grd scene ON scene.id = r.sentinel1_grd
-                LEFT JOIN public.cls automatic ON automatic.id = s.cls
-                LEFT JOIN LATERAL (
-                    SELECT h.cls, h.update_time, h.confidence, h.is_duplicate
-                    FROM public.hitl_slick h WHERE h.slick = s.id
-                    ORDER BY h.update_time DESC, h.id DESC LIMIT 1
-                ) review ON true
-                LEFT JOIN public.cls c ON c.id = review.cls
-                -- Hidden types still count for screening. Zero is different from no score.
-                LEFT JOIN LATERAL (
-                    SELECT a.collated_score AS max_source_score
-                    FROM public.slick_to_source a
-                    WHERE a.slick = s.id AND a.active AND a.hitl_verification IS NOT FALSE
-                      AND a.collated_score IS NOT NULL
-                    ORDER BY a.collated_score DESC LIMIT 1
-                ) score ON true
-            ) d
-            LEFT JOIN LATERAL (
-                SELECT COALESCE(sum(n), 0)::bigint AS source_count,
-                       COALESCE(sum(verified), 0)::bigint AS verified_source_count,
-                       COALESCE(jsonb_object_agg(source_type, ids), '{}') AS source_ids
-                FROM (
-                    SELECT source_type, count(*) AS n, count(*) FILTER (WHERE source_verified) AS verified,
-                           jsonb_agg(source_ext_id ORDER BY source_ext_id) AS ids
-                    FROM api_private.candidates WHERE slick_id = d.id GROUP BY source_type
-                ) grouped
-            ) matches ON d.exclusion_reason IS NULL
-        ) d
-        LEFT JOIN api_private.detection_version v ON v.slick_id = d.id;
+                SELECT source_type, count(*) AS n, count(*) FILTER (WHERE source_verified) AS verified,
+                       jsonb_agg(source_ext_id ORDER BY source_ext_id) AS ids
+                FROM api_private.candidates WHERE slick_id = s.id GROUP BY source_type
+            ) grouped
+        ) matches ON screen.exclusion_reason IS NULL
+        LEFT JOIN api_private.detection_version v ON v.slick_id = s.id;
 
         -- Keep active explicit so the partial time index remains usable.
         CREATE VIEW api.curated_slicks AS

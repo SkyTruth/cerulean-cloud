@@ -7,15 +7,22 @@ down_revision = "bc45a70eb891"
 branch_labels = None
 depends_on = None
 
+_PUBLIC_AREA_TYPES = "ARRAY['EEZ', 'IHO', 'MPA']"
+
 
 def upgrade() -> None:
-    op.execute("""
+    op.execute(f"""
+        -- Each public code identifies one catalog entry.
+        CREATE UNIQUE INDEX idx_api_area_type ON public.aoi_type (short_name)
+        WHERE short_name = ANY ({_PUBLIC_AREA_TYPES});
+
         -- Publish only approved types. Advance the version together with rebuilt matches.
         CREATE TABLE api_private.area_publication (
             area_type text PRIMARY KEY CHECK (area_type <> 'USER'),
             area_version text NOT NULL
         );
-        INSERT INTO api_private.area_publication VALUES ('EEZ','1'), ('IHO','1'), ('MPA','1');
+        INSERT INTO api_private.area_publication
+        SELECT unnest({_PUBLIC_AREA_TYPES}), '1';
 
         -- Retain IDs when an old boundary is retired. Provider IDs need not be unique.
         CREATE TABLE api_private.area_identity (
@@ -49,6 +56,12 @@ def upgrade() -> None:
         CREATE VIEW api.area_catalog AS
         SELECT id, name, area_type, identifiers, area_version FROM api_private.areas;
 
+        -- Search by each sovereign name without duplicating catalog rows.
+        CREATE VIEW api_private.area_search_terms AS
+        SELECT a.id, unnest(e.sovereigns) AS name
+        FROM api_private.areas a JOIN public.aoi_eez e ON e.aoi_id = a.legacy_id
+        WHERE a.area_type = 'EEZ';
+
         -- Both search directions use the same visibility rules and recorded intersections.
         CREATE VIEW api_private.area_matches AS
         SELECT l.slick AS slick_id, a.id AS area_id, a.area_type, a.name AS area_name,
@@ -65,7 +78,8 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.execute("""
-        DROP VIEW api.area_associations, api_private.area_matches, api.area_catalog,
-                  api_private.areas, api.area_type_catalog;
+        DROP VIEW api.area_associations, api_private.area_matches, api_private.area_search_terms,
+                  api.area_catalog, api_private.areas, api.area_type_catalog;
         DROP TABLE api_private.area_identity, api_private.area_publication;
+        DROP INDEX public.idx_api_area_type;
     """)

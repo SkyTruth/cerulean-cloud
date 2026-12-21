@@ -6,9 +6,9 @@ area ID, report and map link still work after cutover. Keep the UAT hold in
 place. Use local fixtures and disposable databases. Do not deploy or run a
 production backfill.
 
-Read `docs/public_aoi_associations.md` on your branch and the v2 migrations
-`d924ccf6b031` and `e327b85fc4d6`. Reconcile with the actual deployed Alembic
-head. Never edit a stamped revision. No new public endpoint, shared-datasets
+Read `docs/public_aoi_associations.md` on your branch and the v2 area migration
+`d924ccf6b031`. Reconcile with the actual deployed Alembic head.
+Never edit a stamped revision. No new public endpoint, shared-datasets
 artifact or dataset-specific API column is needed.
 
 ## Preserve the public contract
