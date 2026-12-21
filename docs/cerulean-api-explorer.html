@@ -1352,6 +1352,26 @@
         background: #0e171b;
         color: #edf5f6;
       }
+      .code-helpers {
+        padding: 0;
+        font-size: 14px;
+      }
+      .code-helpers summary { padding: 12px 0; color: var(--link) }
+      .code-helpers summary [data-ui="included"] { font-weight: 400; color: var(--muted) }
+      .code-helpers[open] .show-helpers, .code-helpers:not([open]) .hide-helpers { display: none }
+      .code-helpers textarea {
+        display: block;
+        width: 100%;
+        height: 18rem;
+        padding: 16px;
+        resize: vertical;
+        background: #0e171b;
+        color: #edf5f6;
+        border: 0;
+        border-radius: 6px;
+        font: 0.9rem/1.55 var(--mono);
+        overflow-wrap: anywhere;
+      }
       .result-panel {
         background: var(--surface);
         color: var(--text);
@@ -2350,10 +2370,11 @@
             </p>
             <h3>Use the code in your application</h3>
             <p>
-              <strong>Copy code</strong> copies the entire editor. Paste it into a JavaScript module
-              or a browser console that supports <code>await</code>. <code>fetch(url)</code> sends
-              the request and <code>console.log</code> shows the result. The guide displays that last
-              value as a map, table or JSON. Longer examples include their own paging and analysis steps.
+              <strong>Copy code</strong> copies the complete script, including any helper functions and
+              file data. Paste it into a JavaScript module or a browser console that supports <code>await</code>.
+              The guide displays the last <code>console.log</code> result as a map, table or JSON.
+              Choose <strong>Show helper functions</strong> to inspect or edit how an example retrieves
+              more pages or analyzes the results.
             </p>
             <p>
               Prefer Python or a terminal? These examples retrieve one page from the
@@ -2524,6 +2545,7 @@
                 <dt><code>inactive</code></dt>
                 <dd>Retired during reprocessing. The latest run may have failed to produce a replacement.</dd>
                 <dt><code>reviewed_not_oil</code></dt><dd>The human review falls in the NOT_OIL family.</dd>
+                <dt><code>reviewed_natural</code></dt><dd>The reviewer identified a natural origin, such as an oil seep.</dd>
                 <dt><code>land_mask</code> or <code>sea_ice_mask</code></dt>
                 <dd>Without a human classification, the land or sea ice mask excludes the detection.</dd>
                 <dt><code>low_source_score</code></dt><dd>The best eligible score is at or below the current threshold of 0.</dd>
@@ -2591,14 +2613,18 @@
             </p>
             <h3>Which detections pass the checks?</h3>
             <p>
-              A curated detection must be active. The latest human classification takes precedence.
-              Reviews in the <code>NOT_OIL</code> family exclude the detection. Without a human
-              classification, only the <code>LAND</code> and <code>SEA_ICE</code> masks exclude it by class.
+              Curated slicks are active detections of possible human-caused oil pollution.
+              The latest human classification decides inclusion for three families, including their subclasses.
+              <code>ANTHRO</code> qualifies even without a strong source match or geometric score.
+              <code>NATURAL</code> and <code>NOT_OIL</code> exclude the detection.
+              A slick review alone never verifies a particular source.
             </p>
             <p>
+              Without a human classification, the <code>LAND</code> and <code>SEA_ICE</code> masks exclude detections.
+              For the remaining unreviewed detections and for <code>AMBIGUOUS</code> reviews,
               <code>max_source_score</code> must exceed the current threshold of 0.
               Only when no eligible score exists can <code>geometric_slick_potential</code>
-              above 0.8 qualify a detection. A human review does not bypass this check.
+              above 0.8 qualify a detection.
             </p>
             <div class="lesson" data-examples="screen"></div>
           </section>
@@ -2617,8 +2643,7 @@
             <h3>Describe the strength of the evidence</h3>
             <ol>
               <li>
-                Use a specific human origin classification first, including Vessel and its subclasses,
-                Infrastructure or Natural.
+                Use a specific human origin classification first, such as Infrastructure or a Vessel subclass.
               </li>
               <li>
                 Otherwise, collect every positive <code>source_score</code> for that detection across all
@@ -2652,6 +2677,28 @@
               A rectangular search can pick up slicks just outside a reserve. Use a polygon to count
               only the slicks that touch or overlap the boundary. Each match keeps its full outline.
             </p>
+            <h3>Search with a GeoJSON polygon</h3>
+            <p>
+              Start with the sample triangle or choose a GeoJSON file. <strong>Send</strong> shares
+              the full outline with the selected server via POST. To keep the outline on your
+              device, use the <a href="#example-boundary">local boundary check</a>.
+            </p>
+            <div class="lab" data-examples="search">
+              <div class="files">
+                <label>POST boundary <input type="file" data-ui="search" accept=".geojson,.json" /></label>
+                <button data-ui="clearFiles">Clear file</button>
+                <span role="status" data-ui="fileStatus">Sample triangle</span>
+              </div>
+            </div>
+            <p>
+              <code>POST /collections/api.curated_slicks/search</code> reads records. Its JSON body
+              carries <code>intersects</code> (a GeoJSON Polygon or MultiPolygon), optional
+              <code>datetime</code> and <code>limit</code>. Keep the body within 5 MB and use up to
+              50,000 longitude and latitude pairs, including closing points and holes. Each edge may
+              span at most 180° of longitude. Add intermediate vertices along wider edges. Split
+              polygons that cross the date line. Send the same body to each next-page URL.
+              Use <strong>Copy curl</strong> to include both the address and the body.
+            </p>
             <div class="lesson" data-examples="polygon"></div>
             <p>
               For GET, aim for <strong>8,000 bytes or less</strong> for the entire encoded URL, including dates,
@@ -2674,36 +2721,7 @@
                 vertex once. Negative signs, more digits and extra rings take more space.
               </p>
             </details>
-            <div class="lesson" data-examples="search">
-              <div class="files">
-                <label>POST boundary <input type="file" data-ui="search" accept=".geojson,.json" /></label>
-                <button data-ui="clearFiles">Clear file</button>
-                <span role="status" data-ui="fileStatus">Sample triangle</span>
-              </div>
-            </div>
-            <p>
-              <code>POST /collections/api.curated_slicks/search</code> reads records. Its JSON body
-              carries <code>intersects</code> (a GeoJSON Polygon or MultiPolygon), optional
-              <code>datetime</code> and <code>limit</code>. Keep the body within 5 MB and use up to
-              50,000 longitude and latitude pairs, including closing points and holes. Each edge may
-              span at most 180° of longitude. Add intermediate vertices along wider edges. Split
-              polygons that cross the date line. Send the same body to each next-page URL.
-              Use <strong>Copy curl</strong> to include both the address and the body.
-            </p>
-            <h3>Keep the polygon in your browser</h3>
-            <p>
-              This example sends the bounding box and dates to the server. It downloads
-              every page of full slick outlines and checks them against the
-              original polygon in your browser. Start with the sample box or load your own GeoJSON.
-            </p>
-            <div class="lab" data-examples="boundary">
-              <div class="files">
-                <label>Boundary <input type="file" data-ui="boundary" accept=".geojson,.json" /></label>
-                <button data-ui="clearFiles">Clear files</button>
-                <span role="status" data-ui="fileStatus">Sample search box</span>
-              </div>
-            </div>
-            <h3>Use your own boundary</h3>
+            <h3>Advanced boundary analysis</h3>
             <p>
               Get a dated outline for the exclusive economic zone (EEZ), IHO sea area or marine protected
               area (MPA). For EEZs and sea areas, start with
@@ -2716,9 +2734,16 @@
               MultiPolygon, Feature or FeatureCollection up to 5 MB.
               Multiple polygons form a single study area. The browser tests straight edges in longitude
               and latitude. Split crossings of the date line first and check complex edges in a GIS.
-              The full file data appears in the editor, copied code and run log.
+              The helper functions, copied code and run log include the full file data.
               Check the code before sending a request or sharing your work.
             </p>
+            <div class="lesson" data-examples="boundary">
+              <div class="files">
+                <label>Boundary <input type="file" data-ui="boundary" accept=".geojson,.json" /></label>
+                <button data-ui="clearFiles">Clear files</button>
+                <span role="status" data-ui="fileStatus">Sample search box</span>
+              </div>
+            </div>
             <div class="lesson" data-examples="inventory">
               <div class="files">
                 <label>Scenes <input type="file" data-ui="inventory" accept=".geojson,.json" /></label>
@@ -2799,7 +2824,7 @@
             <p>
               Start with a full copy. Historical update times use the latest recorded creation or review
               of the detection or one of its matches. Earlier edits may have left no timestamp.
-              If your copy has blank detection update times, download it again in full.
+              Download a fresh copy after screening rules change or if detection update times are blank.
               To catch late writes, try starting each refresh an hour
               before the previous one ended. Periodically compare against a fresh copy to catch
               longer delays, permanent deletions and rule changes. For <a href="#areas">named areas</a>,
@@ -2835,9 +2860,9 @@
                   <strong>DRAFT, DO NOT USE. Do not run automated requests or cite results from this guide.</strong>
                 </p>
                 <p>
-                  Start with the <a href="https://github.com/SkyTruth/cerulean-cloud/blob/3f4924007c471ad944ade7a70f89c6568b64900c/docs/agent-skills/cerulean-investigation/SKILL.md">cerulean-investigation skill</a>
+                  Start with the <a href="https://github.com/SkyTruth/cerulean-cloud/blob/ffbfebca2a7e6e77c3ebda14ec18405e1ca3c270/docs/agent-skills/cerulean-investigation/SKILL.md">cerulean-investigation skill</a>
                   for v2. It covers query selection, completeness checks, source attribution and reporting.
-                  Agents should read the <a href="https://raw.githubusercontent.com/SkyTruth/cerulean-cloud/3f4924007c471ad944ade7a70f89c6568b64900c/docs/agent-skills/cerulean-investigation/SKILL.md">Markdown instructions</a>
+                  Agents should read the <a href="https://raw.githubusercontent.com/SkyTruth/cerulean-cloud/ffbfebca2a7e6e77c3ebda14ec18405e1ca3c270/docs/agent-skills/cerulean-investigation/SKILL.md">Markdown instructions</a>
                   before requesting data and use <code>utm_medium=agentic</code> with the public identifier
                   described there.
                 </p>
@@ -3197,6 +3222,12 @@
           <div class="foot"><span data-ui="status" role="status"></span></div>
         </div>
       </div>
+      <details class="code-helpers" data-ui="helpers" hidden>
+        <summary><span class="show-helpers">Show</span><span class="hide-helpers">Hide</span> helper functions
+          <span data-ui="included">· Included in Copy code and the run log</span></summary>
+        <textarea data-ui="helperCode" aria-label="Edit helper functions" spellcheck="false"
+          autocapitalize="off" autocomplete="off" wrap="soft"></textarea>
+      </details>
       <details class="request-url" data-ui="urlBar" hidden>
         <summary data-ui="summary">Request URL</summary>
         <div class="row" data-group="collection">
@@ -3559,21 +3590,15 @@
         }).join(",\n  ")
       }
       function address(collection, params, name = "url") {
-        return `const ${name} = new URL(
-  "{{server}}"
-)
+        return `const ${name} = new URL("{{server}}")
 ${name}.pathname = "/collections/${collection}/items"
-
 ${name}.search = new URLSearchParams({
   ${params},
   ${parameterCode(requestDefaults)}
 })`
       }
       const fetchPage = `const response = await fetch(url)
-if (!response.ok) {
-  throw Error("HTTP " + response.status)
-}
-
+if (!response.ok) throw Error("HTTP " + response.status)
 const data = await response.json()`
       const pageCode = (collection, params, output = "console.log(data)") =>
         address(collection, params) + "\n\n" + fetchPage + "\n" + output
@@ -3619,9 +3644,15 @@ const data = await response.json()`
         return {type: "FeatureCollection", features}
       }
       const sourceText = fn => fn.toString().replace(/\n {6}/g, "\n")
-      const spatial = "\n\n" + [bounds, polygons, inside, intersects].map(sourceText).join("\n\n")
+      const spatial = [bounds, polygons, inside, intersects].map(sourceText).join("\n\n")
       const withCoverage = spatial + "\n\n" + sourceText(coverage)
-      const paging = "\n\n" + sourceText(readPages)
+      // Keep the query editable on its own. A copy or a run always uses both parts.
+      function paged(code, ...helpers) {
+        return {code, helpers: [sourceText(readPages), ...helpers].join("\n\n")}
+      }
+      function asyncHelper(signature, body) {
+        return `async function ${signature} {\n  ${body.replaceAll("\n", "\n  ")}\n}`
+      }
       const slicks = "api.curated_slicks"
       const matches = "api.source_associations"
       const rawView = "api.raw_detections"
@@ -3664,30 +3695,34 @@ const data = await response.json()`
           week: parameterCode({ datetime }), area: parameterCode({ bbox, datetime }),
           emptyArea: parameterCode({ bbox, datetime: defaults.emptyWeek || datetime }),
         }
-        let code = item.code.replace(/\{\{(\w+)\}\}/g, (_, key) => values[key])
+        const fill = text => text.replace(/\{\{(\w+)\}\}/g, (_, key) => values[key])
+        const code = fill(item.code)
+        let helpers = fill(item.helpers)
         // Uploaded inputs travel with copied geometry examples, never as implicit variables.
         if (item.key === "search" || item.key === "boundary" || item.local) {
-          if (item.key !== "search") code += item.local ? withCoverage : spatial
+          if (item.local) helpers = withCoverage
+          if (item.key === "boundary") helpers += "\n\n" + spatial
           const shape = item.key === "search" ? uploads.search || sampleTriangle
             : uploads.boundary || (item.local ? null : box(sample().bounds))
-          code += "\n\nfunction studyArea() {\n  return " + JSON.stringify(shape) + "\n}"
+          helpers += "\n\nfunction studyArea() {\n  return " + JSON.stringify(shape) + "\n}"
           if (item.local)
-            code += "\n\nfunction sceneFile() {\n  return " + JSON.stringify(uploads.inventory || null) + "\n}"
+            helpers += "\n\nfunction sceneFile() {\n  return " + JSON.stringify(uploads.inventory || null) + "\n}"
         }
-        return code
+        return {code, helpers}
       }
-      function example(key, title, intro, code, note, view = 0) {
-        examples.push({ key, title, intro, code, note, view, local: key === "inventory" })
+      function example(key, title, intro, program, note, view = 0) {
+        const {code, helpers} = typeof program === "string" ? {code: program, helpers: ""} : program
+        examples.push({ key, title, intro, code, helpers, note, view, local: key === "inventory" })
       }
 
       example("area", "Slick outlines", "", pageCode(slicks, "{{quickstart}}"), "")
       example(
         "observations", "Look for satellite images",
         "Find the dates in start_time. Switch to Map to see how much of the coast each image covers.",
-        `${address("api.scene_inventory", `${area},
+        paged(`${address("api.scene_inventory", `${area},
   sortby: "start_time,id",
   limit: 100`)}
-console.log(await readPages(url))${paging}`,
+console.log(await readPages(url))`),
         "This example combines every page for download. Several images can come from the same satellite pass.",
         1,
       )
@@ -3741,10 +3776,10 @@ console.log(await readPages(url))${paging}`,
       example(
         "linked", "Map each linked slick once",
         "To narrow the search, replace the example area IDs with your choices from the area catalog and remove the // before area_id.",
-        `${address(slicks, `${vessel},
+        paged(`${address(slicks, `${vessel},
   // area_id: "101,102",
   limit: 100`)}
-console.log(await readPages(url))${paging}`,
+console.log(await readPages(url))`),
         "A slick touching several selected areas appears once. Its area_ids and source_ids still list all public identifiers.",
       )
       example(
@@ -3758,14 +3793,14 @@ console.log(await readPages(url))${paging}`,
       example(
         "refresh", "Which records changed in an hour?",
         "",
-        `const end = new Date({{refreshEnd}})
+        paged(`const end = new Date({{refreshEnd}})
 const start = new Date(end.getTime() - 3600000)
 ${address(rawView, `"datetime-column": "updated_at",
   datetime: start.toISOString() + "/" + end.toISOString(),
   properties: "id,slick_timestamp,updated_at,is_curated,classification,source_count",
   "geom-column": "none",
   limit: 100`)}
-console.log(await readPages(url))${paging}`,
+console.log(await readPages(url))`),
         "Use is_curated to decide which records to keep.",
         1,
       )
@@ -3808,13 +3843,13 @@ console.log(await readPages(url))${paging}`,
       example(
         "scene", "What else did the satellite see?",
         "Use the scene ID from a detection to find other slicks in that image. The outlines share an observation time, even if they came from different events.",
-        pageCode(slicks, 'ids: "{{firstId}}",\n  properties: "id,scene_id"', `const scene = data.features[0]?.properties.scene_id
+        paged(pageCode(slicks, 'ids: "{{firstId}}",\n  properties: "id,scene_id"', `const scene = data.features[0]?.properties.scene_id
 if (!scene) throw Error("Choose a detection with a scene ID.")
 url.searchParams.delete("ids")
 url.searchParams.delete("properties")
 url.searchParams.set("scene_id", scene)
 url.searchParams.set("limit", "100")
-console.log(await readPages(url))${paging}`),
+console.log(await readPages(url))`)),
         "Slicks in the same image share an observation time. They can come from different events.",
       )
       example(
@@ -3842,13 +3877,15 @@ console.log(await readPages(url))${paging}`),
       example(
         "size", "Compare large slicks with the total",
         "Keep the search area the same and lower the size threshold from 5 to 1 km². How does the count change?",
-        `const km2 = 5
-${pageCode(slicks, countParams, `url.searchParams.set("filter", "area_m2 > " + km2 * 1000000)
-const filtered = await fetch(url)
-if (!filtered.ok) throw Error("HTTP " + filtered.status)
-const large = await filtered.json()
-console.log({all: data.numberMatched, above_km2: km2,
-  selected: large.numberMatched})`)}`,
+        {
+          code: `const km2 = 5
+${address(slicks, countParams)}
+const all = await countMatches(url)
+url.searchParams.set("filter", "area_m2 > " + km2 * 1000000)
+const selected = await countMatches(url)
+console.log({all, above_km2: km2, selected})`,
+          helpers: asyncHelper("countMatches(url)", fetchPage + "\nreturn data.numberMatched"),
+        },
         "The code converts km² to square metres for area_m2. It counts the whole outline, including any part outside the search box.",
         1,
       )
@@ -3868,7 +3905,7 @@ const period = start.toISOString() + "/" + end.toISOString()`
       example(
         "recent", "Review a 72-hour window",
         "TEST uses a fixed 72-hour window from the sample week.",
-        `${rolling}
+        paged(`${rolling}
 ${address(slicks, `datetime: period,
   bbox: "{{watchBox}}",
   sortby: "-slick_timestamp,-id",
@@ -3876,25 +3913,27 @@ ${address(slicks, `datetime: period,
 const data = await readPages(url)
 console.log(data.features.map(({id, properties: p}) => ({
   id, utc: p.slick_timestamp,
-  basis: p.max_source_score == null ? "shape" : "match",
-  updated_at: p.updated_at
-})))${paging}`,
-        "Check the basis column to see whether the shape alone qualified a detection.",
+  basis: screeningBasis(p), updated_at: p.updated_at
+})))`, `function screeningBasis(p) {
+  if (p.classification && p.classification !== "AMBIGUOUS") return "human review"
+  return p.max_source_score == null ? "shape" : "match"
+}`),
+        "Check whether a human review, a match score or the shape qualified each detection.",
         1,
       )
       example(
         "review", "Find human-reviewed detections",
-        "Enter anthro to see anthropogenic reviews, or vessel to narrow the search to vessel subclasses.",
+        "Start with anthropogenic reviews. Enter vessel to narrow the search to vessels and their subclasses.",
         pageCode(slicks, `${area},
-  classification: "ANTHRO,NATURAL",
+  classification: "ANTHRO",
   properties: "id,classification,classification_name,reviewed_at",
   limit: 100`),
-        "This starts with reviews that indicate apparent oil. A blank classification means no human label is available.",
+        "An active detection reviewed as anthropogenic qualifies even if it has no public source matches.",
         1,
       )
       example(
         "screen", "Inspect the screening results",
-        "Compare the server’s decision with the scores. Check what happens when the best score is zero or missing.",
+        "Check the human classification first. Compare scores for ambiguous and unreviewed detections.",
         pageCode(rawView, `${area},
   properties: "id,is_curated,curation_exclusion_reason,active,classification,max_source_score,geometric_slick_potential",
   limit: 100`),
@@ -3908,16 +3947,21 @@ console.log(data.features.map(({id, properties: p}) => ({
   sortby: "slick_id,source_rank,id",
   "geom-column": "none",
   limit: 100`, `console.log(data.features.map(({properties: p}) => ({
-  slick: p.slick_id, type: p.source_type,
-  candidate: p.source_ext_id, rank: p.source_rank,
-  score: p.source_score, positive: p.source_score > 0,
-  verified: p.source_verified
+  slick: p.slick_id, type: p.source_type, candidate: p.source_ext_id,
+  rank: p.source_rank, score: p.source_score,
+  positive: p.source_score > 0, verified: p.source_verified
 })))`),
         "A reviewer can verify a match with a low score. A blank verification means no decision was recorded.",
         1,
       )
-      const compare = `${address(slicks, area + ',\n  "bbox-only": true,\n  limit: 100', "slickURL")}
-${address(matches, area + ',\n  "bbox-only": true,\n  limit: 100', "matchURL")}
+      const compare = `const scope = {
+  ${area},
+  "bbox-only": true,
+  limit: 100
+}
+const leads = await compareCandidates(scope)`
+      const compareCandidates = asyncHelper("compareCandidates(scope)", `${address(slicks, "...scope", "slickURL")}
+${address(matches, "...scope", "matchURL")}
 const records = await readPages(slickURL)
 const pairs = await readPages(matchURL)
 const bySlick = new Map()
@@ -3925,32 +3969,32 @@ for (const {properties: match} of pairs.features) {
   if (!bySlick.has(match.slick_id)) bySlick.set(match.slick_id, [])
   bySlick.get(match.slick_id).push(match)
 }
-const leads = records.features.map(({id, properties}) => {
+return records.features.map(({id, properties}) => {
   const matches = bySlick.get(id) ?? []
   if (matches.length !== properties.source_count)
     throw Error("Matches changed. Retry the search.")
   const types = matches.filter(m => m.source_score > 0)
     .map(m => m.source_type)
   return {id, properties, types: [...new Set(types)].sort()}
-})`
+})`)
       example(
         "origins", "Compare possible origins",
         "Group the matches by detection to see how each conclusion was reached.",
-        `${compare}
+        paged(`${compare}
 console.log(leads.map(({id, properties: p, types}) => {
-  const human = /^(NATURAL|INFRA|VESSEL|OLD_VESSEL|REC_VESSEL|COIN_VESSEL)$/.test(p.classification)
+  const human = /^(INFRA|VESSEL|OLD_VESSEL|REC_VESSEL|COIN_VESSEL)$/.test(p.classification)
   return {id, public_types: types,
     possible_origin: human ? p.classification_name :
       types.length > 1 ? "Uncertain" : types[0] || "Unknown",
     basis: human ? "human review" : "public candidates only"}
-}))${paging}`,
+}))`, compareCandidates),
         "Use these labels to plan follow-up. Multiple candidates can share a type.",
         1,
       )
       example(
         "support", "Count detections by public source type",
         "A slick with two vessel matches belongs in the vessel group just once.",
-        `${compare}
+        paged(`${compare}
 const groups = {}
 for (const {id, types} of leads) {
   const label = types.join(" + ") || "No positive public match"
@@ -3958,25 +4002,24 @@ for (const {id, types} of leads) {
   groups[label].push(id)
 }
 console.log(Object.entries(groups).map(([types, ids]) =>
-  ({types, count: ids.length, ids})))${paging}`,
+  ({types, count: ids.length, ids})))`, compareCandidates),
         "These groups use positive scores across all public ranks. Report human judgments separately.",
         1,
       )
       example(
-        "polygon", "Send a polygon instead of a bounding box",
+        "polygon", "Send a small polygon with GET",
         "Replace the sample triangle in S_INTERSECTS with your own longitude and latitude pairs in WGS84 degrees. Repeat the first pair at the end to close the ring.",
-        `${address(slicks, parameterCode({
+        paged(`${address(slicks, parameterCode({
           filter: "S_INTERSECTS(geometry,POLYGON((48.7 28.1,49 28.1,48.7 28.4,48.7 28.1)))",
           datetime: "2020-08-01T00:00:00Z/2020-08-02T00:00:00Z",
           limit: 100,
         }))}
-console.log(await readPages(url))${paging}`,
+console.log(await readPages(url))`),
         'To compare, replace the filter line with bbox: "48.7,28.1,49,28.4", and send again. Coordinates in the URL may be logged.',
       )
       example(
-        "search", "Send a detailed polygon with POST",
-        "Try the same triangle or choose a GeoJSON file. Pressing Send shares the full outline with the selected server. The polygon stays out of the URL.",
-        `const url = new URL("{{server}}/collections/api.curated_slicks/search")
+        "search", "Search with a GeoJSON polygon", "",
+        paged(`const url = new URL("{{server}}/collections/api.curated_slicks/search")
 url.search = new URLSearchParams({
   ${parameterCode(requestDefaults)}
 })
@@ -3989,13 +4032,13 @@ const data = await readPages(url, {
     limit: 100
   })
 })
-console.log(data)${paging}`,
+console.log(data)`),
         "The code and run log include the boundary. Change the date range to match your study.",
       )
       example(
-        "boundary", "Check a reserve boundary",
-        "Compare the highlighted boundary with the slick outlines. Use JSON for the two counts.",
-        `const boundary = studyArea()
+        "boundary", "Keep the polygon on your device",
+        "Send only the bounding box and dates. Your browser checks every matching slick against the sample box or your own GeoJSON polygon. Choose JSON to compare the counts.",
+        paged(`const boundary = studyArea()
 ${address(slicks, `bbox: bounds(boundary).join(","),
   ${week},
   limit: 100`)}
@@ -4004,8 +4047,8 @@ const features = candidates.features.filter(f =>
   intersects(f.geometry, boundary))
 console.log({type: "FeatureCollection", features,
   candidates: candidates.features.length,
-  intersections: features.length})${paging}`,
-        "Keep full outlines for this check. Changing a file resets the boundary examples and includes the file data in copied code.",
+  intersections: features.length})`),
+        "Keep full outlines for this check. Changing a file resets the local examples.",
       )
       example(
         "inventory", "Estimate imagery coverage",
@@ -4037,7 +4080,7 @@ console.log({scope: "Uploaded scene footprints within the selected period",
       example(
         "export", "Download all matching records",
         "Follow each next link until there are no more pages. Choose Requests to check the pages, then download the combined result.",
-        `${address(slicks, `${area},
+        paged(`${address(slicks, `${area},
   limit: 2,
   sortby: "id"`)}
 const data = await readPages(url)
@@ -4045,7 +4088,7 @@ for (const {properties: p} of data.features) {
   p.area_km2 = p.area_m2 / 1000000
   p.evidence = p.reviewed_at ? "Reviewed" : "Unreviewed"
 }
-console.log(data)${paging}`,
+console.log(data)`),
         "The code checks for repeated IDs and adds two columns for the report. Save the run log with your download.",
         1,
       )
@@ -4098,31 +4141,33 @@ const slicks = await readPages(slickURL)`
           "previous",
           "Reproduce the v1 screen",
           "Run the historical quality filter explicitly. Find the corresponding v2 field names under Fields.",
-          loadSlicks + "\nconsole.log(slicks)" + paging,
+          paged(loadSlicks + "\nconsole.log(slicks)"),
           "V1 and v2 populations can differ because of exclusions, reviews and rejected matches. Do not combine their totals.",
         )
         example(
           "notebook",
           "Reproduce the notebook’s 72 hours",
           "Compare the notebook’s original thresholds. Keep these counts separate from the recommended screen.",
-          `${rolling}
+          paged(`${rolling}
 ${address("public.slick_plus", `datetime: period,
   bbox: "{{watchBox}}",
   sortby: "id",
   limit: 100`)}
-async function count(filter) {
-  url.searchParams.set("filter", filter)
-  return (await readPages(url)).features.length
-}
 console.log({
   scored: await count("machine_confidence >= 0.7 AND max_source_collated_score >= 0"),
-  provisional: await count("machine_confidence >= 0.7 AND max_source_collated_score IS NULL AND (slick_confidence >= 0.8 OR slick_confidence IS NULL)")
-})${paging}`,
+  provisional: await count("machine_confidence >= 0.7 AND max_source_collated_score IS NULL " +
+    "AND (slick_confidence >= 0.8 OR slick_confidence IS NULL)")
+})`, `async function count(filter) {
+  url.searchParams.set("filter", filter)
+  return (await readPages(url)).features.length
+}`),
           "For parity only. The notebook includes zero scores and may include unscored records with null geometric confidence. V2 uses a stricter rule.",
           1,
         )
         const support = `${loadSlicks}
-const ids = slicks.features.map(f => f.properties.id)
+const pending = [] // only IDs with explicit pending evidence
+await addOrigins(slicks, pending)`
+        const addOrigins = asyncHelper("addOrigins(slicks, pending)", `const ids = slicks.features.map(f => f.properties.id)
 const matches = []
 ${address("public.source_plus", `sortby: "slick_id,source_id",
   "geom-column": "none",
@@ -4133,7 +4178,6 @@ for (let i = 0; i < ids.length; i += 100) {
   const pairs = await readPages(url, undefined, f => f.properties.slick_id + ":" + f.properties.source_id)
   matches.push(...pairs.features.map(f => f.properties))
 }
-const pending = [] // only IDs with explicit pending evidence
 for (const {properties:s} of slicks.features) {
   const types = [...new Set(matches.filter(m =>
     m.slick_id == s.id).map(m => m.source_type))]
@@ -4151,12 +4195,12 @@ for (const {properties:s} of slicks.features) {
     s.dark_group = human && human!=="Vessel" ? "conflicting_human_origin" :
       (human?"reviewed_vessel_":"") + (types.length===1?"dark_only":"dark_mixed")
   }
-}`
+}`)
         example(
           "allTypes",
           "Estimate origins including DARK",
           "Review and export the enriched results. The code checks all candidate types before assigning a label.",
-          support + "\nconsole.log(slicks)" + paging,
+          paged(support + "\nconsole.log(slicks)", addOrigins),
           "Legacy scores can include rejected matches. A human origin takes precedence. Missing analysis status cannot establish pending work.",
           1,
         )
@@ -4164,14 +4208,15 @@ for (const {properties:s} of slicks.features) {
           "dark",
           "Separate DARK-only and mixed support",
           "Count detections once and keep reviewed vessels and conflicting reviews apart.",
-          support +
-            `
-const groups = ["dark_only","dark_mixed","reviewed_vessel_dark_only",
-  "reviewed_vessel_dark_mixed","conflicting_human_origin"]
-console.log(groups.map(group => {
-  const ids = slicks.features.map(f => f.properties).filter(s=>s.dark_group===group).map(s=>s.id)
-  return {group, count:ids.length, ids}
-}))${paging}`,
+          paged(`${support}
+console.log(countDarkGroups(slicks))`, addOrigins, `function countDarkGroups(slicks) {
+  const groups = ["dark_only","dark_mixed","reviewed_vessel_dark_only",
+    "reviewed_vessel_dark_mixed","conflicting_human_origin"]
+  return groups.map(group => {
+    const ids = slicks.features.map(f => f.properties).filter(s=>s.dark_group===group).map(s=>s.id)
+    return {group, count:ids.length, ids}
+  })
+}`),
           "A human Vessel review does not establish DARK. DARK support is a candidate type, never proof of concealment or responsibility.",
           1,
         )
@@ -4179,22 +4224,23 @@ console.log(groups.map(group => {
   "datetime-column": "start_time",
   limit: 100`, "sceneURL")}
 const scenes = await readPages(sceneURL)
-console.log(coverage(scenes, shape, datetime))${paging}${withCoverage}`
+console.log(coverage(scenes, shape, datetime))`
         example(
           "coverage",
           "Measure inventory coverage",
           "Estimate the fraction covered at least once and list gaps between distinct acquisition starts.",
-          `const bbox = "{{bbox}}"
+          paged(`const bbox = "{{bbox}}"
 const shape = {{shape}}
 const datetime = "{{datetime}}"
-${sceneCoverage}`,
+${sceneCoverage}`, withCoverage),
           "An equal-area sampling grid approximates the union inside the area. Check exact intersections for publication. Footprints do not establish successful processing. Overlapping slices can belong to one visit.",
           2,
         )
         const aoi = `const kind = "eez" // eez, iho or mpa
 const externalId = {{mrgid}} // replace with MRGID or WDPAID
 const datetime = "{{datetime}}"
-${address('public.aoi_" + kind + "', `[kind === "mpa" ? "wdpaid" : "mrgid"]: externalId,
+const {id, shape, bbox} = await findArea(kind, externalId)`
+        const findArea = asyncHelper("findArea(kind, externalId)", `${address('public.aoi_" + kind + "', `[kind === "mpa" ? "wdpaid" : "mrgid"]: externalId,
   sortby: "aoi_id",
   limit: 2`)}
 ${fetchPage}
@@ -4203,12 +4249,12 @@ const id = data.features[0].properties.aoi_id
 ${address("public.aoi", "ids: id", "areaURL")}
 const areas = await readPages(areaURL)
 const shape = areas.features[0].geometry
-const bbox = bounds(shape).join(",")`
+return {id, shape, bbox: bounds(shape).join(",")}`)
         example(
           "membership",
           "Select an EEZ, sea or MPA",
           "To try another EEZ, sea or MPA, change the area type and its external ID together.",
-          `${aoi}
+          paged(`${aoi}
 const key = {eez:"aoi_type_1_ids",iho:"aoi_type_2_ids",mpa:"aoi_type_3_ids"}[kind]
 ${address("public.slick_plus", `bbox, datetime,
   filter: "${legacyScreen}",
@@ -4217,14 +4263,14 @@ ${address("public.slick_plus", `bbox, datetime,
 const result = await readPages(slickURL)
 const features = result.features.filter(f =>
   f.properties[key]?.some(value => value == id))
-console.log({type:"FeatureCollection", features})${paging}\n\n${sourceText(bounds)}`,
+console.log({type:"FeatureCollection", features})`, findArea, sourceText(bounds)),
           "The bbox reduces the download. Precomputed membership is the final test. A slick can intersect several areas.",
         )
         example(
           "areaCoverage",
           "Check named-area coverage",
           "Use the area outline to exclude satellite swaths outside its boundary.",
-          aoi + "\n" + sceneCoverage,
+          paged(aoi + "\n" + sceneCoverage, findArea, withCoverage),
           "The estimate uses full scene footprints and a 120 × 120 equal-area grid. For small islands and complex boundaries, use exact polygon operations. Gaps include both period boundaries.",
           2,
         )
@@ -4536,7 +4582,7 @@ console.log(data)`,
         if (set) return set[1]
         const param = value.match(/^(["']?)([a-zA-Z_][\w-]*)\1\s*:/)?.[2]
         if (param && inOptions) return param
-        if (/^"https:\/\//.test(value)) return "server"
+        if (/^const \w+ = new URL\("https:\/\//.test(value)) return "server"
         if (value.includes('.pathname = "/collections/')) return "path"
         if (value.includes(".search = new URLSearchParams(")) return "search"
         if (/^"\d{4}-\d\d-\d\dT/.test(value)) return value.includes('/') ? "start" : "end"
@@ -4594,6 +4640,11 @@ console.log(data)`,
           selected = 0,
           view = 0
         const drafts = new Map()
+        const draft = () => ({code: $("code").value, helpers: $("helperCode").value})
+        function fullCode() {
+          const {code, helpers} = draft()
+          return helpers ? code + "\n\n" + helpers : code
+        }
         const draftKey = (key) => environment.value + "/" + key
         const post = id === "search"
         const usesFiles = post || id === "boundary" || id === "inventory"
@@ -4827,7 +4878,7 @@ console.log(data)`,
             example: active.key,
             environment: environment.value,
             mode: active.local ? "Local" : "Live",
-            code: $("code").value,
+            code: fullCode(),
             requests: [],
           }
           if (usesFiles) {
@@ -5176,13 +5227,18 @@ ${run.code}
         function show(key, reset = false) {
           active = items.find((item) => item.key === key)
           root.dataset.active = key
-          // Leave the full editor width for longer, multi-step programs.
-          root.classList.toggle("annotated", !active.local && !active.code.includes(paging))
           if (select) select.value = key
           $("intro").textContent = select ? active.intro : ""
           $("note").textContent = active.note
           if (reset) drafts.delete(draftKey(key))
-          $("code").value = drafts.get(draftKey(key)) ?? codeFor(active)
+          const {code, helpers} = drafts.get(draftKey(key)) ?? codeFor(active)
+          $("code").value = code
+          $("helperCode").value = helpers
+          $("helperCode").setAttribute("aria-label", "Edit helper functions for " + active.title)
+          $("helpers").open = false
+          $("helpers").hidden = !active.helpers && !active.local
+          root.classList.toggle("annotated", $("helpers").hidden)
+          if (usesFiles) $("included").textContent = "· Copied code and run logs include any uploaded data"
           if (id === "area") {
             const params = new URLSearchParams({ ...quickstartParams(), ...requestDefaults })
             renderSnippet(`${environments[environment.value]}/collections/${slicks}/items?${params}`)
@@ -5213,16 +5269,16 @@ ${run.code}
           show(active.key, true)
           $("code").focus({preventScroll: true})
         }
-        $("copy").onclick = () => copy($("copy"), $("code").value)
+        $("copy").onclick = () => copy($("copy"), fullCode())
         $("send").onclick = send
-        $("code").oninput = () => {
-          paint()
-          drafts.set(draftKey(active.key), $("code").value)
+        $("code").oninput = $("helperCode").oninput = (e) => {
+          if (e.target === $("code")) paint()
+          drafts.set(draftKey(active.key), draft())
           if (run) ready()
           else $("reset").hidden = false
           $("dirty").textContent = "Edited · send to refresh"
         }
-        $("code").onkeydown = (e) => {
+        $("code").onkeydown = $("helperCode").onkeydown = (e) => {
           if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
             e.preventDefault()
             send()
