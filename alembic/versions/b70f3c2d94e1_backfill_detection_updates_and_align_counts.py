@@ -141,6 +141,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("SET LOCAL lock_timeout = '3s'")
     _source_views(legacy=True)
     # The first live edit advances revision 0 to 1. Preserve every live write.
     op.execute("DELETE FROM api_private.detection_version WHERE revision = 0")

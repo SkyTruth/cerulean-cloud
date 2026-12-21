@@ -94,7 +94,7 @@ async function check(browser) {
       source_type: "DARK", source_ext_id: "50", source_verified: null, source_score: 0.3 } },
   ])
   const hundred = Array.from({ length: 100 }, (_, i) => ({
-    ...slicks[0], id: i + 1, properties: { id: i + 1 },
+    ...slicks[0], id: i + 1, properties: { ...slicks[0].properties, id: i + 1 },
   }))
   const page100 = { ...collection(hundred, 101), links: [{ rel: "next", href: "?cursor=100" }] }
   const headerPage = collection([slicks[0]])
@@ -180,7 +180,9 @@ async function check(browser) {
       await lab.getByLabel("Vessel MMSI").fill("000000013")
     }
     if (key === "origins" || key === "support") replies.push(reviewed, evidence)
-    if (key === "byArea") replies.push(page100, collection([{ ...slicks[0], id: 101, properties: { id: 101 } }], 101))
+    if (key === "byArea" || key === "export") replies.push(page100, collection([
+      { ...slicks[0], id: 101, properties: { ...slicks[0].properties, id: 101 } },
+    ], 101))
     if (key === "scene") replies.push(collection([slicks[0]]))
     if (key === "recent") replies.push(collection([
       { ...slicks[0], properties: { classification: "ANTHRO", max_source_score: -0.723 } },
@@ -190,8 +192,13 @@ async function check(browser) {
     if (key === "raw" || key === "screen") replies.push(one({ is_curated: false, curation_exclusion_reason: "inactive" }))
     if (key === "count" || key === "size") replies.push(collection([slicks[0]], 17))
     if (key === "size") replies.push(collection([slicks[0]], 4))
-    if (key === "observations" || key === "polygon") replies.push({ ...nextPage }, collection([slicks[1]]))
-    if (key === "export" || key === "search") replies.push(nextPage, collection([slicks[1]]))
+    if (key === "observations") replies.push({ ...nextPage }, collection([slicks[1]]))
+    if (key === "search") replies.push(nextPage, collection([slicks[1]]))
+    if (key === "polygon") replies.push(
+      nextPage,
+      { ...collection([slicks[1]]), links: [{ rel: "next", href: "?cursor=42&offset=1" }] },
+      collection([slicks[2]]),
+    )
     if (key === "membership" || key === "areaCoverage")
       replies.push(one({ aoi_id: 42 }), collection([slicks[0]]))
     const start = requests.length
@@ -242,9 +249,12 @@ async function check(browser) {
       ])
     }
     if (key === "support") assert.deepEqual(output, [{types: "DARK", count: 1, ids: [42]}])
-    if (key === "byArea") {
+    if (key === "byArea" || key === "export") {
+      assert.equal(first.searchParams.get("limit"), "100")
+      assert.equal(requests.length - start, 2)
       assert.equal(requests[start + 1].searchParams.get("cursor"), "100")
-      assert.equal(requests[start + 1].searchParams.get("area_id"), "7,8")
+      if (key === "byArea") assert.equal(requests[start + 1].searchParams.get("area_id"), "7,8")
+      if (key === "export") assert.equal(output.features.at(-1).properties.area_km2, 0.1)
       assert.equal(output.features.length, 101)
       const saved = page.waitForEvent("download")
       await downloads(lab).click()
@@ -261,11 +271,17 @@ async function check(browser) {
     if (key === "count") assert.deepEqual(output, { total: 17, received: 1 })
     if (key === "recent") assert.deepEqual(output.map(r => r.basis), ["human review", "match", "shape"])
     if (key === "screen") assert.equal(output.features[0].properties.curation_exclusion_reason, "inactive")
-    if (["export", "observations", "polygon", "search"].includes(key)) {
-      assert.deepEqual(output.features.map(f => f.id), [42, 43])
+    if (["observations", "polygon", "search"].includes(key)) {
+      assert.deepEqual(output.features.map(f => f.id), key === "polygon" ? [42, 43, 44] : [42, 43])
       const next = requests[start + 1].searchParams
-      if (key === "export" || key === "search") assert.equal(next.get("cursor"), "42")
+      if (key === "polygon" || key === "search") assert.equal(next.get("cursor"), "42")
       else assert.equal(next.get("offset"), "1")
+      if (key === "polygon") {
+        const fallback = requests[start + 2].searchParams
+        assert.equal(fallback.get("cursor"), "42")
+        assert.equal(fallback.get("offset"), "1")
+        assert.equal(fallback.get("filter"), first.searchParams.get("filter"))
+      }
     }
     await ui(lab, "views").selectOption("Requests")
     for (const text of await lab.locator(".request code").allTextContents()) {
@@ -569,6 +585,14 @@ console.log(data)`))
     seen.add(key)
   }
   assert.equal(seen.size, 33)
+  // Removing the first of 101 ranked rows can leave 100 stale results and an empty second page.
+  const ranked = example("rank")
+  replies.push({ ...collection(hundred), links: [{ rel: "next", href: "?offset=100" }] }, collection([]))
+  await ui(ranked, "send").click()
+  await waitForRun(ranked, "error")
+  assert.match(await ui(ranked, "viewport").innerText(), /next page was empty/)
+  assert(await ui(ranked, "csv").isDisabled())
+  assert(await ui(ranked, "json").isDisabled())
   const originalQuery = await editor.inputValue()
   for (const pageParam of ['cursor: "42"', "offset: 100"]) {
     await editor.fill(withParam(originalQuery, pageParam))

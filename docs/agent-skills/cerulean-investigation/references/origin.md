@@ -21,7 +21,7 @@ Human `NATURAL` reviews are available in raw detections and excluded from curate
 3. When there is no specific human origin, combine the types in both lists. Label one type with its name, several `Uncertain`, and none `Unknown`. For example, a positive DARK match and a verified infrastructure match with a negative score give `Uncertain`. Only independent evidence that analysis is pending justifies `Pending` or `Infrastructure (Pending)` for infrastructure-only support awaiting vessel analysis.
 4. Report unique detections, split human and candidate bases, and keep one visible type separate from several visible types. For example, report “eight detections with positive public vessel matches, three of which also had infrastructure matches.” Do not sum overlapping type groups.
 
-**DARK matches are anonymous.** Use `source_type=DARK` on associations to find radar detections without a confident AIS match. For each slick, compare all positive-scoring types to separate DARK-only from mixed support. Count unique slicks. DARK IDs encode estimated length. A repeated ID cannot link a vessel across detections or establish concealment.
+**DARK matches are anonymous.** Use `source_type=DARK` on associations to find radar detections without a confident AIS match. For counts of positive support, compare all positive-scoring types per slick and count unique slicks. A slick can have DARK as its only positive type and still have an uncertain origin. DARK IDs encode estimated length. A repeated ID cannot link a vessel across detections or establish concealment.
 
 ## Runnable example
 

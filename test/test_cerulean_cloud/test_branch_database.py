@@ -69,27 +69,34 @@ def test_blank_upgrade(database, postgresql):
     assert snapshot.revision(postgresql.cursor()) == scripts.get_current_head()
 
 
+@pytest.mark.parametrize(
+    "migrate,start,target",
+    [(command.upgrade, BASE, V2), (command.downgrade, V2, BASE)],
+    ids=["upgrade", "downgrade"],
+)
 def test_v2_lock_timeout_releases_writers_and_retries(
-    database, postgresql, monkeypatch
+    database, postgresql, monkeypatch, migrate, start, target
 ):
     config = Config("alembic.ini")
-    command.upgrade(config, BASE)
+    command.upgrade(config, start)
     # Bound the test even if the migration loses its shorter lock timeout.
     monkeypatch.setenv("PGOPTIONS", "-c statement_timeout=15000")
     postgresql.autocommit = True
     with postgresql.transaction():
         postgresql.execute("SELECT 1 FROM public.source_plus LIMIT 1")
         with pytest.raises(OperationalError, match="lock timeout"):
-            command.upgrade(config, V2)
-        assert snapshot.revision(postgresql.cursor()) == BASE
+            migrate(config, target)
+        assert snapshot.revision(postgresql.cursor()) == start
         # The old reader is still open. Neither the DDL nor its locks may remain.
         with psycopg.connect(**database) as writer:
             writer.execute("SET LOCAL lock_timeout='500ms'")
             writer.execute("SELECT 1 FROM public.source_plus LIMIT 1")
             writer.execute("UPDATE public.slick SET active=active WHERE false")
             writer.execute("UPDATE public.hitl_slick SET cls=cls WHERE false")
-    command.upgrade(config, V2)
-    assert snapshot.revision(postgresql.cursor()) == V2
+            if start == V2:
+                writer.execute("SELECT 1 FROM api.curated_slicks LIMIT 1")
+    migrate(config, target)
+    assert snapshot.revision(postgresql.cursor()) == target
 
 
 def test_v2_retry_rejects_invalid_index(database, postgresql):

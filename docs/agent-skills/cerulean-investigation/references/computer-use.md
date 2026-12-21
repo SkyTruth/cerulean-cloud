@@ -49,6 +49,9 @@ The map reads URL bbox values as integers (`bbox=11_36_20_43`). `lat`, `lon` and
 
 For many records, use the API.
 
-For [possible origins or counts by source type](origin.md), the map's source-type filter shows matching candidates; it does not establish that their type is the only positive-scoring type. Compare all visible positive-scoring types through v2. Hidden types prevent conclusions about exclusivity across all sources. If that retrieval is unavailable, describe the map result as matching candidates and state that the split was not established.
+The map’s source-type filter can hide competing candidates. Retrieve all public matches for each slick through v2 before [comparing possible origins or counting support](origin.md).
+
+- For possible origins, use a specific human origin first. Otherwise compare all types with a positive score **or** a verified match. A positive DARK match plus a verified infrastructure match with a negative score gives `Uncertain`.
+- For counts of positive support, compare only positive-scoring types. Label the count accordingly. If you cannot retrieve the other types, report the matching candidates and leave the split unknown.
 
 Do not create accounts, sign in, request verification or submit anything unless the user asks, and do not look for staff-only controls. If the interface differs from this guide, record the difference and continue through the API where possible.

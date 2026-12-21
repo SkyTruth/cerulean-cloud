@@ -215,6 +215,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("SET LOCAL lock_timeout = '3s'")
     op.execute(_DROP_VIEWS)
     op.execute("DROP VIEW api_private.screened_detections")
     # Restore the contract used by the previous TiPG deployment.

@@ -446,7 +446,7 @@ Revision `b70f3c2d94e1` commits the write triggers before seeding missing
 detection versions in batches of 5,000. Revision zero marks the latest known
 historical event. The first tracked edit advances it to one. An interrupted
 upgrade can resume with `alembic upgrade head`. Retries preserve tracked edits.
-The downgrade removes only reconstructed versions that are still at zero.
+Downgrading just this revision removes only reconstructed versions still at zero.
 
 For the first v2 rollout, schedule a quiet window. A long v1 read can queue
 other reads and ingestion while Alembic installs triggers and replaces the
@@ -472,8 +472,30 @@ commit.
 If a retry reports an invalid index, check `pg_stat_progress_create_index` for
 an active build. Once the build has stopped, verify the named index is still
 invalid in `pg_index`, drop only that index concurrently and retry the upgrade.
-Once PROD serves the v2 collections,
-[publish the explorer](docs/agent-skills/README.md) from `main`.
+
+**Rehearse the v2 rollback on STAGING before tagging a release.** A tag on
+any commit containing v2 also deploys it to PROD, including a hotfix tag.
+
+1. Before merging to `main` (STAGING) or tagging (PROD), record the serving
+   Cloud Run revision of the public TiPG service in that environment and confirm
+   it serves v1. If v2 fails, pause deploys and route 100%
+   of that service’s traffic back to the recorded revision. Leave the v2 schema
+   in place. Verify the v1 catalog, a `public.slick_plus` query and ingestion.
+   Pulumi routes traffic to the latest revision on deployment. Redeploying an
+   old tag can fail at Alembic because it lacks the v2 revisions and can skip
+   [later deployment steps](.github/actions/deploy_infrastructure/action.yml).
+2. If the schema itself must be reverted, schedule a quiet window. Confirm the
+   target database and back it up, including the area tables described below.
+   From the v2 checkout, check `alembic current` and use
+   `alembic downgrade 9c73b5c1d2e4` to return to pre-v2. This drops the v2
+   schemas and detection update history. All v2 downgrades limit individual
+   lock waits to three seconds. On timeout, confirm the revision is unchanged
+   and v1 reads and writes work. Retry only after the blocker clears.
+3. Recheck the revision, v1 reads, ingestion and source attribution writes.
+   After a full downgrade and re-upgrade, restore area mappings, take a fresh
+   copy for incremental consumers and verify the v2 catalog before resuming v2
+   traffic. Once PROD serves v2, [publish the Explorer](docs/agent-skills/README.md)
+   from `main`.
 
 **Publishing public areas.** The first release registers existing public EEZ, IHO
 and MPA rows. Preserve `api_private.area_identity.id` across imports. Register new

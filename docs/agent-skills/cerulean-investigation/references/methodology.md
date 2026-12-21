@@ -6,7 +6,7 @@ Public sources: [methods](https://skytruth.org/cerulean/methods), [FAQ](https://
 
 Cerulean runs a model over Sentinel-1 radar images and outlines dark, smooth patches of sea. Oil smooths the surface; so do calm water, wind shadows, natural films, algae and internal waves. A missing detection can mean no image, unsuitable wind, a processing gap, a model miss or a filter.
 
-Source matching is a second model. It compares each detection with AIS vessel tracks from 8 hours before to 6 hours after the image, with nearby infrastructure, and with radar-detected vessels that broadcast no AIS ("dark"). The collated score ranks candidates; it is neither a probability nor an observation of a discharge. AIS can be missing for many reasons, so a missing track does not show that a crew switched it off.
+Source matching is a second model. It compares each detection with AIS vessel tracks from 8 hours before to 6 hours after the image, nearby infrastructure and radar detections without a confident AIS match (`DARK`). The collated score ranks candidates. It cannot establish a probability or a discharge. An unmatched radar detection cannot establish whether a vessel was broadcasting AIS.
 
 ## Evidence ladder
 
@@ -19,7 +19,7 @@ Source matching is a second model. It compares each detection with AIS vessel tr
 | Reviewer-verified source | "Association judged likely by a reviewer" | Responsibility, intent, legality |
 | Independent evidence: other imagery, field sample, incident report | The specific claim it covers | Other claims |
 
-For a possible origin label or a search/count by source type, use [origin.md](origin.md). Distinct positive-scoring public source types measure agreement among available candidates; they do not establish oil, a true source or a probability. Keep human classifications, sole-type candidate support and mixed-type candidate support distinguishable.
+For a [possible origin](origin.md), start with a specific human origin. Otherwise, consider every public type with a positive score or a verified match, even when the verified score is zero, negative or missing. Keep counts of positive support separate. Agreement among candidates cannot establish oil or responsibility.
 
 ## Recent data
 

@@ -77,6 +77,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("SET LOCAL lock_timeout = '3s'")
     op.execute("""
         DROP VIEW api.area_associations, api_private.area_matches, api_private.area_search_terms,
                   api.area_catalog, api_private.areas, api.area_type_catalog;

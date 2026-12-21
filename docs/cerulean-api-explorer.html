@@ -2275,8 +2275,8 @@
             </div>
             <h3>What did you find?</h3>
             <p>
-              This example shows the first page. For a complete report, use the
-              <a href="#example-export">all-pages download</a> with the same filters.
+              This example shows the first page. For a complete report, copy your filters into the
+              <a href="#example-export">all-pages download</a>. It requests 100 records at a time.
               Select an orange outline or use the arrows below the map. Check the area, then look
               for <code>source_count</code> in Rows. A detection is a reason to look closer.
               Several outlines can come from the same event, and radar alone cannot confirm oil.
@@ -2754,8 +2754,9 @@
               Open <strong>Download</strong> on a result and choose <strong>CSV</strong> for a spreadsheet
               or <strong>GeoJSON</strong> for a map. The file contains only the records in that result.
               This example previews up to two records. If more pages are available, the status,
-              Download menu and filename say <strong>partial</strong>. For totals, use the all-pages
-              example below with your filters. Narrow the search if it exceeds the request limit.
+              Download menu and filename say <strong>partial</strong>. For a complete file, use the
+              all-pages example below with your filters. It starts at <code>limit: 100</code>.
+              If you reach 40 requests, increase <code>limit</code> up to 1000 or narrow the search.
             </p>
             <div class="lab" data-examples="first"></div>
             <div class="lesson" data-examples="export"></div>
@@ -2764,14 +2765,16 @@
               <p>
                 Keep the default ID order. Follow <code>rel="next"</code> in the HTTP <code>Link</code>
                 header. If it’s missing, check the GeoJSON <code>links</code> array for a next page
-                before you stop. Long URLs can lose the header.
+                before you stop. Long URLs can lose the header. Keep both <code>cursor</code> and
+                <code>offset</code> when the next link contains both.
                 Text IDs, custom sorts like <code>-slick_timestamp,-id</code>
                 and <code>count=exact</code> use offsets. Remove any cursor before requesting an exact count.
               </p>
               <p>
                 Records can change between requests. For a publication, repeat the same filtered query with
                 <code>count=exact</code> and check the unique IDs against <code>numberMatched</code>.
-                Retry a narrow window if totals change or IDs repeat.
+                Matching totals cannot rule out a change in which IDs matched. Restart the search
+                if totals change, IDs repeat or a next link returns an empty page.
               </p>
             </details>
             <dl class="helpers">
@@ -2798,14 +2801,21 @@
           <section id="refresh">
             <h2>Refresh saved data</h2>
             <p>
-              A new review or vessel match can change an old slick. Search <code>api.raw_detections</code>
+              <strong>Saved polygon POST search?</strong> Rerun the whole search from the first page
+              with the same polygon and dates. POST the saved body to each next link. The search
+              endpoint rejects <code>ids</code>. Replace the report only after all pages and saved
+              matches pass the checks below.
+            </p>
+            <p>
+              <strong>For GET reports</strong>, a new review or vessel match can change an old slick.
+              Search <code>api.raw_detections</code>
               by <code>updated_at</code> to find changes in the last hour, including IDs that left the map.
               TEST replays 17:00–18:00 UTC on 19 August 2026.
             </p>
             <div class="lab" data-examples="refresh"></div>
             <p>
               This is a list of changes across the whole dataset. A slick can stay curated after
-              losing its match to a vessel. For a filtered report, repeat your original
+              losing its match to a vessel. For a filtered GET report, repeat your original
               <code>api.curated_slicks</code> query for the changed <code>ids</code> in batches of
               up to 100. Keep the original dates, area, source and other filters. If you started
               with a list of IDs, check only changes to those IDs. Start on the first page.
@@ -3006,8 +3016,8 @@
                   <tr>
                     <td><code>limit</code>, <code>cursor</code> and <code>offset</code></td>
                     <td>
-                      Set the page size with <code>limit</code>. Follow the next link for the cursor or
-                      offset. A cursor resumes after the last numeric ID. An offset skips rows within
+                      Set the page size with <code>limit</code>. Keep all paging parameters from the
+                      next link. A cursor resumes after the last numeric ID. An offset skips rows within
                       the selection, after any cursor.
                     </td>
                   </tr>
@@ -3609,11 +3619,13 @@ const data = await response.json()`
         const seen = new Set()
         let total
         for (let page = 1; ; page++) {
-          if (page > 40) throw Error("Narrow the search to fewer pages.")
+          if (page > 40) throw Error("40 pages reached. Raise limit (up to 1000) or narrow the search.")
           const response = await fetch(url, options)
           if (!response.ok) throw Error("HTTP " + response.status)
           const data = await response.json()
           if (page === 1) total = data.numberMatched
+          if (page > 1 && !data.features.length)
+            throw Error("The next page was empty. Retry the search from the start.")
           if (data.numberReturned !== data.features.length ||
               data.numberMatched !== total ||
               (total == null && !Array.isArray(data.links)))
@@ -3626,16 +3638,16 @@ const data = await response.json()`
             features.push(feature)
           }
 
-          // Prefer a cursor. Older servers return an offset in the body.
+          // The GeoJSON fallback can skip rows relative to a cursor.
           const next = nextPage(response.headers.get("Link"), data)
           if (!next) break
           const params = new URL(next, url).searchParams
-          const key = params.has("cursor") ? "cursor" : "offset"
-          if (!data.features.length || !/^\d+$/.test(params.get(key)))
+          const keys = ["cursor", "offset"].filter(key => params.has(key))
+          if (!data.features.length || !keys.length || keys.some(key => !/^\d+$/.test(params.get(key))))
             throw Error("Invalid next page.")
           url = new URL(url)
-          if (key === "cursor") url.searchParams.delete("offset")
-          url.searchParams.set(key, params.get(key))
+          url.searchParams.delete("offset")
+          for (const key of keys) url.searchParams.set(key, params.get(key))
         }
         if (total != null && features.length !== total)
           throw Error("Incomplete download. Check the total.")
@@ -4086,9 +4098,9 @@ console.log({scope: "Uploaded scene footprints within the selected period",
       )
       example(
         "export", "Download all matching records",
-        "Follow each next link until there are no more pages. Choose Requests to check the pages, then download the combined result.",
+        "This example follows every next link. For a small search, try limit: 2 and choose Requests to see how the pages fit together.",
         paged(`${address(slicks, `${area},
-  limit: 2,
+  limit: 100,
   sortby: "id"`)}
 const data = await readPages(url)
 for (const {properties: p} of data.features) {
@@ -4754,7 +4766,7 @@ console.log(data)`,
         async function request(task, { address, seq, options }) {
           if (active.local) throw Error("Choose a collection example to make a request.")
           if (typeof address !== "string" || !Number.isInteger(seq)) throw Error("Use fetch(url).")
-          if (run.requests.length >= 40) throw Error("40 requests reached. Narrow the search.")
+          if (run.requests.length >= 40) throw Error("40 requests reached. Raise limit (up to 1000) or narrow the search.")
           const url = new URL(address)
           const collection = url.pathname.split("/")[2]
           if (url.origin !== environments[run.environment] || url.username || url.password || url.hash ||

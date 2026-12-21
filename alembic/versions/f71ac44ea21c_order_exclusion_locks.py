@@ -96,6 +96,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("SET LOCAL lock_timeout = '3s'")
     _match_guard("")
     op.execute("""
         CREATE OR REPLACE FUNCTION public.sync_slick_to_source_active_for_source(
