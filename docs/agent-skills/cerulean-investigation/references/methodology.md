@@ -13,7 +13,7 @@ Source matching is a second model. It compares each detection with AIS vessel tr
 | Evidence | Supports | Does not support alone |
 |---|---|---|
 | Radar image and polygon | A dark surface pattern at a place and time | Oil, volume, source, one distinct event |
-| Geometric score | Screening when the maximum score is null | Oil, source, probability |
+| Geometric score | Screening ambiguous or unreviewed detections when the maximum source score is null | Oil, source, probability |
 | Collated source score | Ranking candidate sources for review | Responsibility, probability |
 | Latest human class | "Human-classified apparent oil", ambiguous, or not oil | Independent confirmation; the reviewer saw the same imagery |
 | Reviewer-verified source | "Association judged likely by a reviewer" | Responsibility, intent, legality |

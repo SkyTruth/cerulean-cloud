@@ -91,6 +91,9 @@ def main(environment):
     check("public types", codes, {"VESSEL", "NATURAL", "INFRA", "DARK"})
     classes = {r["id"] for r in items(api, "classification_catalog")}
     check("documented review codes", set(EXPECTED["review_codes"]) - classes, set())
+    anthro = {
+        r["id"] for r in items(api, "classification_catalog", classification="ANTHRO")
+    }
 
     if environment != "test":
         scope = {"datetime": "2025-05-01T00:00:00Z/2025-05-08T00:00:00Z"}
@@ -147,12 +150,17 @@ def main(environment):
     )
     for slick in slicks:
         best = slick["max_source_score"]
-        passes = (
+        passes_score = (
             best > 0
             if best is not None
             else (slick["geometric_slick_potential"] or 0) > 0.8
         )
-        check(f"score gate {slick['id']}", passes, True)
+        review = slick["classification"]
+        check(
+            f"review or score qualifies {slick['id']}",
+            review in anthro or (review in (None, "AMBIGUOUS") and passes_score),
+            True,
+        )
         check("public identifiers", set(slick["source_ids"]) <= codes, True)
     raw, pairs = [], []
     for start in range(0, len(slicks), 100):

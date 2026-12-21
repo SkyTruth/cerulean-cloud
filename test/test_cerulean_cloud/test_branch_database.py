@@ -18,7 +18,7 @@ from scripts.branch_db import cutover, deploy, restore, snapshot
 from stack.branch_database import LIVE, NEXT
 
 BASE = "9c73b5c1d2e4"  # Last revision before mandatory column labels.
-V2 = "b70f3c2d94e1"
+V2 = "c82137ea6d90"
 BRANCH = "ceru_test_123_1"
 TILER = "https://test123.execute-api.eu-central-1.amazonaws.com"
 STAGING_TILER = "https://stage123.execute-api.eu-central-1.amazonaws.com"

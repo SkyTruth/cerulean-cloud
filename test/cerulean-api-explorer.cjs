@@ -157,6 +157,11 @@ async function check(browser) {
       await lab.getByLabel("Vessel MMSI").fill("000000013")
     }
     if (key === "scene") replies.push(collection([slicks[0]]))
+    if (key === "recent") replies.push(collection([
+      { ...slicks[0], properties: { classification: "ANTHRO", max_source_score: -0.723 } },
+      { ...slicks[1], properties: { classification: "AMBIGUOUS", max_source_score: 0.104 } },
+      { ...slicks[2], properties: { classification: null, max_source_score: null } },
+    ]))
     if (key === "raw" || key === "screen") replies.push(one({ is_curated: false, curation_exclusion_reason: "inactive" }))
     if (key === "count" || key === "size") replies.push(collection([slicks[0]], 17))
     if (key === "size") replies.push(collection([slicks[0]], 4))
@@ -187,7 +192,7 @@ async function check(browser) {
       assert.equal(await ui(lab, "urlSize").textContent(), Buffer.byteLength(first.href).toLocaleString("en-US"))
     }
     if (key === "byArea") assert.equal(first.searchParams.get("area_id"), "7,8")
-    if (key === "review") assert.equal(first.searchParams.get("classification"), "ANTHRO,NATURAL")
+    if (key === "review") assert.equal(first.searchParams.get("classification"), "ANTHRO")
     if (key === "linked") {
       assert.equal(first.pathname, "/collections/api.curated_slicks/items")
       assert.equal(first.searchParams.get("source_type"), "VESSEL")
@@ -209,6 +214,7 @@ async function check(browser) {
       assert.equal(await ui(lab, "paint").locator("[data-key=filter]").getAttribute("data-group"), "filters")
     }
     if (key === "count") assert.deepEqual(output, { total: 17, received: 1 })
+    if (key === "recent") assert.deepEqual(output.map(r => r.basis), ["human review", "match", "shape"])
     if (key === "screen") assert.equal(output.features[0].properties.curation_exclusion_reason, "inactive")
     if (["export", "observations", "polygon", "search"].includes(key)) {
       assert.deepEqual(output.features.map(f => f.id), [42, 43])

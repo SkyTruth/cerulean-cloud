@@ -10,10 +10,9 @@ Use `classification` from `api.curated_slicks`, with `classification_name` and `
 |---|---|
 | `VESSEL`, `OLD_VESSEL`, `REC_VESSEL` or `COIN_VESSEL` | Vessel |
 | `INFRA` | Infrastructure |
-| `NATURAL` | Natural |
 | `ANTHRO`, `AMBIGUOUS` or null | Assess public candidates and keep the original review status |
 
-A candidate estimate cannot turn ambiguous imagery into human-classified apparent oil. A Vessel review cannot distinguish AIS support from DARK support. Review of a detection and verification of an individual association answer different questions.
+Human `NATURAL` reviews are available in raw detections and excluded from curated slicks. A candidate with `source_type=NATURAL` is a separate hypothesis about a source. A candidate estimate cannot turn ambiguous imagery into human-classified apparent oil. A Vessel review cannot distinguish AIS support from DARK support. Review of a detection and verification of an individual association answer different questions.
 
 ## Compare every public type
 
@@ -51,9 +50,9 @@ for pair in matches:
         raise SystemExit("Candidate outside the retrieved population")
     by_slick[pair["slick_id"]].append(pair)
 
-labels = {"VESSEL": "Vessel", "INFRA": "Infrastructure", "NATURAL": "Natural"}
+labels = {"VESSEL": "Vessel", "INFRA": "Infrastructure"}
 human = {**labels, **dict.fromkeys(["OLD_VESSEL", "REC_VESSEL", "COIN_VESSEL"], "Vessel")}
-labels["DARK"] = "Dark"
+labels.update(DARK="Dark", NATURAL="Natural")
 estimates = []
 for slick in slicks:
     pairs = by_slick[slick["id"]]

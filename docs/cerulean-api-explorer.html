@@ -2501,6 +2501,7 @@
                 <dt><code>inactive</code></dt>
                 <dd>Retired during reprocessing. The latest run may have failed to produce a replacement.</dd>
                 <dt><code>reviewed_not_oil</code></dt><dd>The human review falls in the NOT_OIL family.</dd>
+                <dt><code>reviewed_natural</code></dt><dd>The reviewer identified a natural origin, such as an oil seep.</dd>
                 <dt><code>land_mask</code> or <code>sea_ice_mask</code></dt>
                 <dd>Without a human classification, the land or sea ice mask excludes the detection.</dd>
                 <dt><code>low_source_score</code></dt><dd>The best eligible score is at or below the current threshold of 0.</dd>
@@ -2568,14 +2569,18 @@
             </p>
             <h3>Which detections pass the checks?</h3>
             <p>
-              A curated detection must be active. The latest human classification takes precedence.
-              Reviews in the <code>NOT_OIL</code> family exclude the detection. Without a human
-              classification, only the <code>LAND</code> and <code>SEA_ICE</code> masks exclude it by class.
+              Curated slicks are active detections of possible human-caused oil pollution.
+              The latest human classification decides inclusion for three families, including their subclasses.
+              <code>ANTHRO</code> qualifies even without a strong source match or geometric score.
+              <code>NATURAL</code> and <code>NOT_OIL</code> exclude the detection.
+              A slick review alone never verifies a particular source.
             </p>
             <p>
+              Without a human classification, the <code>LAND</code> and <code>SEA_ICE</code> masks exclude detections.
+              For the remaining unreviewed detections and for <code>AMBIGUOUS</code> reviews,
               <code>max_source_score</code> must exceed the current threshold of 0.
               Only when no eligible score exists can <code>geometric_slick_potential</code>
-              above 0.8 qualify a detection. A human review does not bypass this check.
+              above 0.8 qualify a detection.
             </p>
             <div class="lesson" data-examples="screen"></div>
           </section>
@@ -2594,8 +2599,7 @@
             <h3>Describe the strength of the evidence</h3>
             <ol>
               <li>
-                Use a specific human origin classification first, including Vessel and its subclasses,
-                Infrastructure or Natural.
+                Use a specific human origin classification first, such as Infrastructure or a Vessel subclass.
               </li>
               <li>
                 Otherwise, collect every positive <code>source_score</code> for that detection across all
@@ -2776,7 +2780,7 @@
             <p>
               Start with a full copy. Historical update times use the latest recorded creation or review
               of the detection or one of its matches. Earlier edits may have left no timestamp.
-              If your copy has blank detection update times, download it again in full.
+              Download a fresh copy after screening rules change or if detection update times are blank.
               To catch late writes, try starting each refresh an hour
               before the previous one ended. Periodically compare against a fresh copy to catch
               longer delays, permanent deletions and rule changes. For <a href="#areas">named areas</a>,
@@ -3849,25 +3853,26 @@ ${address(slicks, `datetime: period,
 const data = await readPages(url)
 console.log(data.features.map(({id, properties: p}) => ({
   id, utc: p.slick_timestamp,
-  basis: p.max_source_score == null ? "shape" : "match",
+  basis: p.classification && p.classification !== "AMBIGUOUS"
+    ? "human review" : p.max_source_score == null ? "shape" : "match",
   updated_at: p.updated_at
 })))${paging}`,
-        "Check the basis column to see whether the shape alone qualified a detection.",
+        "Check whether a human review, a match score or the shape qualified each detection.",
         1,
       )
       example(
         "review", "Find human-reviewed detections",
-        "Enter anthro to see anthropogenic reviews, or vessel to narrow the search to vessel subclasses.",
+        "Start with anthropogenic reviews. Enter vessel to narrow the search to vessels and their subclasses.",
         pageCode(slicks, `${area},
-  classification: "ANTHRO,NATURAL",
+  classification: "ANTHRO",
   properties: "id,classification,classification_name,reviewed_at",
   limit: 100`),
-        "This starts with reviews that indicate apparent oil. A blank classification means no human label is available.",
+        "An active detection reviewed as anthropogenic qualifies even if it has no public source matches.",
         1,
       )
       example(
         "screen", "Inspect the screening results",
-        "Compare the server’s decision with the scores. Check what happens when the best score is zero or missing.",
+        "Check the human classification first. Compare scores for ambiguous and unreviewed detections.",
         pageCode(rawView, `${area},
   properties: "id,is_curated,curation_exclusion_reason,active,classification,max_source_score,geometric_slick_potential",
   limit: 100`),
@@ -3911,7 +3916,7 @@ const leads = records.features.map(({id, properties}) => {
         "Group the matches by detection to see how each conclusion was reached.",
         `${compare}
 console.log(leads.map(({id, properties: p, types}) => {
-  const human = /^(NATURAL|INFRA|VESSEL|OLD_VESSEL|REC_VESSEL|COIN_VESSEL)$/.test(p.classification)
+  const human = /^(INFRA|VESSEL|OLD_VESSEL|REC_VESSEL|COIN_VESSEL)$/.test(p.classification)
   return {id, public_types: types,
     possible_origin: human ? p.classification_name :
       types.length > 1 ? "Uncertain" : types[0] || "Unknown",

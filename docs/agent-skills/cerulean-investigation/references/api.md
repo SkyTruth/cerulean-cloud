@@ -87,10 +87,12 @@ Each slick must intersect at least one selected area and have a public match to 
 
 ## Quality screen
 
-Both gates apply to `api.curated_slicks` and to the detections behind `api.source_associations`.
+The API screens for potential human-caused oil pollution. The same decision controls `api.curated_slicks`, source and area associations, and each scene’s curated count.
 
-1. The detection must be active. A latest human classification of `NOT_OIL` or any descendant excludes it. Without a human classification, only automatic `LAND` and `SEA_ICE` exclude it by class. `classification` and `classification_name` report only human reviews. A human override still needs to pass the score screen.
-2. The maximum score across all active, non-rejected candidates must exceed the current threshold of 0. **Only when `max_source_score` is null** can `geometric_slick_potential > 0.8` qualify the detection. Equality at either threshold fails.
+1. Exclude inactive detections, regardless of review.
+2. Use the latest human classification. Include `ANTHRO` and its subclasses regardless of score, even with zero matches. Exclude `NATURAL` and `NOT_OIL` and their subclasses. These decisions apply to the slick alone.
+3. Without a human classification, exclude automatic `LAND` and `SEA_ICE` masks. Other automatic classes have no effect.
+4. For the remaining unreviewed detections and for `AMBIGUOUS` reviews, the maximum score across active, non-rejected candidates must exceed 0. **Only when `max_source_score` is null** can `geometric_slick_potential > 0.8` qualify the detection. Equality at either threshold fails.
 
 A public association must be active, non-rejected and either above the source threshold or verified. `source_score`, `source_verified` and `source_reviewed_at` concern that pair. A null verification means undecided. Original `source_rank` values can have gaps. `slick_classification` and `slick_classification_name` describe the human review of the slick.
 
@@ -126,7 +128,7 @@ cerulean_get api.source_associations/items vessel.geojson \
 
 **Find a review class and its subclasses.** On `api.curated_slicks` and `api.raw_detections`, `classification=anthro` finds human reviews labeled `ANTHRO`, `INFRA`, `VESSEL` or any more specific subclass, including `COIN_VESSEL`. Each result keeps its actual review code. Try the same parameter on `api.classification_catalog/items` to list the included codes. For only the parent label use `filter=classification = 'ANTHRO'`. On `api.source_associations`, use `slick_classification=anthro` for the same hierarchy.
 
-**Rank large detections, then check reviews.** This example restricts the list to positive matches and full areas over 5 km². Compare against the unfiltered scoped count. For human-classified apparent oil add `classification=ANTHRO,NATURAL`. Commas match either group. Report ambiguous and unreviewed detections separately.
+**Rank large detections, then check reviews.** This example restricts the list to positive matches and full areas over 5 km². Compare against the unfiltered scoped count. For all human-classified anthropogenic detections in the area and time window, use `classification=ANTHRO` without the area and score thresholds. Report ambiguous and unreviewed detections separately.
 
 ```sh
 cerulean_get api.curated_slicks/items ranked.geojson \
@@ -217,6 +219,7 @@ cerulean_get api.raw_detections/items audit.geojson \
 |---|---|
 | `inactive` | Retired during reprocessing. A replacement may never appear. |
 | `reviewed_not_oil` | The latest human classification is `NOT_OIL` or a descendant. |
+| `reviewed_natural` | The latest human classification is `NATURAL` or a descendant, such as a natural oil seep. |
 | `land_mask` | The land mask applies and there is no human classification. |
 | `sea_ice_mask` | The sea ice mask applies and there is no human classification. |
 | `low_source_score` | The best eligible score is at or below the current threshold of 0. |
@@ -238,7 +241,7 @@ For detections that predate change tracking, `updated_at` is the latest recorded
 1. Record the UTC start of the initial full download. If your previous download had blank update times, refresh it in full once. Historical timestamps can predate your last sync.
 2. Poll `api.raw_detections/items` with `datetime-column=updated_at`, `datetime=start/end` and `sortby=id`. Start each UTC window before the previous successful end, for example by one hour. A transaction that commits later than this overlap can still be missed. Apply your selection locally so records leaving it remain visible.
 3. Remove excluded IDs (`is_curated=false`) and their matches from a curated cache. For each included ID, update the slick and replace **all** its matches from `api.source_associations/items?slick_id=ID`, including an empty result. Advance the window only after every page succeeds.
-4. Periodically reconcile against a full download. Hard deletes, vocabulary edits and screening changes can escape timestamp filters.
+4. Refresh in full after a change to screening rules. Reclassifying records through a view leaves their historical timestamps intact. Periodically reconcile against a full download for hard deletes and vocabulary changes.
 
 ## Coverage context
 

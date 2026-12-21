@@ -193,7 +193,7 @@ async def test_curated_collections(postgresql, monkeypatch):
         "SELECT updated_at FROM api_private.detection_version WHERE slick_id=4"
     ).fetchone()
     postgresql.commit()
-    command.upgrade(config, "b70f3c2d94e1")
+    command.upgrade(config, "c82137ea6d90")
     assert (
         postgresql.execute(
             "SELECT updated_at FROM api_private.detection_version WHERE slick_id=4"
@@ -215,6 +215,7 @@ async def test_curated_collections(postgresql, monkeypatch):
     ]
     postgresql.execute("INSERT INTO aoi_user (aoi_id) VALUES (105)")
     postgresql.commit()
+    check_reviewed_origins(postgresql)
     monkeypatch.setenv("DATABASE_URL", url)
     monkeypatch.setenv("DB_MAX_CONN_SIZE", "1")
     monkeypatch.setenv("TIPG_DB_SCHEMAS", '["public","api"]')
@@ -567,6 +568,46 @@ async def test_curated_collections(postgresql, monkeypatch):
     assert postgresql.execute(
         "SELECT to_regnamespace('api'), to_regnamespace('api_private')"
     ).fetchone() == (None, None)
+
+
+def check_reviewed_origins(db):
+    # One new review per slick. The first replaces a prior VESSEL decision.
+    db.execute("""
+        UPDATE slick_to_source SET collated_score=-0.723 WHERE id=16;
+        UPDATE slick SET geometric_slick_potential=NULL WHERE id=5;
+        INSERT INTO hitl_slick (id, slick, "user", cls, update_time)
+        SELECT 10 + r.slick, r.slick, u.id, c.id, '2025-05-09'
+        FROM (VALUES (1,'NATURAL'), (2,'ANTHRO'), (5,'COIN_VESSEL'), (6,'INFRA')) r(slick,code)
+        JOIN cls c ON c.short_name=r.code JOIN users u ON u.email='review@example.org';
+    """)
+    assert db.execute("""
+        SELECT id, curation_exclusion_reason, source_count, verified_source_count
+        FROM api.raw_detections WHERE id IN (1,2,5,6) ORDER BY id
+    """).fetchall() == [
+        (1, "reviewed_natural", None, None),
+        (2, None, 0, 0),
+        (5, None, 0, 0),
+        (6, "inactive", None, None),
+    ]
+    assert db.execute("""
+        SELECT id, max_source_score, source_ids FROM api.curated_slicks ORDER BY id
+    """).fetchall() == [(2, -0.723, {}), (3, None, {}), (5, None, {})]
+    assert db.execute("SELECT slick_id FROM api.source_associations").fetchall() == []
+    assert not db.execute(
+        "SELECT 1 FROM api.area_associations WHERE slick_id=1"
+    ).fetchone()
+    assert db.execute("""
+        SELECT curated_slick_count FROM api.scene_inventory WHERE id=1
+    """).fetchone() == (3,)
+    # Ambiguous reviews still require evidence. Automatic origin guesses do not decide.
+    db.execute("""
+        UPDATE hitl_slick SET cls=(SELECT id FROM cls WHERE short_name='AMBIGUOUS') WHERE id=12;
+        UPDATE slick SET cls=(SELECT id FROM cls WHERE short_name='NATURAL') WHERE id=3;
+    """)
+    assert db.execute("""
+        SELECT id, curation_exclusion_reason FROM api.raw_detections WHERE id IN (2,3) ORDER BY id
+    """).fetchall() == [(2, "low_source_score"), (3, None)]
+    db.rollback()
 
 
 _EXCLUDE_SOURCE = """
