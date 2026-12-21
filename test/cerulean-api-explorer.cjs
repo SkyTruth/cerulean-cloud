@@ -1,11 +1,65 @@
-// Run with playwright-core and Google Chrome installed. No public API calls.
+// Offline by default. Pass --live-test after a TEST deployment or snapshot change.
 const assert = require("node:assert/strict")
 const fs = require("node:fs")
+const { pathToFileURL } = require("node:url")
 const { chromium } = require("playwright-core")
 const html = fs.readFileSync("docs/cerulean-api-explorer.html", "utf8")
 const testOrigin = "https://cerulean-cloud-test-cr-tipg-734798842681.europe-west1.run.app"
 const stagingOrigin = "https://cerulean-cloud-staging-cr-tipg-734798842681.europe-west1.run.app"
 const productionOrigin = "https://api.cerulean.skytruth.org"
+
+async function checkSnapshot(browser) {
+  const page = await browser.newPage()
+  await page.route(/^https?:/, route =>
+    new URL(route.request().url()).origin === testOrigin ? route.continue() : route.abort())
+  await page.goto(pathToFileURL("docs/cerulean-api-explorer.html").href + "?env=test")
+  assert.equal(await page.inputValue("#environment"), "test")
+  await page.click("#retired summary")
+  await page.click("#enable")
+  const failures = []
+  const checked = new Set()
+  let scenes
+  for (const lab of await page.locator(".lab[data-examples]").all()) {
+    const keys = (await lab.getAttribute("data-examples")).split(" ")
+    const ui = name => lab.locator('[data-ui="' + name + '"]')
+    for (const key of keys) {
+      try {
+        checked.add(key)
+        if (await lab.isHidden()) await page.locator(`.lesson[data-examples="${key}"] summary`).first().press("Enter")
+        if (keys.length > 1) await ui("choices").locator("select").selectOption(key)
+        if (key === "inventory") {
+          // Supply both required files, using the preceding live scene download.
+          const boundary = await page.evaluate(() => box(sample().bounds))
+          for (const [name, value] of Object.entries({ boundary, inventory: scenes })) {
+            await page.locator(`input[data-ui="${name}"]`).setInputFiles({
+              name: name + ".geojson", mimeType: "application/geo+json",
+              buffer: Buffer.from(JSON.stringify(value)),
+            })
+          }
+        }
+        await ui("send").click()
+        await lab.locator(':scope:is([data-state="complete"],[data-state="error"])').waitFor({state: "attached"})
+        assert.equal(await lab.getAttribute("data-state"), "complete", await ui("status").innerText())
+        await ui("views").selectOption("JSON")
+        const data = JSON.parse(await ui("viewport").innerText())
+        if (key === "observations") scenes = data
+        const count = key === "dark" ? data.reduce((sum, group) => sum + group.count, 0)
+          : key === "notebook" ? data.scored + data.provisional
+          : data.features?.length ?? data.length ?? data.total ?? data.selected ?? data.scenes_sampled_inside
+        assert(count > 0, "No matching records")
+        if (key === "scene" || key === "batch") assert(count >= 2)
+        if (key === "empty") assert(data.features.every(f => f.properties.raw_detection_count === 0))
+        if (key === "raw") assert.equal(data.features[0].properties.is_curated, false)
+        console.log(key, count)
+      } catch (err) {
+        failures.push(key + " — " + err.message)
+      }
+    }
+  }
+  assert.equal(checked.size, 40)
+  assert.deepEqual(failures, [])
+  console.log("All " + checked.size + " examples returned results on TEST.")
+}
 
 async function check(browser) {
   const page = await browser.newPage({ viewport: { width: 1100, height: 800 } })
@@ -631,6 +685,12 @@ console.log(data)`))
   requests.length = 0
   await page.goto("https://explorer.test/?env=test#example-batch")
   await expectLive(page.locator('#scenes .lab[data-active="batch"]'))
+  const batchCode = ui(example("batch"), "code")
+  assert.match(await batchCode.inputValue(), /ids: "5165418,5165430"/)
+  await page.selectOption("#environment", "production")
+  assert.match(await batchCode.inputValue(), /ids: "4111397,4112995"/)
+  await page.selectOption("#environment", "test")
+  assert.match(await batchCode.inputValue(), /ids: "5165418,5165430"/)
   assert.equal(requests.length, 0)
   await checkTarget('#scenes .lesson[data-examples="batch"]')
   assert.equal(await page.locator("article .lab").count(), 33)
@@ -814,7 +874,8 @@ console.log(data)`))
     process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {},
   )
   try {
-    await check(browser)
+    if (process.argv.includes("--live-test")) await checkSnapshot(browser)
+    else await check(browser)
   } finally {
     await browser.close()
   }

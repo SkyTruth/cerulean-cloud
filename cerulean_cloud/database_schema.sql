@@ -564,15 +564,14 @@ CREATE VIEW api_private.candidates AS
  SELECT a.id,
     a.slick AS slick_id,
     t.short_name AS source_type,
-    named.ext_id AS source_ext_id,
+    s.ext_id AS source_ext_id,
     a.rank AS source_rank,
     a.collated_score AS source_score,
     a.hitl_verification AS source_verified,
     a.hitl_time AS source_reviewed_at
-   FROM (((public.slick_to_source a
+   FROM ((public.slick_to_source a
      JOIN public.source s ON ((s.id = a.source)))
      JOIN public.source_type t ON ((t.id = s.type)))
-     LEFT JOIN public.source named ON (((named.id = a.source) AND (t.short_name <> 'DARK'::text))))
   WHERE ((t.short_name = ANY (ARRAY['VESSEL'::text, 'INFRA'::text, 'DARK'::text, 'NATURAL'::text])) AND a.active AND (a.hitl_verification IS NOT FALSE) AND ((a.collated_score > (0)::double precision) OR (a.hitl_verification IS TRUE)));
 
 
@@ -772,7 +771,10 @@ CREATE VIEW api.raw_detections AS
     s.curation_exclusion_reason,
     (s.curation_exclusion_reason IS NULL) AS is_curated,
     matches.source_count,
-    matches.verified_source_count,
+        CASE
+            WHEN (s.reviewed_at IS NOT NULL) THEN matches.verified_source_count
+            ELSE NULL::bigint
+        END AS verified_source_count,
     matches.source_ids,
     s.updated_at
    FROM (((api_private.screened_detections s
@@ -780,11 +782,11 @@ CREATE VIEW api.raw_detections AS
      LEFT JOIN public.sentinel1_grd scene ON ((scene.id = r.sentinel1_grd)))
      LEFT JOIN LATERAL ( SELECT (COALESCE(sum(grouped.n), (0)::numeric))::bigint AS source_count,
             (COALESCE(sum(grouped.verified), (0)::numeric))::bigint AS verified_source_count,
-            COALESCE(jsonb_object_agg(grouped.source_type, grouped.ids) FILTER (WHERE (grouped.ids IS NOT NULL)), '{}'::jsonb) AS source_ids
+            COALESCE(jsonb_object_agg(grouped.source_type, grouped.ids), '{}'::jsonb) AS source_ids
            FROM ( SELECT candidates.source_type,
                     count(*) AS n,
                     count(*) FILTER (WHERE candidates.source_verified) AS verified,
-                    jsonb_agg(candidates.source_ext_id ORDER BY candidates.source_ext_id) FILTER (WHERE (candidates.source_ext_id IS NOT NULL)) AS ids
+                    jsonb_agg(candidates.source_ext_id ORDER BY candidates.source_ext_id) AS ids
                    FROM api_private.candidates
                   WHERE (candidates.slick_id = s.id)
                   GROUP BY candidates.source_type) grouped) matches ON ((s.curation_exclusion_reason IS NULL)));
@@ -1124,10 +1126,7 @@ CREATE VIEW api.source_type_catalog AS
     ref.provider,
     ((ref.provider || '. '::text) || ref.dataset) AS citation,
     ref.source_url,
-        CASE
-            WHEN (t.short_name <> 'DARK'::text) THEN t.ext_id_name
-            ELSE NULL::text
-        END AS ext_id_name
+    t.ext_id_name
    FROM (public.source_type t
      JOIN ( VALUES ('VESSEL'::text,'Global Fishing Watch'::text,'Vessel positions from Automatic Identification System (AIS) messages, pipeline v5.'::text,'https://globalfishingwatch.org/datasets-and-code/'::text), ('INFRA'::text,'Global Fishing Watch'::text,'Fixed offshore infrastructure, filtered dataset (public-fixed-infrastructure-filtered).'::text,'https://globalfishingwatch.org/platform-update/bulk-download-of-fixed-infrastructure-dataset/'::text), ('DARK'::text,'Global Fishing Watch'::text,'Sentinel-1 radar vessel detections, SAR pipeline v1. No confident AIS match or vessel identifier.'::text,'https://globalfishingwatch.org/platform-update/2024-may-data-download-portal-new-dataset-released-featuring-vessel-detections-from-sentinel-1-sar/'::text), ('NATURAL'::text,'SkyTruth'::text,'Cerulean natural oil seep reference locations.'::text,'https://skytruth.org/cerulean/'::text)) ref(code, provider, dataset, source_url) ON ((ref.code = t.short_name)));
 

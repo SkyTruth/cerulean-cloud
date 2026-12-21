@@ -18,7 +18,7 @@ from scripts.branch_db import cutover, deploy, restore, snapshot
 from stack.branch_database import LIVE, NEXT
 
 BASE = "9c73b5c1d2e4"  # Last revision before mandatory column labels.
-V2 = "3a8e9d6f204b"
+V2 = "b70f3c2d94e1"
 BRANCH = "ceru_test_123_1"
 TILER = "https://test123.execute-api.eu-central-1.amazonaws.com"
 STAGING_TILER = "https://stage123.execute-api.eu-central-1.amazonaws.com"
@@ -366,10 +366,27 @@ def test_disposable_schema_permissions(
         db.execute("SELECT * FROM api.scene_inventory LIMIT 1")
         assert db.execute("SELECT count(*) FROM api.area_catalog").fetchone() == (3,)
         db.execute("SELECT * FROM api_private.area_search_terms LIMIT 1")
-        # Restoring a migrated database must preserve its DDL, but start a
-        # fresh revision history after the sanitized rows have been loaded.
-        assert not db.execute("SELECT 1 FROM api_private.detection_version").fetchone()
+        # Both pre-v2 and already-migrated snapshots need a baseline built
+        # from sanitized rows, without importing PROD's revision history.
+        assert db.execute("""
+            SELECT count(*), max(revision) FROM api_private.detection_version
+        """).fetchone() == (counts["slick"], 0)
+        assert db.execute("""
+            SELECT v.updated_at AT TIME ZONE 'UTC' = s.create_time
+            FROM api_private.detection_version v JOIN slick s ON s.id=v.slick_id
+            WHERE s.id<>1 LIMIT 1
+        """).fetchone() == (True,)
         db.execute("UPDATE public.slick SET active=true WHERE id=1")
+        # A retry must pass fully seeded pages and fill a gap after a live edit.
+        db.execute("""
+            DELETE FROM api_private.detection_version
+            WHERE slick_id = (SELECT max(id) FROM public.slick)
+        """)
+        migration = ScriptDirectory("alembic").get_revision("b70f3c2d94e1")
+        migration.module.seed_detection_versions(db.cursor(), batch_size=100)
+        assert db.execute(
+            "SELECT count(*) FROM api_private.detection_version"
+        ).fetchone() == (counts["slick"],)
         assert db.execute(
             "SELECT revision FROM api_private.detection_version WHERE slick_id=1"
         ).fetchone() == (1,)

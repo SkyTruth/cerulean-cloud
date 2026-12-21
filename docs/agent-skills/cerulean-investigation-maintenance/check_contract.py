@@ -103,12 +103,16 @@ def main(environment):
             f="geojson",
             limit=100,
             sortby="id",
-            properties="id,slick_id,scene_id,source_ext_id",
+            properties="id,slick_id,scene_id,source_type,source_ext_id",
             **{"geom-column": "none"},
         )
         matches = (f["properties"] for f in page["features"])
         slick_id = next(
-            (m["slick_id"] for m in matches if m["scene_id"] and m["source_ext_id"]),
+            (
+                m["slick_id"]
+                for m in matches
+                if m["scene_id"] and m["source_type"] != "DARK" and m["source_ext_id"]
+            ),
             None,
         )
         if slick_id is None:
@@ -149,7 +153,7 @@ def main(environment):
             else (slick["geometric_slick_potential"] or 0) > 0.8
         )
         check(f"score gate {slick['id']}", passes, True)
-        check("public identifiers", set(slick["source_ids"]) <= codes - {"DARK"}, True)
+        check("public identifiers", set(slick["source_ids"]) <= codes, True)
     raw, pairs = [], []
     for start in range(0, len(slicks), 100):
         ids = ",".join(str(s["id"]) for s in slicks[start : start + 100])
@@ -175,6 +179,13 @@ def main(environment):
         ),
         True,
     )
+    check("detection update times", all(s["updated_at"] for s in raw), True)
+
+    def summaries(records):
+        keys = ("updated_at", "source_count", "verified_source_count", "source_ids")
+        return {row["id"]: tuple(row[key] for key in keys) for row in records}
+
+    check("raw and curated summaries", summaries(raw), summaries(slicks))
     # Query one known scene without assuming the size of a full week's inventory.
     scene = next((s["scene_id"] for s in slicks if s["scene_id"]), None)
     if not scene:
@@ -223,19 +234,51 @@ def main(environment):
     if dark:
         match = dark[0]["properties"]
         check(
-            "DARK filter and anonymity",
-            (match["source_type"], match["source_ext_id"], match["source_url"]),
-            ("DARK", None, None),
+            "DARK ID without a profile",
+            (match["source_type"], bool(match["source_ext_id"]), match["source_url"]),
+            ("DARK", True, None),
+        )
+        (parent,) = items(
+            api,
+            "curated_slicks",
+            ids=match["slick_id"],
+            properties="source_ids,source_count",
+        )
+        check(
+            "DARK in source IDs",
+            match["source_ext_id"] in parent["source_ids"]["DARK"],
+            True,
+        )
+        check(
+            "DARK summary count",
+            sum(map(len, parent["source_ids"].values())),
+            parent["source_count"],
         )
     else:
-        print("SKIP  No DARK association available to verify anonymity.")
+        print("SKIP  No DARK association available to verify its ID.")
     for slick in slicks:
         related = [m for m in pairs if m["slick_id"] == slick["id"]]
         check(f"public count {slick['id']}", len(related), slick["source_count"])
         check(
+            "all public IDs",
+            sorted(
+                (code, key)
+                for code, keys in slick["source_ids"].items()
+                for key in keys
+            ),
+            sorted((m["source_type"], m["source_ext_id"]) for m in related),
+        )
+        check(
+            "shared update time",
+            all(m["updated_at"] == slick["updated_at"] for m in related),
+            True,
+        )
+        check(
             "verified count",
-            sum(m["source_verified"] is True for m in related),
             slick["verified_source_count"],
+            sum(m["source_verified"] is True for m in related)
+            if slick["reviewed_at"] is not None
+            else None,
         )
     for match in pairs:
         check(
@@ -244,15 +287,10 @@ def main(environment):
             True,
         )
         check("visible type", match["source_type"] in codes, True)
+        check("text identifier", isinstance(match["source_ext_id"], str), True)
         if match["source_type"] == "DARK":
-            check(
-                "anonymous match",
-                (match["source_ext_id"], match["source_url"]),
-                (None, None),
-            )
-        else:
-            check("text identifier", isinstance(match["source_ext_id"], str), True)
-    pairs = [m for m in pairs if m["source_ext_id"]]
+            check("no DARK profile", match["source_url"], None)
+    pairs = [m for m in pairs if m["source_type"] != "DARK" and m["source_ext_id"]]
     if not pairs:
         raise ValueError("No identifiable matches to check. Review the example window.")
     candidate = next((m for m in pairs if m["source_type"] == "VESSEL"), pairs[0])

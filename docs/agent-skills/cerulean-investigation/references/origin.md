@@ -22,7 +22,7 @@ A candidate estimate cannot turn ambiguous imagery into human-classified apparen
 3. When there is no specific human override, label one positive visible type with its name, several `Uncertain`, and none `Unknown`. Only independent evidence that analysis is pending justifies `Pending` or `Infrastructure (Pending)` for infrastructure-only support awaiting vessel analysis.
 4. Report unique detections, split human and candidate bases, and keep one visible type separate from several visible types. For example, report “eight detections with positive public vessel matches, three of which also had infrastructure matches.” Do not sum overlapping type groups.
 
-**DARK matches are anonymous.** Use `source_type=DARK` on associations to find radar detections without a confident AIS match. For each slick, compare all positive-scoring types to separate DARK-only from mixed support. Count unique slicks. A null external ID cannot link a vessel across detections or establish concealment.
+**DARK matches are anonymous.** Use `source_type=DARK` on associations to find radar detections without a confident AIS match. For each slick, compare all positive-scoring types to separate DARK-only from mixed support. Count unique slicks. DARK IDs encode estimated length. A repeated ID cannot link a vessel across detections or establish concealment.
 
 ## Runnable example
 

@@ -465,12 +465,14 @@ class _PagedCollection(PgCollection):
             )
         if "datetime" in params and not self.datetime_columns:
             raise HTTPException(422, f"{self.id} has no datetime column.")
-        if params.get("source_type") == "DARK" and (
-            curated or "source_ext_id" in params
+        if (
+            curated
+            and params.get("source_type") == "DARK"
+            and "source_ext_id" not in params
         ):
             raise HTTPException(
                 422,
-                "DARK matches have no vessel identifier. Use source_type=DARK on api.source_associations.",
+                "Use source_type=DARK on api.source_associations. DARK IDs encode estimated length and can repeat.",
             )
         if curated and params.keys() & _SOURCE_FILTERS:
             if not _SOURCE_FILTERS.issubset(params):

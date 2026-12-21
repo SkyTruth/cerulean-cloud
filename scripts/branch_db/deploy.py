@@ -61,6 +61,12 @@ def upgrade(db, expected):
     with connect(**db) as conn, conn.cursor() as cur:
         if snapshot.revision(cur) != head:
             raise ValueError("Migration did not reach head")
+        # Snapshots omit PROD's detection history. If the archive already
+        # includes the backfill revision, Alembic skipped its data step.
+        for migration in scripts.walk_revisions(head=expected["revision"]):
+            if migration.revision == "b70f3c2d94e1":
+                migration.module.seed_detection_versions(cur)
+                break
         restore_scene_urls(conn, endpoint)
         for table in snapshot.CORE:
             if not cur.execute(f"SELECT 1 FROM public.{table} LIMIT 1").fetchone():

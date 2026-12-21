@@ -14,7 +14,7 @@ Use only when the historical contract is needed and the service still lists the 
 | `hitl_cls`, `hitl_cls_name` | `classification` is a text code in `api.classification_catalog`. `classification_name` is its label. Both are null without a review. |
 | `max_source_collated_score` | `max_source_score` excludes rejected matches. It must exceed zero. Only a null maximum allows `geometric_slick_potential > 0.8`. The latest human classification takes precedence over the automatic class, including Land and Sea Ice. Reviewed slicks still need to pass the score screen. |
 | `public.source_plus` | `api.source_associations` includes each active, non-rejected match with `source_score > 0` or `source_verified=true` for a curated slick. Use `geometric_slick_potential` for shape and `slick_classification` for human review. Matches are candidates and do not establish responsibility. |
-| `mmsi_or_structure_id` | Pair `source_ext_id` with a code from `api.source_type_catalog`. Keep MMSIs as text. Use `source_type=INFRA` for structures and `source_url` for their profiles. DARK matches have no external identifier. |
+| `mmsi_or_structure_id` | Pair `source_ext_id` with a code from `api.source_type_catalog` for vessels and structures. Keep MMSIs as text. Use `source_type=INFRA` for structures and `source_url` for their profiles. Filter DARK matches by type alone because their IDs encode estimated length and can repeat. |
 
 ## Historical queries
 

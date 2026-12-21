@@ -47,7 +47,11 @@ Check status and [completeness](#query-rules) before interpreting results. Remov
 | `api.area_catalog` | One named public area | Use the numeric Cerulean `id` as `area_id`. |
 | `api.area_associations` | One recorded area match for a curated detection | Join on `slick_id` and `area_id`. |
 
-Curated slicks and source associations carry the detection footprint, `scene_id`, `slick_timestamp`, `area_m2`, `geometric_slick_potential` and `slick_url`. Length and perimeter are in metres. `source_ids` groups external text IDs by type. `source_count` counts all matches, including DARK. `verified_source_count` counts their verified subset. Preserve grouped IDs with GeoJSON. HTML rounds measurements for readability. Use machine-readable formats for calculations.
+Curated slicks and source associations carry the detection footprint, `scene_id`, `slick_timestamp`, `area_m2`, `geometric_slick_potential` and `slick_url`. Length and perimeter are in metres. HTML rounds measurements for readability. Use machine-readable formats for calculations.
+
+On a curated slick, `source_count` equals the total number of entries across all the arrays in `source_ids`, including DARK. Two vessel IDs and one DARK ID give a count of three. With no public matches, the count is zero and `source_ids` is `{}`. Preserve these groups with GeoJSON.
+
+`verified_source_count` is null until a person reviews the slick (`reviewed_at`). After review it counts public matches with `source_verified=true`. Zero means none are verified. Some pairs may still be undecided. Individual source decisions remain available on associations even before the slick review.
 
 ## Named areas
 
@@ -90,7 +94,7 @@ Both gates apply to `api.curated_slicks` and to the detections behind `api.sourc
 
 A public association must be active, non-rejected and either above the source threshold or verified. `source_score`, `source_verified` and `source_reviewed_at` concern that pair. A null verification means undecided. Original `source_rank` values can have gaps. `slick_classification` and `slick_classification_name` describe the human review of the slick.
 
-Search `api.source_associations` by `source_type` for `VESSEL`, `INFRA`, `NATURAL` or `DARK`. Radar detections without a confident AIS match (`DARK`) have no vessel identity. Their `source_ext_id` and `source_url` are null and they contribute no entry to `source_ids`. Use the association ID for the match. See [possible origins](origin.md).
+Search `api.source_associations` by `source_type` for `VESSEL`, `INFRA`, `NATURAL` or `DARK`. For radar detections without a confident AIS match, filter by `source_type=DARK`. The DARK `source_ext_id` encodes estimated length and can repeat across detections. Avoid filtering by that ID or using it to identify a vessel. Use the association `id` for a specific match. DARK has no profile URL. See [possible origins](origin.md).
 
 ## Recipes
 
@@ -229,7 +233,9 @@ Treat images from the most recent seven days as provisional. Source matching and
 
 Raw detections, curated slicks and their current source matches share the detection’s `updated_at`. A human review or a source match added, rescored or removed today can update an old image. Creation times stay unchanged. Check [area versions](#named-areas) separately for boundary changes.
 
-1. Record the UTC start of the initial full download. Older untouched rows have null `updated_at`.
+For detections that predate change tracking, `updated_at` is the latest recorded time of detection creation, slick review, match creation or source review, including inactive and rejected matches. Older rescoring, removals and deactivations may have left no timestamp.
+
+1. Record the UTC start of the initial full download. If your previous download had blank update times, refresh it in full once. Historical timestamps can predate your last sync.
 2. Poll `api.raw_detections/items` with `datetime-column=updated_at`, `datetime=start/end` and `sortby=id`. Start each UTC window before the previous successful end, for example by one hour. A transaction that commits later than this overlap can still be missed. Apply your selection locally so records leaving it remain visible.
 3. Remove excluded IDs (`is_curated=false`) and their matches from a curated cache. For each included ID, update the slick and replace **all** its matches from `api.source_associations/items?slick_id=ID`, including an empty result. Advance the window only after every page succeeds.
 4. Periodically reconcile against a full download. Hard deletes, vocabulary edits and screening changes can escape timestamp filters.

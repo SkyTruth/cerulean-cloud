@@ -66,6 +66,17 @@ python3 "$checker" --environment staging
 python3 "$checker" --environment production
 ```
 
+After deploying to TEST or replacing its snapshot, check the examples in the
+working copy with Chrome and `playwright-core` installed. The live check presses
+**Send** for each example, including optional v1 examples. It supplies the scene
+download and sample boundary to the local coverage calculation. An empty result
+fails the check. If the snapshot changes, check `testSample` in the Explorer
+against the new records before changing the defaults.
+
+```bash
+CHROME_CHANNEL=chrome node test/cerulean-api-explorer.cjs --live-test
+```
+
 After deploying the pagination changes, run the optional HTTP benchmark with
 `python3 docs/agent-skills/cerulean-investigation-maintenance/benchmark.py --environment staging`
 in the test environment. It uses HTTPX and sends sequential requests. Each case

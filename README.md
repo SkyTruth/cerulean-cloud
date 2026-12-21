@@ -339,7 +339,9 @@ to accounts and sessions. Disable the login after use, including on failure.
    embedded secrets, executable SQL and defaults, and review [which fields leave PROD](scripts/branch_db/sample.py).
    After v2 lands on PROD, reapply the reader grants and approve a fresh digest.
    Include `api` and `api_private` so public triggers can resolve their function.
-   TEST starts with an empty detection revision table.
+   The archive excludes production detection revisions. TEST reconstructs
+   baseline timestamps from the sanitized sample, including on restores
+   where the backfill migration has already run.
 
    ```sh
    umask 077
@@ -434,11 +436,17 @@ If you want to look at common operations with `alembic` make sure to check out t
 - [Adding columns to existing tables](alembic/versions/0a4536575154_add_simplified_eez_geom.py [OUTDATED])
 - And much more!
 
-**API v2 ships before shared-datasets.** The migrations through `3a8e9d6f204b`
+**API v2 ships before shared-datasets.** The migrations through `b70f3c2d94e1`
 use the existing schema. A later shared-datasets migration must preserve the public
 `sea_ice_date` field and update both `api.raw_detections` and the revision trigger
 on `orchestrator_run` before dropping the original column. Test that upgrade from a
 populated v2 database.
+
+Revision `b70f3c2d94e1` commits the write triggers before seeding missing
+detection versions in batches of 5,000. Revision zero marks the latest known
+historical event. The first tracked edit advances it to one. An interrupted
+upgrade can resume with `alembic upgrade head`. Retries preserve tracked edits.
+The downgrade removes only reconstructed versions that are still at zero.
 
 For the first v2 rollout, schedule a quiet write window. Trigger installation
 can queue ingestion behind a long transaction. Rehearse on STAGING and check

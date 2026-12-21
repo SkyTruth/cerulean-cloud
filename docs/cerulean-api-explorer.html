@@ -2235,6 +2235,7 @@
             <p>
               Press <strong>Send</strong> to search near Sicily in the first week of May 2025 on PROD or STAGING.
               If you select TEST in the header, the example finds up to ten recent detections worldwide.
+              The weekly examples use the Persian Gulf from 14–20 August 2026 on TEST.
               TEST data can include real locations and identifiers. Use PROD for investigations.
             </p>
             <p>
@@ -2412,7 +2413,7 @@
           <section id="areas">
             <h2>Find slicks in a named area</h2>
             <p>
-              Which slicks touched a Mediterranean sea area in the first week of May 2025? Start with its name.
+              Which slicks touched a named area during the sample week? Start with its name.
               Look at the names in the results and save the <code>id</code>
               of each area you want to include. Open <code>area_url</code> for that area on the map.
             </p>
@@ -2525,7 +2526,7 @@
           <section id="detections">
             <h2>Count and filter slicks</h2>
             <p>
-              For a weekly coastal report, count the detections near Sicily.
+              For a weekly coastal report, count the detections inside the sample box.
               Use <code>api.curated_slicks</code> for ordinary counts. This excludes inactive records
               and detections that failed Cerulean’s checks.
             </p>
@@ -2541,6 +2542,7 @@
             <h2>Monitor recent activity</h2>
             <p>
               For a morning watch list, search the past 72 hours and save the image times and IDs.
+              TEST uses a fixed 72-hour window ending on 21 August 2026 at 00:00 UTC.
               A recent detection can appear before Cerulean finishes looking for possible sources.
               Revisit the same dates later to see what changed.
             </p>
@@ -2611,8 +2613,9 @@
                 <strong>Public matches have limits</strong>
                 <p>
                   <code>source_type=DARK</code> finds radar detections without a confident AIS match.
-                  They count toward <code>source_count</code> and have a score and rank when available.
-                  They have no vessel identifier or profile and are omitted from <code>source_ids</code>.
+                  Each match contributes one ID to <code>source_ids</code> and one to <code>source_count</code>.
+                  DARK IDs encode estimated length and can repeat. Filter by type alone.
+                  There is no DARK vessel profile.
                   A DARK match does not establish intent or responsibility.
                 </p>
               </div>
@@ -2668,13 +2671,13 @@
             <p>
               This example sends the bounding box and dates to the server. It downloads
               every page of full slick outlines and checks them against the
-              original polygon in your browser. Start with the Sicily box or load your own GeoJSON.
+              original polygon in your browser. Start with the sample box or load your own GeoJSON.
             </p>
             <div class="lab" data-examples="boundary">
               <div class="files">
                 <label>Boundary <input type="file" data-ui="boundary" accept=".geojson,.json" /></label>
                 <button data-ui="clearFiles">Clear files</button>
-                <span role="status" data-ui="fileStatus">Sicily search box</span>
+                <span role="status" data-ui="fileStatus">Sample search box</span>
               </div>
             </div>
             <h3>Use your own boundary</h3>
@@ -2761,6 +2764,7 @@
             <p>
               A new review or vessel match can change an old slick. Search <code>api.raw_detections</code>
               by <code>updated_at</code> to find changes in the last hour, including IDs that left the map.
+              TEST replays 17:00–18:00 UTC on 19 August 2026.
             </p>
             <div class="lab" data-examples="refresh"></div>
             <p>
@@ -2770,7 +2774,10 @@
               even if there are now zero matches.
             </p>
             <p>
-              Start with a full copy. Older untouched records have no update time. To catch late writes, try starting each refresh an hour
+              Start with a full copy. Historical update times use the latest recorded creation or review
+              of the detection or one of its matches. Earlier edits may have left no timestamp.
+              If your copy has blank detection update times, download it again in full.
+              To catch late writes, try starting each refresh an hour
               before the previous one ended. Periodically compare against a fresh copy to catch
               longer delays, permanent deletions and rule changes. For <a href="#areas">named areas</a>,
               check <code>area_version</code> separately for boundary changes.
@@ -2886,7 +2893,7 @@
                   </tr>
                   <tr>
                     <td><code>source_type</code> and <code>source_ext_id</code></td>
-                    <td>On <code>api.curated_slicks</code>, use both together to find slicks with a public
+                    <td>For vessels and structures on <code>api.curated_slicks</code>, use both together to find slicks with a public
                       match to that source at any rank. Add <code>area_id</code> to require an intersection
                       with at least one selected area. Each slick appears once.</td>
                   </tr>
@@ -3279,11 +3286,11 @@
           citation: "Provider or dataset credit.",
           source_url: "Provider dataset or project page.",
           provider: "Organization supplying the data.",
-          ext_id_name: "Name of the external identifier. Null for DARK.",
+          ext_id_name: "Name of the source ID field. DARK IDs encode estimated length and can repeat.",
         },
         curated_slicks: {
           id: "Slick ID. Reprocessing can replace this ID.",
-          updated_at: "Latest tracked write to this detection, its reviews, matches or processing. UTC, null before tracking.",
+          updated_at: "Latest tracked write in UTC. Historical rows use the latest recorded creation or review of the detection or its matches.",
           created_at: "Slick record creation time in UTC.",
           processing_git_tag: "Detection software release, if recorded.",
           sea_ice_date: "Sea ice mask date, if recorded.",
@@ -3294,9 +3301,9 @@
           aspect_ratio_factor: "Unitless elongation factor, if recorded.",
           max_source_score:
             "Maximum active, non-rejected collated score across all types. Null if none scored.",
-          source_count: "Number of public matches, zero if none.",
-          verified_source_count: "Number of reviewer-verified public matches.",
-          source_ids: "External IDs grouped by type. DARK has no external ID.",
+          source_count: "Total entries across all source_ids arrays, including DARK. Zero if none.",
+          verified_source_count: "Null until the slick is reviewed. After review, zero means no public matches are verified.",
+          source_ids: "One ID per public match, grouped by type. DARK IDs encode estimated length and can repeat.",
           slick_timestamp: "Image acquisition time in UTC. Used by datetime.",
           geometry: "Slick footprint in WGS84.",
           scene_id: "Sentinel-1 scene identifier, if known.",
@@ -3309,10 +3316,10 @@
         },
         source_associations: {
           id: "Unique match ID.",
-          updated_at: "Shared update time for the slick and its source matches. UTC, null before tracking.",
+          updated_at: "Shared update time for the slick and its matches in UTC. Historical rows use the latest known event.",
           slick_id: "ID in curated_slicks.",
           source_type: "Code in source_type_catalog.",
-          source_ext_id: "Text ID within source_type. Null for DARK.",
+          source_ext_id: "Text ID within source_type. DARK IDs encode estimated length and cannot identify a vessel.",
           source_url: "Vessel or infrastructure profile, when available.",
           source_rank: "Original rank before filtering, if available.",
           source_score: "Collated score for this pair, null if unscored.",
@@ -3333,9 +3340,9 @@
         active: "False for a deactivated detection. A replacement may not exist.",
         is_curated: "Whether this ID currently appears in curated_slicks.",
         curation_exclusion_reason: "First failed check. Null if curated.",
-        source_ids: "Public IDs by type. Null for excluded detections.",
-        source_count: "Public match count. Null for excluded detections.",
-        verified_source_count: "Verified public match count. Null for excluded detections.",
+        source_ids: "Public IDs by type, including DARK. Null for excluded detections.",
+        source_count: "Total entries across all source_ids arrays. Null for excluded detections.",
+        verified_source_count: "Verified public match count. Null for unreviewed slicks and excluded detections.",
       }
       fields.curated_slicks.area_ids = "All public area IDs grouped by area type. Use area_id to filter."
       fields.scene_inventory = {
@@ -3591,26 +3598,51 @@ const data = await response.json()`
       const slicks = "api.curated_slicks"
       const matches = "api.source_associations"
       const rawView = "api.raw_detections"
-      const datetime = "2025-05-01T00:00:00Z/2025-05-08T00:00:00Z"
-      const sicilyFilters = { bbox: sicily.join(","), datetime }
-      const week = parameterCode({ datetime })
-      const area = parameterCode(sicilyFilters)
+      // TEST is a sparse snapshot. Keep its related examples on the same two slicks
+      // from one scene, and use a separate successful scene for the zero-count lesson.
+      const standardSample = {
+        bounds: sicily, datetime: "2025-05-01T00:00:00Z/2025-05-08T00:00:00Z",
+        firstId: "4111397", secondId: "4112995", rawId: "4111397",
+        place: "mediterranean", areaId: "", mrgid: 5682, mmsi: "215371000", structureId: "",
+        watchBox: "11,35,20,43",
+      }
+      const testSample = {
+        bounds: [53, 24, 56.5, 27.5], datetime: "2026-08-14T00:00:00Z/2026-08-21T00:00:00Z",
+        emptyWeek: "2021-08-01T00:00:00Z/2021-08-08T00:00:00Z",
+        firstId: "5165418", secondId: "5165430", rawId: "5165413",
+        place: "United Arab Emirates", areaId: "158", mrgid: 8360, mmsi: "756900000", structureId: "267238",
+        refreshEnd: "2026-08-19T18:00:00Z",
+      }
+      const sample = () => environment.value === "test" ? testSample : standardSample
+      const week = "{{week}}"
+      const area = "{{area}}"
       const vessel = `source_type: "VESSEL",
-  source_ext_id: "215371000",
+  source_ext_id: "{{mmsi}}",
   ${week}`
-      const quickstart = { ...sicilyFilters, "bbox-only": false, limit: 100, sortby: "id" }
+      const quickstart = { bbox: sicily.join(","), datetime: standardSample.datetime, "bbox-only": false, limit: 100, sortby: "id" }
       const testQuickstart = { filter: "source_count > 0", limit: 10, sortby: "-slick_timestamp,-id", "bbox-only": false }
       const quickstartParams = () => environment.value === "test" ? testQuickstart : quickstart
       const sampleTriangle = poly([[48.7, 28.1], [49, 28.1], [48.7, 28.4]])
 
       function codeFor(item) {
-        let code = item.code.replaceAll("{{server}}", environments[environment.value])
-        if (item.key === "area") code = code.replace("{{quickstart}}", parameterCode(quickstartParams()))
+        const defaults = sample()
+        const bbox = defaults.bounds.join(",")
+        const datetime = defaults.datetime
+        const values = {
+          ...defaults, bbox, shape: JSON.stringify(box(defaults.bounds)),
+          watchBox: defaults.watchBox || bbox,
+          watchEnd: environment.value === "test" ? JSON.stringify(datetime.split("/")[1]) : "",
+          refreshEnd: JSON.stringify(defaults.refreshEnd) || "",
+          server: environments[environment.value], quickstart: parameterCode(quickstartParams()),
+          week: parameterCode({ datetime }), area: parameterCode({ bbox, datetime }),
+          emptyArea: parameterCode({ bbox, datetime: defaults.emptyWeek || datetime }),
+        }
+        let code = item.code.replace(/\{\{(\w+)\}\}/g, (_, key) => values[key])
         // Uploaded inputs travel with copied geometry examples, never as implicit variables.
         if (item.key === "search" || item.key === "boundary" || item.local) {
           if (item.key !== "search") code += item.local ? withCoverage : spatial
           const shape = item.key === "search" ? uploads.search || sampleTriangle
-            : uploads.boundary || (item.local ? null : box(sicily))
+            : uploads.boundary || (item.local ? null : box(sample().bounds))
           code += "\n\nfunction studyArea() {\n  return " + JSON.stringify(shape) + "\n}"
           if (item.local)
             code += "\n\nfunction sceneFile() {\n  return " + JSON.stringify(uploads.inventory || null) + "\n}"
@@ -3635,21 +3667,21 @@ console.log(await readPages(url))${paging}`,
       example(
         "empty", "Which images had no detections?",
         "Choose Rows to check when the satellite passed and confirm that processing succeeded.",
-        pageCode("api.scene_inventory", `${area},
+        pageCode("api.scene_inventory", `{{emptyArea}},
   raw_detection_count: 0,
   limit: 100`),
         "A failed run has a blank count. The zero here comes from a successful run.",
       )
       example(
         "places", "Search public areas", "Try a name or provider ID and press Send.",
-        pageCode("api.area_catalog", 'q: "mediterranean",\n  limit: 20'),
+        pageCode("api.area_catalog", 'q: "{{place}}",\n  limit: 20'),
         "Text matches part of an area or EEZ sovereign name in any case. Digits alone match a provider ID exactly, including leading zeros.",
         1,
       )
       example(
         "byArea", "Map slicks in one or more areas",
         "Enter the Cerulean IDs from your search, separated by commas. A slick touching both areas appears once.",
-        pageCode(slicks, `area_id: "",
+        pageCode(slicks, `area_id: "{{areaId}}",
   ${week},
   limit: 100`),
         "Even a small overlap counts. The map shows the entire slick.",
@@ -3657,7 +3689,7 @@ console.log(await readPages(url))${paging}`,
       example(
         "memberships", "Which areas did one slick touch?",
         "Look up a detection by slick_id. Count distinct slick IDs if you combine results.",
-        pageCode("api.area_associations", 'slick_id: "4111397",\n  limit: 100'),
+        pageCode("api.area_associations", 'slick_id: "{{firstId}}",\n  limit: 100'),
         "These are recorded intersections. A missing match cannot establish that an area was observed or was free of oil.",
         1,
       )
@@ -3674,7 +3706,7 @@ console.log(await readPages(url))${paging}`,
         "structure", "Check an offshore structure",
         "Enter the structure ID from a match or Global Fishing Watch.",
         pageCode(matches, `source_type: "INFRA",
-  source_ext_id: "",
+  source_ext_id: "{{structureId}}",
   ${week},
   limit: 100`),
         "The outlines show slicks linked to the structure. Use Global Fishing Watch for the structure’s position.",
@@ -3691,15 +3723,15 @@ console.log(await readPages(url))${paging}`,
       example(
         "raw", "Check a missing detection",
         "",
-        pageCode(rawView, `ids: "4111397",
+        pageCode(rawView, `ids: "{{rawId}}",
   properties: "id,is_curated,curation_exclusion_reason,active,classification,updated_at"`),
         "",
         1,
       )
       example(
-        "refresh", "Which records changed in the last hour?",
+        "refresh", "Which records changed in an hour?",
         "",
-        `const end = new Date()
+        `const end = new Date({{refreshEnd}})
 const start = new Date(end.getTime() - 3600000)
 ${address(rawView, `"datetime-column": "updated_at",
   datetime: start.toISOString() + "/" + end.toISOString(),
@@ -3707,7 +3739,7 @@ ${address(rawView, `"datetime-column": "updated_at",
   "geom-column": "none",
   limit: 100`)}
 console.log(await readPages(url))${paging}`,
-        "The search covers the past 60 minutes. Use is_curated to decide which records to keep.",
+        "Use is_curated to decide which records to keep.",
         1,
       )
       example(
@@ -3743,13 +3775,13 @@ console.log(await readPages(url))${paging}`,
       example(
         "one", "Open a single detection",
         "Enter an ID from your first search and press Send.",
-        pageCode(slicks, 'ids: "4111397"'),
+        pageCode(slicks, 'ids: "{{firstId}}"'),
         "If an ID is missing, check raw detections for a reason.",
       )
       example(
         "scene", "What else did the satellite see?",
         "Use the scene ID from a detection to find other slicks in that image. The outlines share an observation time, even if they came from different events.",
-        pageCode(slicks, 'ids: "4111397",\n  properties: "id,scene_id"', `const scene = data.features[0]?.properties.scene_id
+        pageCode(slicks, 'ids: "{{firstId}}",\n  properties: "id,scene_id"', `const scene = data.features[0]?.properties.scene_id
 if (!scene) throw Error("Choose a detection with a scene ID.")
 url.searchParams.delete("ids")
 url.searchParams.delete("properties")
@@ -3761,7 +3793,7 @@ console.log(await readPages(url))${paging}`),
       example(
         "batch", "Check a list of detections",
         "Look up a spreadsheet of IDs in groups of up to 100. Compare the returned IDs with the ones you sent.",
-        pageCode(slicks, `ids: "4111397,4112995",
+        pageCode(slicks, `ids: "{{firstId}},{{secondId}}",
   properties: "id,slick_timestamp,area_m2,source_ids",
   "geom-column": "none",
   limit: 100`),
@@ -3782,7 +3814,7 @@ console.log(await readPages(url))${paging}`),
       )
       example(
         "size", "Compare large slicks with the total",
-        "Keep the search area the same and lower the size threshold from 5 to 3 km². How does the count change?",
+        "Keep the search area the same and lower the size threshold from 5 to 1 km². How does the count change?",
         `const km2 = 5
 ${pageCode(slicks, countParams, `url.searchParams.set("filter", "area_m2 > " + km2 * 1000000)
 const filtered = await fetch(url)
@@ -3803,15 +3835,15 @@ console.log({all: data.numberMatched, above_km2: km2,
         "Compare scores across candidates. A score is not a percentage.",
         1,
       )
-      const rolling = `const end = new Date()
+      const rolling = `const end = new Date({{watchEnd}})
 const start = new Date(end.getTime() - 72 * 3600000)
 const period = start.toISOString() + "/" + end.toISOString()`
       example(
-        "recent", "Review the last 72 hours",
-        "The search period ends when you send the request.",
+        "recent", "Review a 72-hour window",
+        "TEST uses a fixed 72-hour window from the sample week.",
         `${rolling}
 ${address(slicks, `datetime: period,
-  bbox: "11,35,20,43",
+  bbox: "{{watchBox}}",
   sortby: "-slick_timestamp,-id",
   limit: 100`)}
 const data = await readPages(url)
@@ -3845,7 +3877,7 @@ console.log(data.features.map(({id, properties: p}) => ({
       example(
         "matches", "Compare a score with a review",
         "Use IDs from your first search. Compare source_verified with the sign of each score.",
-        pageCode(matches, `filter: "slick_id IN (4111397,4112995)",
+        pageCode(matches, `filter: "slick_id IN ({{firstId}},{{secondId}})",
   sortby: "slick_id,source_rank,id",
   "geom-column": "none",
   limit: 100`, `console.log(data.features.map(({properties: p}) => ({
@@ -3951,7 +3983,7 @@ console.log({type: "FeatureCollection", features,
       example(
         "inventory", "Estimate imagery coverage",
         "How much of the reserve did satellites observe? Use full scene outlines, including images without detections. This calculation stays in your browser.",
-        `const period = "2025-05-01T00:00:00Z/2025-05-08T00:00:00Z"
+        `const period = "{{datetime}}"
 const boundary = studyArea()
 const [start, end] = period.split("/").map(Date.parse)
 if (!(start < end)) throw Error("Use a UTC start/end interval.")
@@ -4004,7 +4036,7 @@ console.log(data)${paging}`,
         <li>Use <code>api.scene_inventory</code> for recorded scenes and <a href="#areas">public areas</a>
           for recorded intersections. Boundary editions can differ.</li>
         <li>The curated screen replaces the notebook’s machine-confidence and zero-inclusive score thresholds.
-          Public matches omit rejected pairs. DARK matches have no external identifier.</li>
+          Public matches omit rejected pairs. DARK IDs encode estimated length and can repeat.</li>
         <li>Use <code>source_type</code> with <code>source_ext_id</code> for source queries and
           <code>slick_url</code> for imagery. Use <code>source_url</code> for a vessel or structure profile.</li>
         <li>V2 omits the older recursive
@@ -4048,7 +4080,7 @@ const slicks = await readPages(slickURL)`
           "Compare the notebook’s original thresholds. Keep these counts separate from the recommended screen.",
           `${rolling}
 ${address("public.slick_plus", `datetime: period,
-  bbox: "11,35,20,43",
+  bbox: "{{watchBox}}",
   sortby: "id",
   limit: 100`)}
 async function count(filter) {
@@ -4125,16 +4157,16 @@ console.log(coverage(scenes, shape, datetime))${paging}${withCoverage}`
           "coverage",
           "Measure inventory coverage",
           "Estimate the fraction covered at least once and list gaps between distinct acquisition starts.",
-          `const bbox = "11.6,35.55,17.25,39.1"
-const shape = ${JSON.stringify(box(sicily))}
-const datetime = "2025-05-01T00:00:00Z/2025-05-08T00:00:00Z"
+          `const bbox = "{{bbox}}"
+const shape = {{shape}}
+const datetime = "{{datetime}}"
 ${sceneCoverage}`,
           "An equal-area sampling grid approximates the union inside the area. Check exact intersections for publication. Footprints do not establish successful processing. Overlapping slices can belong to one visit.",
           2,
         )
         const aoi = `const kind = "eez" // eez, iho or mpa
-const externalId = 5682 // replace with MRGID or WDPAID
-const datetime = "2025-05-01T00:00:00Z/2025-05-08T00:00:00Z"
+const externalId = {{mrgid}} // replace with MRGID or WDPAID
+const datetime = "{{datetime}}"
 ${address('public.aoi_" + kind + "', `[kind === "mpa" ? "wdpaid" : "mrgid"]: externalId,
   sortby: "aoi_id",
   limit: 2`)}
@@ -4148,7 +4180,7 @@ const bbox = bounds(shape).join(",")`
         example(
           "membership",
           "Select an EEZ, sea or MPA",
-          "Try Italy’s EEZ. Change the area type and its external ID together.",
+          "To try another EEZ, sea or MPA, change the area type and its external ID together.",
           `${aoi}
 const key = {eez:"aoi_type_1_ids",iho:"aoi_type_2_ids",mpa:"aoi_type_3_ids"}[kind]
 ${address("public.slick_plus", `bbox, datetime,
@@ -4535,7 +4567,7 @@ console.log(data)`,
           selected = 0,
           view = 0
         const drafts = new Map()
-        const draftKey = (key) => active.local ? key : environment.value + "/" + key
+        const draftKey = (key) => environment.value + "/" + key
         const post = id === "search"
         const usesFiles = post || id === "boundary" || id === "inventory"
         const fileError = () => fileErrors[id] || (id === "inventory" && fileErrors.boundary)
@@ -4548,7 +4580,7 @@ console.log(data)`,
             status.classList.toggle("bad", !!fileError())
             status.textContent = fileError() || (id === "inventory" && (!uploads.inventory || !uploads.boundary)
               ? "Choose a boundary and a scene file." : uploads[id] ? "Press Send to recalculate."
-              : post ? "Sample triangle" : "Sicily search box")
+              : post ? "Sample triangle" : "Sample search box")
             show(id)
           })
         }
@@ -4780,7 +4812,7 @@ console.log(data)`,
               display(1)
               return
             }
-            if (!post) run.boundary = uploads.boundary || box(sicily)
+            if (!post) run.boundary = uploads.boundary || box(sample().bounds)
             if (active.local) run.inventory = uploads.inventory
           }
           const source = `"use strict";
@@ -5146,7 +5178,7 @@ ${run.code}
           display(active.view)
         }
         environment.addEventListener("change", () => {
-          if (!active.local) show(active.key)
+          show(active.key)
         })
         $("copyUrl").onclick = () => copy($("copyUrl"), post ? curl(run.requests[0]) : run.requests[0].url)
         $("views").onchange = () => display($("views").selectedIndex)

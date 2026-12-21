@@ -126,9 +126,9 @@ async def test_curated_collections(postgresql, monkeypatch):
                 trigger, model, inference_run_logs, geometry, asa_vessel_time, sentinel1_grd, success)
             SELECT now(), now(), (SELECT min(id) FROM trigger), min(id), '',
                    ST_MakeEnvelope(0,0,2,2,4326), '2025-05-05', 1, true FROM model;
-            INSERT INTO slick (id, slick_timestamp, geometry, active, orchestrator_run,
+            INSERT INTO slick (id, slick_timestamp, create_time, geometry, active, orchestrator_run,
                                inference_idx, cls, geometric_slick_potential)
-            SELECT n, '2025-05-01', ST_Multi(geometry::geometry), n <> 6, r.id, 1, c.id,
+            SELECT n, '2025-05-01', '2025-05-02', ST_Multi(geometry::geometry), n <> 6, r.id, 1, c.id,
                    CASE WHEN n=5 THEN 0.8 ELSE 0.9 END
             FROM generate_series(1,7) n JOIN cls c
               ON c.short_name = CASE WHEN n IN (1,4) THEN 'LAND' ELSE 'VESSEL' END
@@ -162,6 +162,7 @@ async def test_curated_collections(postgresql, monkeypatch):
                          (15,1,5,true,0,NULL), (16,2,1,true,0,NULL),
                          (17,3,1,false,1,NULL), (18,3,4,true,1,false),
                          (19,6,1,true,1,true)) v;
+            UPDATE slick_to_source SET hitl_time='2025-05-08' WHERE id=14;
         """)
     postgresql.commit()
     command.upgrade(config, "bc45a70eb891")
@@ -186,6 +187,32 @@ async def test_curated_collections(postgresql, monkeypatch):
     postgresql.commit()
     command.upgrade(config, "3a8e9d6f204b")
     await check_exclusion_locks(postgresql, url)
+    # A live edit before the backfill must survive the migration and rollback.
+    postgresql.execute("UPDATE slick SET area=10 WHERE id=4")
+    tracked = postgresql.execute(
+        "SELECT updated_at FROM api_private.detection_version WHERE slick_id=4"
+    ).fetchone()
+    postgresql.commit()
+    command.upgrade(config, "b70f3c2d94e1")
+    assert (
+        postgresql.execute(
+            "SELECT updated_at FROM api_private.detection_version WHERE slick_id=4"
+        ).fetchone()
+        == tracked
+    )
+    # Latest direct event, including a rejected source review (1), a creation
+    # without reviews (5), an inactive detection (6) and a slick review (7).
+    assert postgresql.execute("""
+        SELECT slick_id, (updated_at AT TIME ZONE 'UTC')::date::text
+        FROM api_private.detection_version WHERE revision=0 ORDER BY slick_id
+    """).fetchall() == [
+        (1, "2025-05-08"),
+        (2, "2025-05-05"),
+        (3, "2025-05-05"),
+        (5, "2025-05-02"),
+        (6, "2025-05-05"),
+        (7, "2025-05-03"),
+    ]
     postgresql.execute("INSERT INTO aoi_user (aoi_id) VALUES (105)")
     postgresql.commit()
     monkeypatch.setenv("DATABASE_URL", url)
@@ -308,9 +335,15 @@ async def test_curated_collections(postgresql, monkeypatch):
         assert props["geometric_slick_potential"] == 0.9
         assert props["classification"] == "VESSEL"
         assert props["max_source_score"] == 0.4
-        assert props["source_ids"] == {"VESSEL": ["001234567"], "INFRA": ["p1"]}
+        assert props["source_ids"] == {
+            "VESSEL": ["001234567"],
+            "INFRA": ["p1"],
+            "DARK": ["D85"],
+        }
         assert (props["source_count"], props["verified_source_count"]) == (3, 1)
         assert slicks[1]["properties"]["source_ids"] == {}
+        assert slicks[1]["properties"]["source_count"] == 0
+        assert slicks[1]["properties"]["verified_source_count"] is None
         for predicate, expected_id in [
             ("classification IS NULL", 3),
             ("classification IS NOT NULL AND id > 0", 1),
@@ -338,7 +371,10 @@ async def test_curated_collections(postgresql, monkeypatch):
         assert raw[0]["classification"] == "VESSEL"
         assert raw[0]["source_ids"] == props["source_ids"]
         assert raw[5]["source_ids"] is None and raw[5]["source_count"] is None
-        assert raw[5]["updated_at"] is None
+        assert raw[5]["updated_at"].startswith("2025-05-05T00:00:00")
+        assert raw[5]["verified_source_count"] is None
+        assert raw[2]["verified_source_count"] is None
+        assert raw[0]["updated_at"] == props["updated_at"] == pair["updated_at"]
         assert not raw[5]["active"]
         result = await client.get("api.raw_detections/items?is_curated=true")
         assert {f["id"] for f in result.json()["features"]} == {1, 3}
@@ -389,19 +425,18 @@ async def test_curated_collections(postgresql, monkeypatch):
         assert "/sources/infra/p1?structure_id=p1&" in infra["source_url"]
         dark = (await client.get(path + "?source_type=DARK")).json()["features"]
         assert [f["id"] for f in dark] == [13]
-        assert dark[0]["properties"]["source_ext_id"] is None
+        assert dark[0]["properties"]["source_ext_id"] == "D85"
         assert dark[0]["properties"]["source_url"] is None
         assert dark[0]["properties"]["source_score"] == 0.3
         dark_type = (await client.get("api.source_type_catalog/items/DARK")).json()[
             "properties"
         ]
-        assert dark_type["ext_id_name"] is None
+        assert dark_type["ext_id_name"] == "dark_id"
         assert dark_type["provider"] == "Global Fishing Watch"
         assert dark_type["source_url"].startswith("https://globalfishingwatch.org/")
         assert "Sentinel-1" in dark_type["citation"]
-        assert (
-            await client.get(path + "?source_type=DARK&source_ext_id=D85")
-        ).status_code == 422
+        paired = await client.get(path + "?source_type=DARK&source_ext_id=D85")
+        assert paired.json()["features"] == dark
         result = await client.get(path + "?source_type=VESSEL&source_ext_id=001234567")
         assert result.json()["numberReturned"] == 1
         legacy = await client.get(path + "?mmsi_or_structure_id=001234567")
@@ -488,9 +523,10 @@ async def test_curated_collections(postgresql, monkeypatch):
     postgresql.execute(
         "UPDATE slick_to_source SET source=3, hitl_verification=true WHERE id=20"
     )
+    # A verified match alone does not establish a slick review.
     assert postgresql.execute(
         "SELECT source_count, verified_source_count, source_ids FROM api.curated_slicks WHERE id=8"
-    ).fetchone() == (1, 1, {})
+    ).fetchone() == (1, None, {"DARK": ["D85"]})
     postgresql.execute("DELETE FROM slick_to_source WHERE id=20")
     assert postgresql.execute(
         "SELECT curation_exclusion_reason FROM api.raw_detections WHERE id=8"
@@ -498,6 +534,23 @@ async def test_curated_collections(postgresql, monkeypatch):
     postgresql.rollback()
     await check_first_match_commit(postgresql)
     postgresql.execute("DROP VIEW api.check_access")
+    postgresql.commit()
+    command.downgrade(config, "3a8e9d6f204b")
+    assert (
+        postgresql.execute(
+            "SELECT updated_at FROM api_private.detection_version WHERE slick_id=4"
+        ).fetchone()
+        == tracked
+    )
+    assert not postgresql.execute(
+        "SELECT 1 FROM api_private.detection_version WHERE revision=0"
+    ).fetchone()
+    assert postgresql.execute(
+        "SELECT verified_source_count FROM api.curated_slicks WHERE id=3"
+    ).fetchone() == (0,)
+    assert postgresql.execute(
+        "SELECT source_ext_id FROM api_private.candidates WHERE id=13"
+    ).fetchone() == (None,)
     postgresql.commit()
     command.downgrade(config, "f71ac44ea21c")
     assert postgresql.execute(
@@ -880,6 +933,8 @@ async def check_refresh(client, db):
         stamps.add(props["updated_at"])
         if view == "raw_detections":
             assert props["source_count"] == 1
+        if view != "source_associations":
+            assert props["verified_source_count"] == 0
     assert len(stamps) == 1 and None not in stamps
     (scene,) = (await client.get("api.scene_inventory/items", params=params)).json()[
         "features"
@@ -908,6 +963,7 @@ async def check_refresh(client, db):
         "SELECT revision FROM api_private.detection_version WHERE slick_id=3"
     ).fetchone() == (6,)
     assert changed["properties"]["source_count"] == 0
+    assert changed["properties"]["verified_source_count"] is None
 
 
 async def check_curated_sources(client):
@@ -926,7 +982,10 @@ async def check_curated_sources(client):
     assert slick["properties"]["source_ids"] == {
         "VESSEL": ["001234567"],
         "INFRA": ["p1"],
+        "DARK": ["D85"],
     }
+    dark_pair = await client.get(f"{path}?source_type=DARK&source_ext_id=D85")
+    assert [f["id"] for f in dark_pair.json()["features"]] == [1]
     assert "next" not in (await client.get(combined)).links
     for extra in (
         "offset=1",
@@ -952,7 +1011,6 @@ async def check_curated_sources(client):
     for query in (
         "source_type=VESSEL",
         "source_ext_id=001234567",
-        "source_type=DARK&source_ext_id=D85",
         "source_type=VESSEL&source_ext_id=",
         f"{vessel}&source_type=INFRA",
         f"{vessel}&source_ext_id=1234567",
