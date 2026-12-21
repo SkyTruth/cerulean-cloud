@@ -144,7 +144,7 @@ async def test_curated_collections(postgresql, monkeypatch):
             UPDATE orchestrator_run SET asa_infra_time = '1970-01-01' WHERE id=12;
             INSERT INTO users (email) VALUES ('review@example.org');
             INSERT INTO hitl_slick (id, slick, "user", cls, update_time)
-            SELECT h.id, h.slick, u.id, c.id, '2025-05-03'
+            SELECT h.id, h.slick, u.id, c.id, '2025-05-03 17:20:44.245124'
             FROM (VALUES (1,1,'SEA_ICE'), (2,1,'VESSEL'), (3,7,'ARTEFACT')) h(id,slick,code)
             JOIN cls c ON c.short_name=h.code JOIN users u ON u.email='review@example.org';
             INSERT INTO tag(short_name,long_name,public,source_profile)
@@ -858,7 +858,13 @@ async def check_query_errors(client, handler, monkeypatch):
     assert "utm_campaign=" not in html.text
     detail = await client.get("api.curated_slicks/items/1?f=html")
     assert "<strong>id:</strong>" not in detail.text and "1666000" in detail.text
+    assert "<td>2025-05-03 17:20:44 UTC</td>" in html.text
+    assert "<strong>reviewed_at:</strong> 2025-05-03 17:20:44 UTC" in detail.text
+    assert "<td>2025-05-01 00:00:00 UTC</td>" in html.text
     data = (await client.get("api.curated_slicks/items/1")).json()["properties"]
+    assert data["reviewed_at"].startswith("2025-05-03T17:20:44.245124")
+    csv = await client.get(path + "?ids=1&f=csv")
+    assert "17:20:44.245124" in csv.text
     assert data["area_m2"] == 1665666.163758397
     assert data["fill_factor"] == 0.11113207635783515
 

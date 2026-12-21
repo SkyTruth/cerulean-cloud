@@ -142,9 +142,15 @@ templates_location: List[Any] = [
 
 
 def _display_value(value, key):
-    """Round measurements only in HTML, keeping identifiers and counts exact."""
+    """Shorten UTC timestamps and round measurements only in HTML."""
     if value is None:
         return "—"
+    if isinstance(value, str):
+        return re.sub(
+            r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|\+00:00)$",
+            r"\1 \2 UTC",
+            value,
+        )
     if not isinstance(value, (float, Decimal)):
         return value
     digits = 4 if key in {"area_m2", "perimeter_m", "length_m"} else 3
