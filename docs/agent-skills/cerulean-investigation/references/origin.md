@@ -16,9 +16,9 @@ Human `NATURAL` reviews are available in raw detections and excluded from curate
 
 ## Compare every public type
 
-1. Retrieve the whole screened population for the area and acquisition interval. Save detection `id` and `source_count`. Retrieve its `api.source_associations` by `slick_id` in batches, without restricting type or rank. Reconcile each collection’s unique `id` values to its own `numberMatched` and match the public counts for each slick.
-2. Preserve all returned pairs, including those with `source_verified=true` but no positive score. Build the positive set from each pair’s own `source_score > 0`. Use distinct types across all ranks. Several MMSIs still represent one visible type.
-3. When there is no specific human override, label one positive visible type with its name, several `Uncertain`, and none `Unknown`. Only independent evidence that analysis is pending justifies `Pending` or `Infrastructure (Pending)` for infrastructure-only support awaiting vessel analysis.
+1. Retrieve the whole screened population for the area and acquisition interval. Retrieve its `api.source_associations` by `slick_id` in batches, without restricting type or rank. Reconcile each collection’s unique `id` values to its own `numberMatched`. For each slick, check the pair count against `source_count` and compare each pair’s full `updated_at` to the slick’s. If a timestamp is missing or differs, refresh both inputs. A rescore can change the evidence without changing the count.
+2. List every verified pair and its score, including zero, negative and missing scores. Separately list distinct types with `source_score > 0` across all ranks. Several MMSIs still represent one type.
+3. When there is no specific human origin, combine the types in both lists. Label one type with its name, several `Uncertain`, and none `Unknown`. For example, a positive DARK match and a verified infrastructure match with a negative score give `Uncertain`. Only independent evidence that analysis is pending justifies `Pending` or `Infrastructure (Pending)` for infrastructure-only support awaiting vessel analysis.
 4. Report unique detections, split human and candidate bases, and keep one visible type separate from several visible types. For example, report “eight detections with positive public vessel matches, three of which also had infrastructure matches.” Do not sum overlapping type groups.
 
 **DARK matches are anonymous.** Use `source_type=DARK` on associations to find radar detections without a confident AIS match. For each slick, compare all positive-scoring types to separate DARK-only from mixed support. Count unique slicks. DARK IDs encode estimated length. A repeated ID cannot link a vessel across detections or establish concealment.
@@ -58,21 +58,26 @@ for slick in slicks:
     pairs = by_slick[slick["id"]]
     if len(pairs) != slick["source_count"]:
         raise SystemExit("Public matches differ from source_count. Refresh both inputs.")
+    if any(not p.get("updated_at") or p["updated_at"] != slick.get("updated_at") for p in pairs):
+        raise SystemExit("Missing or inconsistent updated_at. Refresh both inputs.")
     types = sorted({p["source_type"] for p in pairs
                     if p["source_score"] is not None and p["source_score"] > 0})
+    verified = [{k: p.get(k) for k in ("id", "source_type", "source_ext_id", "source_score")}
+                for p in pairs if p.get("source_verified") is True]
+    leads = sorted(set(types) | {p["source_type"] for p in verified})
     review = slick["classification"]
     if review in human:
         origin, basis = human[review], "human_review"
-    elif len(types) == 1:
-        origin, basis = labels[types[0]], "one_positive_public_type"
-    elif types:
-        origin, basis = "Uncertain", "multiple_positive_public_types"
+    elif len(leads) == 1:
+        origin, basis = labels[leads[0]], "one_public_type"
+    elif leads:
+        origin, basis = "Uncertain", "multiple_public_types"
     else:
-        origin, basis = "Unknown", "no_positive_public_type"
+        origin, basis = "Unknown", "no_public_match"
     estimates.append({
         "slick_id": slick["id"], "classification": review,
         "possible_origin": origin, "basis": basis, "positive_public_types": types,
-        "public_match_ids": [p["id"] for p in pairs],
+        "verified_matches": verified, "public_match_ids": [p["id"] for p in pairs],
     })
 Path("origin-estimates.json").write_text(json.dumps(estimates, indent=2) + "\n")
 print(f"{len(estimates)} detections, {len(matches)} public matches")

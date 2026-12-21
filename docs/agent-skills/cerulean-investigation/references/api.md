@@ -115,7 +115,7 @@ cerulean_get api.source_associations/items origin-candidates.geojson \
   --data-urlencode sortby=slick_id,id --data-urlencode limit=1000
 ```
 
-Use these two lists with the [local origin example](origin.md#runnable-example). For a study population, use the actual retrieved IDs in batches of 100. Include all public pairs so you can check `source_count` before taking the positive subset.
+Use these two lists with the [local origin example](origin.md#runnable-example). For a study population, use the actual retrieved IDs in batches of 100. Include all public pairs so you can check `source_count` and each pair’s full `updated_at` before separating positive and verified evidence.
 
 **Vessel or structure.** Filter the pair directly. Keep MMSIs as text, including leading zeros. The UTC interval applies to acquisition time. To investigate a structure, substitute `INFRA` and its text ID. Open `source_url` for a profile or consult [Global Fishing Watch](https://globalfishingwatch.org/datasets-and-code/) for structure locations.
 
@@ -239,9 +239,10 @@ Raw detections, curated slicks and their current source matches share the detect
 For detections that predate change tracking, `updated_at` is the latest recorded time of detection creation, slick review, match creation or source review, including inactive and rejected matches. Older rescoring, removals and deactivations may have left no timestamp.
 
 1. Record the UTC start of the initial full download. If your previous download had blank update times, refresh it in full once. Historical timestamps can predate your last sync.
-2. Poll `api.raw_detections/items` with `datetime-column=updated_at`, `datetime=start/end` and `sortby=id`. Start each UTC window before the previous successful end, for example by one hour. A transaction that commits later than this overlap can still be missed. Apply your selection locally so records leaving it remain visible.
-3. Remove excluded IDs (`is_curated=false`) and their matches from a curated cache. For each included ID, update the slick and replace **all** its matches from `api.source_associations/items?slick_id=ID`, including an empty result. Advance the window only after every page succeeds.
-4. Refresh in full after a change to screening rules. Reclassifying records through a view leaves their historical timestamps intact. Periodically reconcile against a full download for hard deletes and vocabulary changes.
+2. Poll all pages of `api.raw_detections/items` with `datetime-column=updated_at`, `datetime=start/end` and `sortby=id`. Leave off the report filters so records leaving the selection remain visible. Start each UTC window before the previous successful end, for example by one hour. A transaction that commits later than this overlap can still be missed.
+3. Rerun the saved `api.curated_slicks` query for changed `ids` in batches of 100, starting on the first page. Keep the original acquisition dates, area, source and other filters. Intersect with any original ID list. A slick can lose a vessel match and still have `is_curated=true`. Remove changed IDs absent from the complete filtered result and their matches. Insert or update the returned slicks.
+4. For each returned slick, replace **all** its matches from `api.source_associations/items?slick_id=ID`, including an empty result. Check the total against `source_count` and each pair’s full `updated_at` against the slick’s. On a mismatch, missing pair timestamp or failed page, keep the previous copy and retry. Save the new copy and advance the window only after all checks pass.
+5. Rerun the full report for rankings, moving date windows or changes to boundary versions or screening rules. Reclassifying records through a view leaves their historical timestamps intact. Periodically reconcile against a full download for hard deletes and vocabulary changes.
 
 ## Coverage context
 

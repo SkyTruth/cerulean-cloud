@@ -436,7 +436,7 @@ If you want to look at common operations with `alembic` make sure to check out t
 - [Adding columns to existing tables](alembic/versions/0a4536575154_add_simplified_eez_geom.py [OUTDATED])
 - And much more!
 
-**API v2 ships before shared-datasets.** The migrations through `b70f3c2d94e1`
+**API v2 ships before shared-datasets.** The migrations through `c82137ea6d90`
 use the existing schema. A later shared-datasets migration must preserve the public
 `sea_ice_date` field and update both `api.raw_detections` and the revision trigger
 on `orchestrator_run` before dropping the original column. Test that upgrade from a
@@ -448,10 +448,17 @@ historical event. The first tracked edit advances it to one. An interrupted
 upgrade can resume with `alembic upgrade head`. Retries preserve tracked edits.
 The downgrade removes only reconstructed versions that are still at zero.
 
-For the first v2 rollout, schedule a quiet write window. Trigger installation
-can queue ingestion behind a long transaction. Rehearse on STAGING and check
-ingestion and ASA write times. As the tagging role, run this permission check
-before migrating. It should return zero rows without an error.
+For the first v2 rollout, schedule a quiet window. A long v1 read can queue
+other reads and ingestion while Alembic installs triggers and replaces the
+source type index. After the concurrent index builds, the migration limits
+each lock wait to three seconds. On a lock timeout the transaction rolls back.
+Let competing transactions finish, then retry the deployment so that subsequent
+steps, including GPU configuration, run. If it times out again, reschedule.
+Rehearse on STAGING and check v1 reads, ingestion and source attribution writes.
+Test undated vessel, area and slick ID lookups on production-sized data.
+
+As the tagging role, run this permission check before migrating. It should
+return zero rows without an error.
 
 ```sql
 SELECT id FROM public.slick LIMIT 0 FOR NO KEY UPDATE;

@@ -641,17 +641,6 @@ CREATE TABLE public.slick (
 --
 
 CREATE VIEW api_private.screened_detections AS
- WITH RECURSIVE families(id, root) AS (
-         SELECT cls.id,
-            cls.short_name
-           FROM public.cls
-          WHERE (cls.short_name = ANY (ARRAY['NOT_OIL'::text, 'NATURAL'::text, 'ANTHRO'::text]))
-        UNION
-         SELECT child.id,
-            parent.root
-           FROM (public.cls child
-             JOIN families parent ON ((child.supercls = parent.id)))
-        )
  SELECT s.id,
     s.orchestrator_run,
     s.active,
@@ -672,9 +661,39 @@ CREATE VIEW api_private.screened_detections AS
     v.updated_at,
         CASE
             WHEN (NOT s.active) THEN 'inactive'::text
-            WHEN (family.root = 'NOT_OIL'::text) THEN 'reviewed_not_oil'::text
-            WHEN (family.root = 'NATURAL'::text) THEN 'reviewed_natural'::text
-            WHEN (family.root = 'ANTHRO'::text) THEN NULL::text
+            WHEN (review.cls IN ( WITH RECURSIVE family AS (
+                     SELECT cls.id
+                       FROM public.cls
+                      WHERE (cls.short_name = 'NOT_OIL'::text)
+                    UNION
+                     SELECT c_1.id
+                       FROM (public.cls c_1
+                         JOIN family f ON ((c_1.supercls = f.id)))
+                    )
+             SELECT family.id
+               FROM family)) THEN 'reviewed_not_oil'::text
+            WHEN (review.cls IN ( WITH RECURSIVE family AS (
+                     SELECT cls.id
+                       FROM public.cls
+                      WHERE (cls.short_name = 'NATURAL'::text)
+                    UNION
+                     SELECT c_1.id
+                       FROM (public.cls c_1
+                         JOIN family f ON ((c_1.supercls = f.id)))
+                    )
+             SELECT family.id
+               FROM family)) THEN 'reviewed_natural'::text
+            WHEN (review.cls IN ( WITH RECURSIVE family AS (
+                     SELECT cls.id
+                       FROM public.cls
+                      WHERE (cls.short_name = 'ANTHRO'::text)
+                    UNION
+                     SELECT c_1.id
+                       FROM (public.cls c_1
+                         JOIN family f ON ((c_1.supercls = f.id)))
+                    )
+             SELECT family.id
+               FROM family)) THEN NULL::text
             WHEN ((review.cls IS NULL) AND (automatic.short_name = 'LAND'::text)) THEN 'land_mask'::text
             WHEN ((review.cls IS NULL) AND (automatic.short_name = 'SEA_ICE'::text)) THEN 'sea_ice_mask'::text
             WHEN (score.max_source_score <= (0)::double precision) THEN 'low_source_score'::text
@@ -682,7 +701,7 @@ CREATE VIEW api_private.screened_detections AS
             WHEN ((score.max_source_score IS NULL) AND (s.geometric_slick_potential <= (0.8)::double precision)) THEN 'low_geometric_slick_potential'::text
             ELSE NULL::text
         END AS curation_exclusion_reason
-   FROM ((((((public.slick s
+   FROM (((((public.slick s
      LEFT JOIN public.cls automatic ON ((automatic.id = s.cls)))
      LEFT JOIN LATERAL ( SELECT h.cls,
             h.update_time
@@ -691,7 +710,6 @@ CREATE VIEW api_private.screened_detections AS
           ORDER BY h.update_time DESC, h.id DESC
          LIMIT 1) review ON (true))
      LEFT JOIN public.cls c ON ((c.id = review.cls)))
-     LEFT JOIN families family ON ((family.id = review.cls)))
      LEFT JOIN LATERAL ( SELECT a.collated_score AS max_source_score
            FROM public.slick_to_source a
           WHERE ((a.slick = s.id) AND a.active AND (a.hitl_verification IS NOT FALSE) AND (a.collated_score IS NOT NULL))

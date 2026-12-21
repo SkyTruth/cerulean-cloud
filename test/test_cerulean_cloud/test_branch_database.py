@@ -11,6 +11,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
+from sqlalchemy.exc import OperationalError
 
 from scripts.schema_fixtures import aoi_fixture
 from cerulean_cloud.db_route import DATABASE_COMMENT, check_test_route
@@ -66,6 +67,29 @@ def test_blank_upgrade(database, postgresql):
         )
         previous = current
     assert snapshot.revision(postgresql.cursor()) == scripts.get_current_head()
+
+
+def test_v2_lock_timeout_releases_writers_and_retries(
+    database, postgresql, monkeypatch
+):
+    config = Config("alembic.ini")
+    command.upgrade(config, BASE)
+    # Bound the test even if the migration loses its shorter lock timeout.
+    monkeypatch.setenv("PGOPTIONS", "-c statement_timeout=15000")
+    postgresql.autocommit = True
+    with postgresql.transaction():
+        postgresql.execute("SELECT 1 FROM public.source_plus LIMIT 1")
+        with pytest.raises(OperationalError, match="lock timeout"):
+            command.upgrade(config, V2)
+        assert snapshot.revision(postgresql.cursor()) == BASE
+        # The old reader is still open. Neither the DDL nor its locks may remain.
+        with psycopg.connect(**database) as writer:
+            writer.execute("SET LOCAL lock_timeout='500ms'")
+            writer.execute("SELECT 1 FROM public.source_plus LIMIT 1")
+            writer.execute("UPDATE public.slick SET active=active WHERE false")
+            writer.execute("UPDATE public.hitl_slick SET cls=cls WHERE false")
+    command.upgrade(config, V2)
+    assert snapshot.revision(postgresql.cursor()) == V2
 
 
 def test_v2_retry_rejects_invalid_index(database, postgresql):

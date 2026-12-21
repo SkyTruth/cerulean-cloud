@@ -216,6 +216,7 @@ async def test_curated_collections(postgresql, monkeypatch):
     postgresql.execute("INSERT INTO aoi_user (aoi_id) VALUES (105)")
     postgresql.commit()
     check_reviewed_origins(postgresql)
+    check_source_lookup_plan(postgresql)
     monkeypatch.setenv("DATABASE_URL", url)
     monkeypatch.setenv("DB_MAX_CONN_SIZE", "1")
     monkeypatch.setenv("TIPG_DB_SCHEMAS", '["public","api"]')
@@ -568,6 +569,32 @@ async def test_curated_collections(postgresql, monkeypatch):
     assert postgresql.execute(
         "SELECT to_regnamespace('api'), to_regnamespace('api_private')"
     ).fetchone() == (None, None)
+
+
+def check_source_lookup_plan(db):
+    # Prefer a parameterized lookup even on the tiny fixture. A top-level
+    # recursive CTE in screened_detections prevents this join from reaching
+    # slick's primary key and instead screens the whole detection history.
+    db.execute("""
+        SET LOCAL from_collapse_limit=20;
+        SET LOCAL join_collapse_limit=20;
+        SET LOCAL enable_seqscan=off;
+        SET LOCAL enable_hashjoin=off;
+        SET LOCAL enable_mergejoin=off
+    """)
+    plan = db.execute("""
+        EXPLAIN (FORMAT JSON) SELECT id FROM api.source_associations
+        WHERE source_type='VESSEL' AND source_ext_id='123456789'
+    """).fetchone()[0][0]["Plan"]
+
+    def lookups(node):
+        if node.get("Relation Name") == "slick":
+            yield node.get("Index Cond", "")
+        for child in node.get("Plans", []):
+            yield from lookups(child)
+
+    assert any("id =" in condition for condition in lookups(plan)), plan
+    db.rollback()
 
 
 def check_reviewed_origins(db):

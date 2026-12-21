@@ -49,6 +49,9 @@ def upgrade() -> None:
                     "then drop the index concurrently and retry the migration."
                 )
 
+    # Only the transactional DDL needs a short lock budget. Do not interrupt
+    # the concurrent index builds or leave an invalid index on a busy system.
+    op.execute("SET LOCAL lock_timeout = '3s'")
     op.execute(f"""
         CREATE SCHEMA api;
         CREATE SCHEMA api_private;

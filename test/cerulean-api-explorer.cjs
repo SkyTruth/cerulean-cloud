@@ -83,6 +83,21 @@ async function check(browser) {
   const nextPage = {
     ...collection([slicks[0]]), links: [{rel: "next", href: "?offset=1"}],
   }
+  const when = "2026-08-19T14:24:15.123456Z"
+  const reviewed = collection([{ ...slicks[0], properties: {
+    classification: "ANTHRO", source_count: 2, updated_at: when,
+  }}])
+  const evidence = collection([
+    { ...slicks[0], id: 51, properties: { slick_id: 42, updated_at: when,
+      source_type: "INFRA", source_ext_id: "77", source_verified: true, source_score: -1 } },
+    { ...slicks[1], id: 52, properties: { slick_id: 42, updated_at: when,
+      source_type: "DARK", source_ext_id: "50", source_verified: null, source_score: 0.3 } },
+  ])
+  const hundred = Array.from({ length: 100 }, (_, i) => ({
+    ...slicks[0], id: i + 1, properties: { id: i + 1 },
+  }))
+  const page100 = { ...collection(hundred, 101), links: [{ rel: "next", href: "?cursor=100" }] }
+  const headerPage = collection([slicks[0]])
   const replies = []
   await page.route("https://**/*", route => {
     const url = new URL(route.request().url())
@@ -95,7 +110,7 @@ async function check(browser) {
     }
     const headers = { "Access-Control-Allow-Origin": "*", "Access-Control-Expose-Headers": "Link" }
     const json = replies.shift() ?? collection([])
-    if (json === nextPage) headers.Link = '<?cursor=42>; rel="next"'
+    if (json === nextPage || json === headerPage) headers.Link = '<?cursor=42>; rel="next"'
     return route.fulfill({ headers, status: json.status ?? (json.detail ? 404 : 200), json })
   })
   await page.route("https://explorer.test/**", (route) => {
@@ -164,6 +179,8 @@ async function check(browser) {
       await editor.fill((await editor.inputValue()).replace('// area_id: "101,102"', 'area_id: "7,8"'))
       await lab.getByLabel("Vessel MMSI").fill("000000013")
     }
+    if (key === "origins" || key === "support") replies.push(reviewed, evidence)
+    if (key === "byArea") replies.push(page100, collection([{ ...slicks[0], id: 101, properties: { id: 101 } }], 101))
     if (key === "scene") replies.push(collection([slicks[0]]))
     if (key === "recent") replies.push(collection([
       { ...slicks[0], properties: { classification: "ANTHRO", max_source_score: -0.723 } },
@@ -217,6 +234,26 @@ async function check(browser) {
     const output = JSON.parse(await ui(lab, "viewport").innerText())
     assert(output, key)
     await replay(lab, key, output)
+    if (key === "origins") {
+      assert.equal(output[0].possible_origin, "Uncertain")
+      assert.deepEqual(output[0].positive_public_types, ["DARK"])
+      assert.deepEqual(output[0].verified_matches, [
+        {id: 51, source_type: "INFRA", source_ext_id: "77", source_score: -1},
+      ])
+    }
+    if (key === "support") assert.deepEqual(output, [{types: "DARK", count: 1, ids: [42]}])
+    if (key === "byArea") {
+      assert.equal(requests[start + 1].searchParams.get("cursor"), "100")
+      assert.equal(requests[start + 1].searchParams.get("area_id"), "7,8")
+      assert.equal(output.features.length, 101)
+      const saved = page.waitForEvent("download")
+      await downloads(lab).click()
+      assert(await ui(lab, "partial").isHidden())
+      await ui(lab, "csv").click()
+      const file = await saved
+      assert.doesNotMatch(file.suggestedFilename(), /partial/)
+      assert.equal(fs.readFileSync(await file.path(), "utf8").split("\r\n").length, 102)
+    }
     if (key === "size") {
       assert.deepEqual(output, { all: 17, above_km2: 5, selected: 4 })
       assert.equal(await ui(lab, "paint").locator("[data-key=filter]").getAttribute("data-group"), "filters")
@@ -532,6 +569,52 @@ console.log(data)`))
     seen.add(key)
   }
   assert.equal(seen.size, 33)
+  const originalQuery = await editor.inputValue()
+  for (const pageParam of ['cursor: "42"', "offset: 100"]) {
+    await editor.fill(withParam(originalQuery, pageParam))
+    replies.push(collection([slicks[0]]))
+    await ui(quick, "send").click()
+    await waitForRun(quick)
+    assert.match(await ui(quick, "status").innerText(), /Partial/)
+  }
+  await editor.fill(originalQuery)
+  for (const partial of [headerPage, { ...nextPage }, collection([slicks[0]], 101)]) {
+    replies.push(partial)
+    await ui(quick, "send").click()
+    await waitForRun(quick)
+    assert.match(await ui(quick, "status").innerText(), /Partial/)
+    const saved = page.waitForEvent("download")
+    await downloads(quick).click()
+    assert(await ui(quick, "partial").isVisible())
+    await ui(quick, "csv").click()
+    assert.match((await saved).suggestedFilename(), /-partial\.csv$/)
+  }
+  // A specific human review wins, with the verified match still visible.
+  const origins = example("origins")
+  replies.push(one({ classification: "VESSEL", classification_name: "Vessel", source_count: 1, updated_at: when }),
+    collection([{ ...evidence.features[0], properties: {
+      ...evidence.features[0].properties, source_type: "DARK", source_ext_id: "50",
+    }}]))
+  await ui(origins, "send").click()
+  await waitForRun(origins)
+  await ui(origins, "views").selectOption("JSON")
+  const [lead] = JSON.parse(await ui(origins, "viewport").innerText())
+  assert.equal(lead.possible_origin, "Vessel")
+  assert.equal(lead.basis, "human review")
+  assert.deepEqual(lead.positive_public_types, [])
+  assert.equal(lead.verified_matches[0].source_type, "DARK")
+  assert.equal(lead.verified_matches[0].source_score, -1)
+  // An association changed without affecting the count, possibly within one millisecond.
+  for (const key of ["origins", "support"]) {
+    const changed = structuredClone(evidence)
+    changed.features[1].properties.updated_at = when.replace("456Z", "457Z")
+    replies.push(reviewed, changed)
+    const lab = example(key)
+    await ui(lab, "send").click()
+    await waitForRun(lab, "error")
+    assert.match(await ui(lab, "viewport").innerText(), /Retry both searches/)
+    assert(await ui(lab, "csv").isDisabled())
+  }
   await ui(example("raw"), "views").selectOption("Rows")
   assert.deepEqual(await example("raw").locator(".record tr", {hasText: "curation_exclusion_reason"})
     .locator("th, td").allTextContents(), ["curation_exclusion_reason", "inactive"])
@@ -615,13 +698,18 @@ console.log(data)`))
     type: "MultiPolygon",
     coordinates: [[rectangle(-180, 0, -179, 1)], [rectangle(179, 0, 180, 1)]],
   }
+  const editedPost = postCode.replaceAll("2020-08", "2025-11")
+  await ui(search, "code").fill(editedPost)
   await choose("search", split)
   await waitForRun(search, "ready")
   await ui(search, "send").click()
   await waitForRun(search)
   assert.deepEqual(JSON.parse(requests.at(-1).body).intersects, split)
+  assert.equal(JSON.parse(requests.at(-1).body).datetime, "2025-11-01T00:00:00Z/2025-11-02T00:00:00Z")
   await ui(search, "clearFiles").click()
   await waitForRun(search, "ready")
+  assert.equal(await ui(search, "code").inputValue(), editedPost)
+  assert(!(await ui(search, "helperCode").inputValue()).includes(JSON.stringify(split)))
   const beforeUploads = requests.length
   await waitForRun(inventory, "ready")
   await ui(inventory, "send").click()

@@ -31,6 +31,8 @@ _AREA_ASSOCIATIONS = """
 
 
 def upgrade() -> None:
+    # Also cover upgrades resumed from an intermediate v2 revision.
+    op.execute("SET LOCAL lock_timeout = '3s'")
     op.execute("DROP VIEW api.source_catalog")
     op.execute(_DROP_VIEWS)
     op.execute(f"""

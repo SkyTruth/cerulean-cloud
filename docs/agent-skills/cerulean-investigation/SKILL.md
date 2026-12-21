@@ -73,7 +73,7 @@ These rules apply to titles, table headers, legends, filenames, summaries and ex
 
 ## Possible origin and source-type questions
 
-See [possible origins](references/origin.md) for a runnable analysis. Apply specific human origins first. Otherwise, compare distinct public types across all ranks with `source_score > 0`. Keep the evidence basis. Count unique `slick_id` values, separating one visible type from several. Never restrict the candidate query to the type of interest before checking competition.
+See [possible origins](references/origin.md) for a runnable analysis. Check each slick’s match count and full update timestamps. Apply specific human origins first. Otherwise, compare distinct types across all ranks with `source_score > 0` or `source_verified=true`. Keep verified matches and positive types separately visible. Count unique `slick_id` values, separating one visible type from several. Never restrict the candidate query to the type of interest before checking competition.
 
 Use `source_type=DARK` on associations to find radar detections without a confident AIS match. Their IDs appear in `source_ids` and count toward `source_count`. DARK IDs encode estimated length and can repeat. Avoid filtering by them or using them to track a vessel. Compare all positive-scoring types per detection to distinguish DARK-only from mixed support.
 

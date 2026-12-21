@@ -1563,6 +1563,13 @@
         font-size: .875rem;
       }
       .downloads button span { color: var(--muted); font-weight: 400 }
+      .downloads [data-ui="partial"] {
+        display: block;
+        padding: 6px 10px;
+        color: var(--error);
+        font-size: 14px;
+        white-space: normal;
+      }
       [data-ui="viewport"] {
         height: var(--pane);
         overflow: auto;
@@ -2268,6 +2275,8 @@
             </div>
             <h3>What did you find?</h3>
             <p>
+              This example shows the first page. For a complete report, use the
+              <a href="#example-export">all-pages download</a> with the same filters.
               Select an orange outline or use the arrows below the map. Check the area, then look
               for <code>source_count</code> in Rows. A detection is a reason to look closer.
               Several outlines can come from the same event, and radar alone cannot confirm oil.
@@ -2623,13 +2632,13 @@
                 Use a specific human origin classification first, such as Infrastructure or a Vessel subclass.
               </li>
               <li>
-                Otherwise, collect every positive <code>source_score</code> for that detection across all
-                ranks. Group by distinct public type. Several vessels still count as one visible type.
+                Keep each verified match, including its score, even when the score is zero, negative
+                or missing. Separately list the types with positive scores across all ranks.
               </li>
               <li>
-                Report a single visible type as a lead. Use <strong>Uncertain</strong> for competing types and
-                <strong>Unknown</strong> for no positive public type. Keep the original review status and the
-                basis of the estimate.
+                Without a specific human origin, compare the types from both lists. Report one
+                type as a lead, <strong>Uncertain</strong> for competing types, or <strong>Unknown</strong>
+                for no leads. Multiple vessels count as one type. Verification of a match cannot establish cause.
               </li>
             </ol>
             <aside>
@@ -2744,7 +2753,9 @@
             <p>
               Open <strong>Download</strong> on a result and choose <strong>CSV</strong> for a spreadsheet
               or <strong>GeoJSON</strong> for a map. The file contains only the records in that result.
-              This example requests up to two records.
+              This example previews up to two records. If more pages are available, the status,
+              Download menu and filename say <strong>partial</strong>. For totals, use the all-pages
+              example below with your filters. Narrow the search if it exceeds the request limit.
             </p>
             <div class="lab" data-examples="first"></div>
             <div class="lesson" data-examples="export"></div>
@@ -2793,10 +2804,21 @@
             </p>
             <div class="lab" data-examples="refresh"></div>
             <p>
-              If <code>is_curated</code> is false, remove the slick and its matches from your
-              curated copy. Otherwise, update the slick and fetch <code>api.source_associations</code>
-              by <code>slick_id</code>. Replace its saved matches after every page succeeds,
-              even if there are now zero matches.
+              This is a list of changes across the whole dataset. A slick can stay curated after
+              losing its match to a vessel. For a filtered report, repeat your original
+              <code>api.curated_slicks</code> query for the changed <code>ids</code> in batches of
+              up to 100. Keep the original dates, area, source and other filters. If you started
+              with a list of IDs, check only changes to those IDs. Start on the first page.
+              Remove changed IDs missing from the complete result along with their saved matches.
+              Add newly qualifying slicks. Rerun the whole report for rankings or moving date windows.
+            </p>
+            <p>
+              For each retained or newly included slick, replace its saved source matches with all
+              pages of <code>api.source_associations</code> by <code>slick_id</code>, even when empty.
+              Check the count against <code>source_count</code> and each match’s <code>updated_at</code>
+              against the slick’s at full precision. If a timestamp is missing, anything differs
+              or a page fails, keep the previous copy and retry both queries. Save the refresh
+              time only after the entire update succeeds.
             </p>
             <p>
               Start with a full copy. Historical update times use the latest recorded creation or review
@@ -2805,7 +2827,7 @@
               To catch late writes, try starting each refresh an hour
               before the previous one ended. Periodically compare against a fresh copy to catch
               longer delays, permanent deletions and rule changes. For <a href="#areas">named areas</a>,
-              check <code>area_version</code> separately for boundary changes.
+              check <code>area_version</code> separately and rerun the report if the boundary changes.
             </p>
           </section>
           <section id="interpretation">
@@ -3185,6 +3207,7 @@
             <details class="downloads" data-ui="downloads">
               <summary>Download</summary>
               <div>
+                <strong data-ui="partial" hidden>Partial download. More records match.</strong>
                 <button data-ui="csv">CSV <span>Spreadsheet</span></button>
                 <button data-ui="json">GeoJSON <span>Map features</span></button>
                 <button data-ui="log">Run log <span>Code and responses</span></button>
@@ -3576,6 +3599,10 @@ const data = await response.json()`
       const pageCode = (collection, params, output = "console.log(data)") =>
         address(collection, params) + "\n\n" + fetchPage + "\n" + output
 
+      function nextPage(link, data) {
+        return link?.match(/<([^>]+)>;\s*rel="next"/i)?.[1]
+          ?? data?.links?.find(l => l.rel === "next")?.href
+      }
       // Include the full function in every example that needs a complete download.
       async function readPages(url, options, keyOf = f => f.id ?? f.properties.id) {
         const features = []
@@ -3600,9 +3627,7 @@ const data = await response.json()`
           }
 
           // Prefer a cursor. Older servers return an offset in the body.
-          const link = response.headers.get("Link")
-          const next = link?.match(/<([^>]+)>;\s*rel="next"/)?.[1]
-            ?? data.links?.find(l => l.rel === "next")?.href
+          const next = nextPage(response.headers.get("Link"), data)
           if (!next) break
           const params = new URL(next, url).searchParams
           const key = params.has("cursor") ? "cursor" : "offset"
@@ -3621,7 +3646,12 @@ const data = await response.json()`
       const withCoverage = spatial + "\n\n" + sourceText(coverage)
       // Keep the query editable on its own. A copy or a run always uses both parts.
       function paged(code, ...helpers) {
-        return {code, helpers: [sourceText(readPages), ...helpers].join("\n\n")}
+        return {code, helpers: [sourceText(readPages), sourceText(nextPage), ...helpers].join("\n\n")}
+      }
+      function allPages(collection, params, output = "console.log(data)") {
+        return paged(`${address(collection, params)}
+const data = await readPages(url)
+${output}`)
       }
       function asyncHelper(signature, body) {
         return `async function ${signature} {\n  ${body.replaceAll("\n", "\n  ")}\n}`
@@ -3692,17 +3722,16 @@ const data = await response.json()`
       example(
         "observations", "Look for satellite images",
         "Find the dates in start_time. Switch to Map to see how much of the coast each image covers.",
-        paged(`${address("api.scene_inventory", `${area},
+        allPages("api.scene_inventory", `${area},
   sortby: "start_time,id",
-  limit: 100`)}
-console.log(await readPages(url))`),
+  limit: 100`),
         "This example combines every page for download. Several images can come from the same satellite pass.",
         1,
       )
       example(
         "empty", "Which images had no detections?",
         "Choose Rows to check when the satellite passed and confirm that processing succeeded.",
-        pageCode("api.scene_inventory", `{{emptyArea}},
+        allPages("api.scene_inventory", `{{emptyArea}},
   raw_detection_count: 0,
   limit: 100`),
         "A failed run has a blank count. The zero here comes from a successful run.",
@@ -3716,7 +3745,7 @@ console.log(await readPages(url))`),
       example(
         "byArea", "Map slicks in one or more areas",
         "Enter the Cerulean IDs from your search, separated by commas. A slick touching both areas appears once.",
-        pageCode(slicks, `area_id: "{{areaId}}",
+        allPages(slicks, `area_id: "{{areaId}}",
   ${week},
   limit: 100`),
         "Even a small overlap counts. The map shows the entire slick.",
@@ -3724,14 +3753,14 @@ console.log(await readPages(url))`),
       example(
         "memberships", "Which areas did one slick touch?",
         "Look up a detection by slick_id. Count distinct slick IDs if you combine results.",
-        pageCode("api.area_associations", 'slick_id: "{{firstId}}",\n  limit: 100'),
+        allPages("api.area_associations", 'slick_id: "{{firstId}}",\n  limit: 100'),
         "These are recorded intersections. A missing match cannot establish that an area was observed or was free of oil.",
         1,
       )
       example(
         "vessel", "Check a vessel’s MMSI",
         "Enter the full nine-digit identifier, including any leading zeros.",
-        pageCode(matches, `${vessel},
+        allPages(matches, `${vessel},
   "geom-column": "none",
   limit: 100`),
         "The dates refer to the satellite images. Look at source_rank to see how each candidate ranked for its slick.",
@@ -3740,7 +3769,7 @@ console.log(await readPages(url))`),
       example(
         "structure", "Check an offshore structure",
         "Enter the structure ID from a match or Global Fishing Watch.",
-        pageCode(matches, `source_type: "INFRA",
+        allPages(matches, `source_type: "INFRA",
   source_ext_id: "{{structureId}}",
   ${week},
   limit: 100`),
@@ -3749,10 +3778,9 @@ console.log(await readPages(url))`),
       example(
         "linked", "Map each linked slick once",
         "To narrow the search, replace the example area IDs with your choices from the area catalog and remove the // before area_id.",
-        paged(`${address(slicks, `${vessel},
+        allPages(slicks, `${vessel},
   // area_id: "101,102",
-  limit: 100`)}
-console.log(await readPages(url))`),
+  limit: 100`),
         "A slick touching several selected areas appears once. Its area_ids and source_ids still list all public identifiers.",
       )
       example(
@@ -3774,13 +3802,13 @@ ${address(rawView, `"datetime-column": "updated_at",
   "geom-column": "none",
   limit: 100`)}
 console.log(await readPages(url))`),
-        "Use is_curated to decide which records to keep.",
+        "is_curated describes the whole catalog. Reapply your saved filters to the changed IDs before updating a report.",
         1,
       )
       example(
         "exclusions", "Which active records were excluded?",
         "Compare curation_exclusion_reason with the classification and scores for each active detection.",
-        pageCode(rawView, `${area},
+        allPages(rawView, `${area},
   active: true,
   is_curated: false,
   properties: "id,curation_exclusion_reason,classification,max_source_score,geometric_slick_potential",
@@ -3865,7 +3893,7 @@ console.log({all, above_km2: km2, selected})`,
       example(
         "rank", "Prioritize matches for review",
         "Sort positive matches by max_source_score to see the strongest candidates first. The score cannot tell you how likely a slick is to be oil.",
-        pageCode(slicks, `${area},
+        allPages(slicks, `${area},
   filter: "max_source_score > 0",
   sortby: "-max_source_score,id",
   limit: 100`),
@@ -3897,7 +3925,7 @@ console.log(data.features.map(({id, properties: p}) => ({
       example(
         "review", "Find human-reviewed detections",
         "Start with anthropogenic reviews. Enter vessel to narrow the search to vessels and their subclasses.",
-        pageCode(slicks, `${area},
+        allPages(slicks, `${area},
   classification: "ANTHRO",
   properties: "id,classification,classification_name,reviewed_at",
   limit: 100`),
@@ -3907,7 +3935,7 @@ console.log(data.features.map(({id, properties: p}) => ({
       example(
         "screen", "Inspect the screening results",
         "Check the human classification first. Compare scores for ambiguous and unreviewed detections.",
-        pageCode(rawView, `${area},
+        allPages(rawView, `${area},
   properties: "id,is_curated,curation_exclusion_reason,active,classification,max_source_score,geometric_slick_potential",
   limit: 100`),
         "The server reports the first failed check. A blank exclusion reason means the detection passed.",
@@ -3916,7 +3944,7 @@ console.log(data.features.map(({id, properties: p}) => ({
       example(
         "matches", "Compare a score with a review",
         "Use IDs from your first search. Compare source_verified with the sign of each score.",
-        pageCode(matches, `filter: "slick_id IN ({{firstId}},{{secondId}})",
+        allPages(matches, `filter: "slick_id IN ({{firstId}},{{secondId}})",
   sortby: "slick_id,source_rank,id",
   "geom-column": "none",
   limit: 100`, `console.log(data.features.map(({properties: p}) => ({
@@ -3937,35 +3965,41 @@ const leads = await compareCandidates(scope)`
 ${address(matches, "...scope", "matchURL")}
 const records = await readPages(slickURL)
 const pairs = await readPages(matchURL)
-const bySlick = new Map()
-for (const {properties: match} of pairs.features) {
-  if (!bySlick.has(match.slick_id)) bySlick.set(match.slick_id, [])
-  bySlick.get(match.slick_id).push(match)
+const bySlick = new Map(records.features.map(f => [f.id, []]))
+for (const {id, properties: match} of pairs.features) {
+  const group = bySlick.get(match.slick_id)
+  if (!group) throw Error("Slicks changed. Retry both searches.")
+  group.push({...match, id})
 }
 return records.features.map(({id, properties}) => {
-  const matches = bySlick.get(id) ?? []
-  if (matches.length !== properties.source_count)
-    throw Error("Matches changed. Retry the search.")
-  const types = matches.filter(m => m.source_score > 0)
-    .map(m => m.source_type)
-  return {id, properties, types: [...new Set(types)].sort()}
+  const matches = bySlick.get(id)
+  if (matches.length !== properties.source_count ||
+      matches.some(m => !m.updated_at || m.updated_at !== properties.updated_at))
+    throw Error("Matches changed or have no update time. Retry both searches.")
+  const positive = matches.filter(m => m.source_score > 0).map(m => m.source_type)
+  const verified = matches.filter(m => m.source_verified === true).map(m => ({
+    id: m.id, source_type: m.source_type, source_ext_id: m.source_ext_id, source_score: m.source_score
+  }))
+  return {id, properties, types: [...new Set(positive)].sort(), verified}
 })`)
       example(
         "origins", "Compare possible origins",
         "Group the matches by detection to see how each conclusion was reached.",
         paged(`${compare}
-console.log(leads.map(({id, properties: p, types}) => {
+console.log(leads.map(({id, properties: p, types, verified}) => {
   const human = /^(INFRA|VESSEL|OLD_VESSEL|REC_VESSEL|COIN_VESSEL)$/.test(p.classification)
-  return {id, public_types: types,
+  const evidence = new Set([...types, ...verified.map(m => m.source_type)])
+  return {id, classification: p.classification,
+    positive_public_types: types, verified_matches: verified,
     possible_origin: human ? p.classification_name :
-      types.length > 1 ? "Uncertain" : types[0] || "Unknown",
-    basis: human ? "human review" : "public candidates only"}
+      evidence.size > 1 ? "Uncertain" : [...evidence][0] || "Unknown",
+    basis: human ? "human review" : "public matches"}
 }))`, compareCandidates),
         "Use these labels to plan follow-up. Multiple candidates can share a type.",
         1,
       )
       example(
-        "support", "Count detections by public source type",
+        "support", "Count detections by positive source type",
         "A slick with two vessel matches belongs in the vessel group just once.",
         paged(`${compare}
 const groups = {}
@@ -3976,7 +4010,7 @@ for (const {id, types} of leads) {
 }
 console.log(Object.entries(groups).map(([types, ids]) =>
   ({types, count: ids.length, ids})))`, compareCandidates),
-        "These groups use positive scores across all public ranks. Report human judgments separately.",
+        "These groups count positive scores only. Use Compare possible origins to see verified matches at any score.",
         1,
       )
       example(
@@ -4006,7 +4040,7 @@ const data = await readPages(url, {
   })
 })
 console.log(data)`),
-        "The code and run log include the boundary. Change the date range to match your study.",
+        "Set your date range. Changing the file rebuilds helper functions and keeps your query edits.",
       )
       example(
         "boundary", "Keep the polygon on your device",
@@ -4021,7 +4055,7 @@ const features = candidates.features.filter(f =>
 console.log({type: "FeatureCollection", features,
   candidates: candidates.features.length,
   intersections: features.length})`),
-        "Keep full outlines for this check. Changing a file resets the local examples.",
+        "Keep full outlines for this check. Changing a file rebuilds helper functions and keeps your query edits.",
       )
       example(
         "inventory", "Estimate imagery coverage",
@@ -4626,7 +4660,9 @@ console.log(data)`,
           study.addEventListener("fileschange", event => {
             if ((event.detail === "search") !== post) return
             if (event.detail === "inventory" && id === "boundary") return
-            drafts.clear()
+            // All servers share file inputs but have separate query edits.
+            // Discard generated helpers with old file data, never the visible query.
+            for (const draft of drafts.values()) delete draft.helpers
             const status = $("fileStatus")
             status.classList.toggle("bad", !!fileError())
             status.textContent = fileError() || (id === "inventory" && (!uploads.inventory || !uploads.boundary)
@@ -4743,6 +4779,7 @@ console.log(data)`,
           if (params.has("limit")) numeric(params.get("limit"), 1, 1000)
           if (params.has("offset")) numeric(params.get("offset"), 0, 1e7)
           const entry = {url: url.href, method: post ? "POST" : "GET", body: options?.body, utc: new Date().toISOString(), status: "Sending"}
+          entry.skipped = params.has("cursor") || Number(params.get("offset")) > 0
           run.requests.push(entry)
           if (run.requests.length === 1) {
             showUrl(entry)
@@ -4767,6 +4804,7 @@ console.log(data)`,
           entry.link = link
           entry.matched = response?.numberMatched
           entry.returned = response?.numberReturned
+          entry.more = Boolean(nextPage(link, response))
           if (task === job) task.frame.contentWindow.postMessage({
             seq, raw: entry.raw, status: entry.status, link
           }, "*")
@@ -4802,9 +4840,16 @@ console.log(data)`,
           $("status").classList.toggle("bad", Boolean(problem))
           const n = output?.features?.length ?? (Array.isArray(output) ? output.length : null)
           const source = run.requests.length ? run.environment.toUpperCase() : "Local"
+          // Count examples intentionally summarize a page as a single object.
+          // A paged report has consumed its earlier next links by the final request.
+          const first = run.requests[0]
+          run.partial = !problem && n !== null && Boolean(
+            first?.skipped || run.requests.at(-1)?.more || output?.numberMatched > n ||
+            (run.requests.length === 1 && first.matched > first.returned) ||
+            output?.links?.some?.(l => ["next", "prev", "previous"].includes(l.rel)))
           $("status").textContent =
             source + " · " + (problem ? "Stopped" : (n === null ? "" : n === 1 ? "1 row · " : n + " rows · ") +
-              (output?.links?.some?.(link => link.rel === "next") ? "More available" : ms + " ms"))
+              (run.partial ? "Partial · More available" : ms + " ms"))
           $("dirty").textContent = active.local ? "Local calculation"
             : run.environment.toUpperCase() + (post ? " · POST" : " · GET")
           display(problem ? 1 : active.view)
@@ -5012,6 +5057,7 @@ ${run.code}
           $("json").disabled = result?.type !== "FeatureCollection"
           $("log").disabled = !run || !!job
           $("downloads").hidden = $("log").disabled
+          $("partial").hidden = !run?.partial
           const message = (s, bad = false) => {
             panel.innerHTML = `<div class="message ${bad ? "bad" : ""}" ${bad ? 'role="alert"' : ""}>${escapeHtml(s)}</div>`
           }
@@ -5090,7 +5136,7 @@ ${run.code}
           $("downloads").querySelector("summary").focus({preventScroll: true})
           const link = document.createElement("a")
           const source = active.local ? "local" : run.environment
-          link.download = source + "-" + run.example + "." + name
+          link.download = source + "-" + run.example + (run.partial ? "-partial" : "") + "." + name
           link.href = URL.createObjectURL(new Blob([content], { type }))
           link.click()
           setTimeout(() => URL.revokeObjectURL(link.href), 1000)
@@ -5204,9 +5250,10 @@ ${run.code}
           $("intro").textContent = select ? active.intro : ""
           $("note").textContent = active.note
           if (reset) drafts.delete(draftKey(key))
-          const {code, helpers} = drafts.get(draftKey(key)) ?? codeFor(active)
-          $("code").value = code
-          $("helperCode").value = helpers
+          const saved = drafts.get(draftKey(key))
+          const program = saved?.helpers != null ? saved : codeFor(active)
+          $("code").value = saved?.code ?? program.code
+          $("helperCode").value = program.helpers
           $("helperCode").setAttribute("aria-label", "Edit helper functions for " + active.title)
           $("helpers").open = false
           $("helpers").hidden = !active.helpers && !active.local

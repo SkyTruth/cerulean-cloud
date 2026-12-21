@@ -325,6 +325,7 @@ def test_notebook_fetches_every_page_and_rejects_errors(notebook_helpers, monkey
 def test_v2_origin_example_keeps_review_and_match_evidence_separate(tmp_path):
     doc = (SKILL_ROOT / "references" / "origin.md").read_text()
     script = doc.split("python3 - <<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+    version = "2026-12-07T17:20:44.245124+00:00"
 
     def save(name, rows):
         (tmp_path / f"origin-{name}.geojson").write_text(
@@ -332,7 +333,9 @@ def test_v2_origin_example_keeps_review_and_match_evidence_separate(tmp_path):
                 {
                     "numberReturned": len(rows),
                     "numberMatched": len(rows),
-                    "features": [{"properties": row} for row in rows],
+                    "features": [
+                        {"properties": {"updated_at": version, **row}} for row in rows
+                    ],
                 }
             )
         )
@@ -345,6 +348,7 @@ def test_v2_origin_example_keeps_review_and_match_evidence_separate(tmp_path):
             {"id": 3, "classification": "AMBIGUOUS", "source_count": 1},
             {"id": 4, "classification": None, "source_count": 0},
             {"id": 5, "classification": None, "source_count": 1},
+            {"id": 6, "classification": None, "source_count": 2},
         ],
     )
     matches = [
@@ -352,6 +356,15 @@ def test_v2_origin_example_keeps_review_and_match_evidence_separate(tmp_path):
         {"id": 11, "slick_id": 2, "source_type": "VESSEL", "source_score": 0.7},
         {"id": 12, "slick_id": 2, "source_type": "DARK", "source_score": 0.2},
         {"id": 14, "slick_id": 5, "source_type": "DARK", "source_score": 0.6},
+        {"id": 15, "slick_id": 6, "source_type": "DARK", "source_score": 0.4},
+        {
+            "id": 16,
+            "slick_id": 6,
+            "source_type": "INFRA",
+            "source_ext_id": "77",
+            "source_score": -1,
+            "source_verified": True,
+        },
         {
             "id": 13,
             "slick_id": 3,
@@ -367,11 +380,20 @@ def test_v2_origin_example_keeps_review_and_match_evidence_separate(tmp_path):
     assert [row["possible_origin"] for row in results] == [
         "Vessel",
         "Uncertain",
-        "Unknown",
+        "Infrastructure",
         "Unknown",
         "Dark",
+        "Uncertain",
     ]
     assert results[2]["public_match_ids"] == [13]
+    assert results[5]["positive_public_types"] == ["DARK"]
+    assert results[5]["verified_matches"] == [
+        {"id": 16, "source_type": "INFRA", "source_ext_id": "77", "source_score": -1}
+    ]
+    for stamp in (None, "2026-12-07T17:20:44.245125+00:00"):
+        save("candidates", [*matches[:-1], {**matches[-1], "updated_at": stamp}])
+        failure = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+        assert failure.returncode and "updated_at" in failure.stderr
     save("candidates", matches[:-1])
     failure = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
     assert failure.returncode and "source_count" in failure.stderr
