@@ -376,8 +376,11 @@ text. Verified, unbanned staff keep their existing roles. Other retained account
   Only the named database is sanitized. Check other databases separately since roles
   are shared. Keep outbound delivery suppressed. Verify staff and public access afterward.
 - Verify IAM database authentication and a STAGING-only recovery login that can manage
-  the copied owner, reader and postgres roles, change ownership and rename the database.
-  Unexpected logins stop the run. Verify operation and audit reads and deny access to
+  the copied owner, readers and postgres roles, change ownership and rename the database.
+  On the restored instance, the job disables login and clears the passwords of active
+  readers `cerulean_snapshot_reader`, `cc_ro_ethan` and `cc_ro_skytruth`. It leaves
+  Cloud SQL's `cloudsqlsuperuser` role untouched. Unexpected logins stop the run
+  before any role changes. Verify operation and audit reads and deny access to
   PROD and restore initiation. Confirm capacity against the selected backup.
 - Set repository variable `STAGING_REFRESH_INSTANCE` to the connection name for both
   workflows. Allow the STAGING deploy identity to list operations and databases. Deploys
