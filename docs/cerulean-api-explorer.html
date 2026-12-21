@@ -5047,7 +5047,7 @@ ${run.code}
             const digits = metres ? 4 : 3
             const shown = typeof value === "number" && (metres || !Number.isInteger(value))
               ? value.toLocaleString("en-US", { useGrouping: false, minimumSignificantDigits: digits, maximumSignificantDigits: digits })
-              : fmt(value)
+              : fmt(value).replace(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|\+00:00)$/, "$1 $2 UTC")
             return "<td>" + (link || escapeHtml(shown)) + "</td>"
           }
           if (list.length === 1) {

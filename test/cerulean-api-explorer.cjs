@@ -857,6 +857,8 @@ console.log(data)`))
   assert.equal(requests.length, 2)
   const exact = {
     id: 3000001, area_m2: 1665666.163758397, length_m: 8568.73801418, fill_factor: 0.11113207635783515,
+    updated_at: "2026-12-07T17:20:44.245124+00:00", slick_timestamp: "2026-11-25T05:45:58Z",
+    reviewed_at: null, sea_ice_date: "2026-11-25",
     slick_url: "https://cerulean.skytruth.org/slicks/3000001",
   }
   replies.push(one(exact))
@@ -864,8 +866,13 @@ console.log(data)`))
   await waitForRun(quick)
   await ui(quick, "views").selectOption("Rows")
   assert.deepEqual(await quick.locator(".record td").allTextContents(),
-    ["3000001", "1666000", "8569", "0.111", "Inspect imagery ↗"])
+    ["3000001", "1666000", "8569", "0.111", "2026-12-07 17:20:44 UTC",
+      "2026-11-25 05:45:58 UTC", "—", "2026-11-25", "Inspect imagery ↗"])
   assert.equal(await quick.locator(".record a").getAttribute("href"), exact.slick_url)
+  const csv = page.waitForEvent("download")
+  await downloads(quick).click()
+  await ui(quick, "csv").click()
+  assert(fs.readFileSync(await (await csv).path(), "utf8").includes(exact.updated_at))
   await ui(quick, "views").selectOption("JSON")
   assert.deepEqual(JSON.parse(await ui(quick, "viewport").innerText()).features[0].properties, exact)
   await page.route(productionOrigin + "/**", route => route.abort("internetdisconnected"))
