@@ -121,7 +121,15 @@ async function check(browser) {
     await ui(lab, "log").click()
     assert(await ui(lab, "log").isHidden())
     const log = JSON.parse(fs.readFileSync(await (await download).path(), "utf8"))
-    assert.equal(log.code, await ui(lab, "code").inputValue(), key)
+    const main = await ui(lab, "code").inputValue()
+    const helpers = await ui(lab, "helperCode").inputValue()
+    assert(main.split("\n").length <= 20, key + " should keep the query short")
+    assert.doesNotMatch(main, /function (readPages|intersects|coverage)\(/, key)
+    assert.equal(await ui(lab, "helpers").isVisible(), !!helpers, key)
+    assert(await ui(lab, "helperCode").isHidden(), key)
+    assert.equal(log.code, helpers ? main + "\n\n" + helpers : main, key)
+    await ui(lab, "copy").click()
+    assert.equal(await page.evaluate(() => window.copied), log.code, key)
     // Replay rolling windows at the exact time the worker built the first URL.
     if (log.code.includes("new Date()")) {
       const end = new URL(log.requests[0].url).searchParams.get("datetime").split("/")[1]
@@ -238,6 +246,9 @@ async function check(browser) {
     assert.equal(await ui(lab, "status").innerText(), target + " · ready")
     assert.equal(await ui(lab, "urlBar").isVisible(), false)
   }
+  await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", {
+    value: { writeText: async text => { window.copied = text } },
+  }))
   await page.goto("https://explorer.test/v2")
   const quick = page.locator("#quickstart .lab")
   assert.equal(await page.inputValue("#environment"), "production")
@@ -303,9 +314,6 @@ async function check(browser) {
   await ui(quick, "code").blur()
   assert.equal(requests.length, 1)
   const withParam = (code, param) => code.replace('  f: "geojson",', `  ${param},\n  f: "geojson",`)
-  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
-    value: { writeText: async text => { window.copied = text } },
-  }))
   await ui(quick, "copy").click()
   assert.equal(await page.evaluate(() => window.copied), first)
   assert.equal(await page.title(), "Cerulean API v2 · Documentation")
@@ -559,6 +567,7 @@ console.log(data)`))
   assert(await page.locator('#interpretation a[href*="cerulean-investigation/SKILL.md"]').count())
   // The full first footprint crosses this narrow strip, but its center is outside.
   // A hole in a second polygon excludes a different detection inside the overall bbox.
+  assert(await example("search").evaluate(el => !el.closest(".lesson")))
   const boundary = example("boundary")
   const inventory = example("inventory")
   const choose = (name, geojson) =>
@@ -668,6 +677,22 @@ console.log(data)`))
   await lesson("size").click()
   assert.equal(await ui(filters, "code").inputValue(), "console.log({ edited: true })")
   assert.match(await editor.inputValue(), /api.curated_slicks/)
+  const toggle = ui(filters, "helpers").locator("summary")
+  const helper = ui(filters, "helperCode")
+  await toggle.press("Enter")
+  assert(await helper.isVisible())
+  const saved = await helper.inputValue()
+  await helper.fill("function countMatches() { return 7 }")
+  await ui(filters, "code").fill("console.log({count: countMatches()})")
+  await toggle.click()
+  await ui(filters, "send").click()
+  await waitForRun(filters)
+  await ui(filters, "views").selectOption("JSON")
+  assert.deepEqual(JSON.parse(await ui(filters, "viewport").innerText()), { count: 7 })
+  await replay(filters, "edited helper", { count: 7 })
+  await ui(filters, "reset").click()
+  assert.equal(await helper.inputValue(), saved)
+  assert.match(await ui(filters, "code").inputValue(), /const km2 = 5/)
   await page.keyboard.press("Control+k")
   await page.fill("#query", "noSuchKeyword")
   assert.match(await page.innerText("#hitStatus"), /No results/)
@@ -700,14 +725,17 @@ console.log(data)`))
   assert.equal(requests.length, 0)
   await checkTarget('#scenes .lesson[data-examples="batch"]')
   assert.equal(await page.locator("article .lab").count(), 33)
-  assert.equal(await page.locator("article .lesson textarea").count(), 1)
+  assert.equal(await page.locator('article .lesson [data-ui="code"]').count(), 1)
+  assert(await ui(example("batch"), "helpers").isHidden())
   assert(await example("one").isVisible())
   if (await page.locator("#enable").count()) {
     await page.click("#retired summary")
     await page.click("#enable")
     const legacy = page.locator("#retired .lab")
     await expectLive(legacy)
-    for (const key of (await legacy.getAttribute("data-examples")).split(" ")) {
+    const legacyKeys = (await legacy.getAttribute("data-examples")).split(" ")
+    assert.deepEqual(legacyKeys, ["previous", "notebook", "allTypes", "dark", "coverage", "membership", "areaCoverage"])
+    for (const key of legacyKeys) {
       await ui(legacy, "choices").locator("select").selectOption(key)
       await inspect(legacy, key)
     }
