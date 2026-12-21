@@ -15,7 +15,7 @@ from pathlib import Path
 PROJECT = "cerulean-338116"
 REGION = "europe-west1"
 SOURCE = "cerulean-cloud-prod20240903-database"
-READER = "cerulean_snapshot_reader"
+COPIED_READERS = {"cerulean_snapshot_reader", "cc_ro_ethan", "cc_ro_skytruth"}
 SQL = Path(__file__).with_name("sanitize_staging.sql").read_bytes()
 
 
@@ -164,11 +164,12 @@ def refresh(instance):
         logins = conn.execute("""
             SELECT rolname FROM pg_roles WHERE rolcanlogin AND rolname NOT IN
             (current_user,'postgres','cloudsqladmin','cloudsqlagent','cloudsqlconnpooladmin',
-             'cloudsqlimportexport','cloudsqllogical','cloudsqlobservability','cloudsqlreplica')
+             'cloudsqlimportexport','cloudsqllogical','cloudsqlobservability','cloudsqlreplica',
+             'cloudsqlsuperuser')
         """)
         roles = {r[0] for r in logins}
         require(
-            roles - {READER} == {live if resume else SOURCE},
+            roles - COPIED_READERS == {live if resume else SOURCE},
             "Unexpected restored logins",
         )
         if not resume:
@@ -180,8 +181,12 @@ def refresh(instance):
             """)
             # A retry must identify this exact copy before changing any credentials.
             deploy.mark(conn, SOURCE, marker)
-        if READER in roles:
-            conn.execute(f"ALTER ROLE {READER} NOLOGIN PASSWORD NULL")
+        for reader in roles & COPIED_READERS:
+            conn.execute(
+                psycopg.sql.SQL("ALTER ROLE {} NOLOGIN PASSWORD NULL").format(
+                    psycopg.sql.Identifier(reader)
+                )
+            )
         conn.pgconn.change_password(live.encode(), db["password"].encode())
 
     with tempfile.TemporaryDirectory() as directory:
