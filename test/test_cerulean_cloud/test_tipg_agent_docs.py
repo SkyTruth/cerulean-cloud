@@ -92,7 +92,7 @@ async def test_published_skill_and_install_bundle():
             "area_type",
             "area_id",
             "classification",
-            "automatic_classification",
+            "slick_classification",
             "count",
             "cursor",
         } <= {p["name"] for p in items["parameters"] if p["in"] == "query"}
@@ -344,12 +344,14 @@ def test_v2_origin_example_keeps_review_and_match_evidence_separate(tmp_path):
             {"id": 2, "classification": None, "source_count": 2},
             {"id": 3, "classification": "AMBIGUOUS", "source_count": 1},
             {"id": 4, "classification": None, "source_count": 0},
+            {"id": 5, "classification": None, "source_count": 1},
         ],
     )
     matches = [
         {"id": 10, "slick_id": 1, "source_type": "INFRA", "source_score": 0.5},
         {"id": 11, "slick_id": 2, "source_type": "VESSEL", "source_score": 0.7},
-        {"id": 12, "slick_id": 2, "source_type": "INFRA", "source_score": 0.2},
+        {"id": 12, "slick_id": 2, "source_type": "DARK", "source_score": 0.2},
+        {"id": 14, "slick_id": 5, "source_type": "DARK", "source_score": 0.6},
         {
             "id": 13,
             "slick_id": 3,
@@ -367,6 +369,7 @@ def test_v2_origin_example_keeps_review_and_match_evidence_separate(tmp_path):
         "Uncertain",
         "Unknown",
         "Unknown",
+        "Dark",
     ]
     assert results[2]["public_match_ids"] == [13]
     save("candidates", matches[:-1])

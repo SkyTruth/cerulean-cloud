@@ -385,7 +385,7 @@ class SourceType(Base):
         Index(
             "idx_api_source_type",
             "short_name",
-            postgresql_where="(short_name = ANY (ARRAY['VESSEL'::text, 'INFRA'::text, 'NATURAL'::text]))",
+            postgresql_where="(short_name = ANY (ARRAY['VESSEL'::text, 'INFRA'::text, 'DARK'::text, 'NATURAL'::text]))",
             unique=True,
         ),
     )

@@ -23,13 +23,13 @@ For a possible origin label or a search/count by source type, use [origin.md](or
 
 ## Recent data
 
-The FAQ describes imagery arriving 6–12 hours after acquisition and vessel data up to about 72 hours later. Treat the last seven days as provisional, including matches already present. Record image and retrieval times. Recheck the window as new matching and human reviews arrive. Older windows may also change. Neither a null analysis timestamp nor the age of a detection establishes processing status.
+The FAQ describes imagery arriving 6–12 hours after acquisition and vessel data up to about 72 hours later. Treat the last seven days as provisional, including matches already present. Record image and retrieval times. Recheck the window as new matching and human reviews arrive. Older windows may also change. The age of a detection alone cannot establish matching status.
 
 ## Coverage context
 
 Coverage is usually supporting context. For a small AOI or a period under one year, make it explicit in the main answer: how much of the requested area intersects inventoried scene footprints, on which dates, and with what gaps. Use the [API recipe](api.md#coverage-context). Even 100% intersected once is not continuous monitoring; sparse footprints or long gaps prevent extrapolating detection counts or absence of detections to the whole area and period.
 
-Distinguish inventoried footprints, confirmed processing and usable imagery. In `api.scene_inventory`, separate successful runs with zero retained detections from failed, unknown and missing runs. Several detections in one scene can reflect a single observation. An empty query cannot establish how often the area was observed.
+Distinguish inventoried footprints, confirmed processing and usable imagery. In `api.scene_inventory`, separate successful runs with zero retained detections from null counts, which indicate no successful result for the latest attempt. Several detections in one scene can reflect a single observation. An empty query cannot establish how often the area was observed.
 
 ## Before comparing areas, periods, vessels or companies
 
@@ -38,7 +38,7 @@ Distinguish inventoried footprints, confirmed processing and usable imagery. In 
 3. **Conditions:** wind, sea state, season, processing gaps.
 4. **Dependence:** repeated or overlapping detections of one event are not independent.
 5. **Selection:** the same filters, dates and review effort. Source matching favors AIS-broadcasting vessels and mapped infrastructure.
-6. **Method versions:** detection and matching releases (`processing_git_tag`, `source_git_tag` and `source_git_hash`) can differ between records.
+6. **Method versions.** Record `processing_git_tag` where available. Matching methods may change between downloads.
 7. **Denominator:** comparable usable observations of the same area, where established; raw scene counts or calendar duration alone do not establish exposure.
 
 Without these, report a descriptive sample, not rates, trends or rankings of polluters.

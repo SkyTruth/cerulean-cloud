@@ -2,9 +2,11 @@
 
 Start with screened detections or go straight to a vessel or structure. The [interactive explorer](https://skytruth.github.io/cerulean-cloud/) defaults to PROD. Check the selected server before pressing **Send**. You can inspect each request and response in the explorer.
 
+Cerulean map links point to production. Only follow them for production records. TEST IDs can refer to different records.
+
 ## Quick start
 
-This public OGC API Features service accepts anonymous HTTPS GET requests and [read-only POST searches](#post-a-detailed-polygon). In a fresh directory, define the helper below. It saves the unmodified response and prints the HTTP status and exact URL. Record the UTC retrieval time. Replace the public identifier with your organization or handle. **Agents** must use `CERULEAN_UTM_MEDIUM=agentic` and follow the [attribution rules](../SKILL.md#identify-agentic-use-and-the-user) for every request, retry and evidence link.
+This public OGC API Features service accepts anonymous HTTPS GET requests and [read-only POST searches](#post-a-detailed-polygon). In a fresh directory, define the helper below. It saves the unmodified response and prints the HTTP status and exact URL. Record the UTC retrieval time. Replace the public identifier with your organization or handle. **Agents** must use `CERULEAN_UTM_MEDIUM=agentic` and follow the [attribution rules](../SKILL.md#identify-agentic-use-and-the-user) for every API request and retry. Keep returned map links unchanged.
 
 ```sh
 API=https://api.cerulean.skytruth.org/collections
@@ -36,17 +38,16 @@ Check status and [completeness](#query-rules) before interpreting results. Remov
 | Collection | One feature represents | Key and joins |
 |---|---|---|
 | `api.curated_slicks` | One active detection passing the [quality screen](#quality-screen) | `id`, a detection identifier |
-| `api.source_associations` | One public candidate pair for a curated detection | `id` identifies the pair. `slick_id` joins to the detection. Use `source_type` and `source_ext_id` together. |
-| `api.scene_inventory` | One recorded Sentinel-1 scene, including those without detections | Join on `scene_id`. Compare `run_id` to distinguish processing attempts. |
+| `api.source_associations` | One public candidate pair for a curated detection | `id` identifies the pair. `slick_id` joins to the detection. For an identified source, use `source_type` and `source_ext_id` together. For anonymous matches, use `source_type=DARK`. |
+| `api.scene_inventory` | One recorded Sentinel-1 scene, including scenes without detections | Join on `scene_id`. Use numeric `id` for pagination. |
 | `api.raw_detections` | One retained detection, including inactive rows and false positives | Same `id` as a curated record. Use for [ID recovery and screening audits](#recover-a-missing-id). |
-| `api.source_catalog` | One infrastructure location with a public match | Text `id` equals the structure’s `source_ext_id`. Geometry is the structure point. |
 | `api.classification_catalog` | One review class | Text `id` joins to `classification`. Follow `parent_id` for broader groups. |
-| `api.source_type_catalog` | One public source type | Text `id` joins to `source_type`. Keep `ext_id_name` and `citation` with exports. |
+| `api.source_type_catalog` | One public source type | Text `id` joins to `source_type`. Keep `provider`, `source_url`, `ext_id_name` and `citation` with exports. |
 | `api.area_type_catalog` | One public boundary type | Use `id` as `area_type`. Keep the citation and version. |
 | `api.area_catalog` | One named public area | Use the numeric Cerulean `id` as `area_id`. |
 | `api.area_associations` | One recorded area match for a curated detection | Join on `slick_id` and `area_id`. |
 
-Curated slicks and source associations carry the detection footprint, `scene_id`, `slick_timestamp`, `area_m2`, `slick_confidence`, human review fields and `slick_url`. Length and perimeter on a detection are in metres. `source_ids` groups public text IDs by type. `source_count` counts visible matches and `verified_source_count` counts their verified subset. Preserve the object with GeoJSON.
+Curated slicks and source associations carry the detection footprint, `scene_id`, `slick_timestamp`, `area_m2`, `geometric_slick_potential` and `slick_url`. Length and perimeter are in metres. `source_ids` groups external text IDs by type. `source_count` counts all matches, including DARK. `verified_source_count` counts their verified subset. Preserve grouped IDs with GeoJSON. HTML rounds measurements for readability. Use machine-readable formats for calculations.
 
 ## Named areas
 
@@ -67,7 +68,7 @@ cerulean_get api.curated_slicks/items regional.geojson \
 cerulean_get api.area_associations/items matches.geojson --data-urlencode "slick_id=${slick_id:?Choose a detection ID}"
 ```
 
-The first query returns each slick once across all selected areas. The second returns one row per match. Current matches record intersections (`distance_m=0`) and slicks keep their full outlines. Save the area IDs, `area_version` and provider credit. Refresh matches when a version changes, independently of detection timestamps. Recheck an unavailable ID in the catalog. Missing matches cannot establish coverage. For a specific edition or coverage calculation, obtain the dated boundary separately.
+The first query returns each slick once across all selected areas. The second returns one row per match. The type catalog lists `identifier_names`, `match_method` (intersection) and `buffer_m` (0). Slicks keep their full outlines. The curated `area_ids` object groups public catalog IDs by area type. Filter with `area_id`. Use `area_url` from the catalog to open the map with the past year selected. Save the area IDs, `area_version` and provider credit. Refresh matches when a version changes, independently of detection timestamps. Recheck an unavailable ID in the catalog. Missing matches cannot establish coverage. For a specific edition or coverage calculation, obtain the dated boundary separately.
 
 **Find a source's candidate slicks in those areas.** On `api.curated_slicks/items`, supply `source_type` and `source_ext_id` together. Use a code from `api.source_type_catalog` and the exact text ID, including leading zeros. Omit `area_id` to search across all areas.
 
@@ -78,18 +79,18 @@ cerulean_get api.curated_slicks/items regional-vessel.geojson \
   --data-urlencode "datetime=$week" --data-urlencode f=geojson
 ```
 
-Each slick must intersect at least one selected area and have a public match to this source at any rank. Each appears once, even across overlapping areas. Its `source_ids` and counts still cover all public matches. Use `api.source_associations` for the individual match's score, rank and review.
+Each slick must intersect at least one selected area and have a public match to this source at any rank. Each appears once, even across overlapping areas. The filters leave `area_ids`, `source_ids` and counts intact. Use `api.source_associations` for the individual match’s score, rank and review.
 
 ## Quality screen
 
 Both gates apply to `api.curated_slicks` and to the detections behind `api.source_associations`.
 
-1. The latest human classification takes precedence over the automatic class, including a Land or Sea Ice classification. The effective class must be outside `NOT_OIL` and its descendants. The returned `classification` and `classification_name` are human-only and null without review. `AMBIGUOUS` and `is_event_fragment` alone do not exclude a detection.
-2. The maximum score across all active, non-rejected candidates must be positive. **Only when `max_source_score` is null** can `slick_confidence > 0.8` qualify the detection. A zero score or an exact geometric score of 0.8 fails its respective gate. Human review never bypasses this rule.
+1. The detection must be active. A latest human classification of `NOT_OIL` or any descendant excludes it. Without a human classification, only automatic `LAND` and `SEA_ICE` exclude it by class. `classification` and `classification_name` report only human reviews. A human override still needs to pass the score screen.
+2. The maximum score across all active, non-rejected candidates must exceed the current threshold of 0. **Only when `max_source_score` is null** can `geometric_slick_potential > 0.8` qualify the detection. Equality at either threshold fails.
 
-A public association must be active, non-rejected and either positively scored or verified. `source_score` belongs to that pair. `source_verified` is true or null for undecided. Original `source_rank` values can have gaps. `source_reviewed_at` and `source_review_confidence` concern the pair. The slick’s `reviewed_at` and `review_confidence` concern the detection.
+A public association must be active, non-rejected and either above the source threshold or verified. `source_score`, `source_verified` and `source_reviewed_at` concern that pair. A null verification means undecided. Original `source_rank` values can have gaps. `slick_classification` and `slick_classification_name` describe the human review of the slick.
 
-Only `VESSEL`, `INFRA` and `NATURAL` appear as public candidates. DARK identifiers can be shared, so those matches are hidden even though their scores contribute to the maximum. A positive maximum and empty `source_ids` can coexist. Do not infer a hidden type from that discrepancy. See [possible origins](origin.md).
+Search `api.source_associations` by `source_type` for `VESSEL`, `INFRA`, `NATURAL` or `DARK`. Radar detections without a confident AIS match (`DARK`) have no vessel identity. Their `source_ext_id` and `source_url` are null and they contribute no entry to `source_ids`. Use the association ID for the match. See [possible origins](origin.md).
 
 ## Recipes
 
@@ -110,18 +111,16 @@ cerulean_get api.source_associations/items origin-candidates.geojson \
 
 Use these two lists with the [local origin example](origin.md#runnable-example). For a study population, use the actual retrieved IDs in batches of 100. Include all public pairs so you can check `source_count` before taking the positive subset.
 
-**Vessel or structure.** Filter the pair directly. Keep MMSIs as text, including leading zeros. The UTC interval applies to acquisition time. To investigate a structure, substitute `INFRA` and its text ID. To retrieve a location, URL-encode the ID in `api.source_catalog/items/{id}`.
+**Vessel or structure.** Filter the pair directly. Keep MMSIs as text, including leading zeros. The UTC interval applies to acquisition time. To investigate a structure, substitute `INFRA` and its text ID. Open `source_url` for a profile or consult [Global Fishing Watch](https://globalfishingwatch.org/datasets-and-code/) for structure locations.
 
 ```sh
 cerulean_get api.source_associations/items vessel.geojson \
   --data-urlencode f=geojson --data-urlencode source_type=VESSEL \
   --data-urlencode source_ext_id=215371000 --data-urlencode "datetime=$week" \
   --data-urlencode geom-column=none --data-urlencode sortby=id --data-urlencode limit=100
-cerulean_get api.source_catalog/items structures.geojson \
-  --data-urlencode f=geojson --data-urlencode bbox=11,32,20,42 --data-urlencode sortby=id
 ```
 
-**Find a review class and its subclasses.** On `api.curated_slicks`, `api.raw_detections` and `api.source_associations`, `classification=anthro` finds human reviews labeled `ANTHRO`, `INFRA`, `VESSEL` or any more specific subclass, including `COIN_VESSEL`. Each result keeps its actual review code. Try the same parameter on `api.classification_catalog/items` to list the included codes. For only the parent label use `filter=classification = 'ANTHRO'`. On raw detections, use `automatic_classification` to search the automatic labels separately.
+**Find a review class and its subclasses.** On `api.curated_slicks` and `api.raw_detections`, `classification=anthro` finds human reviews labeled `ANTHRO`, `INFRA`, `VESSEL` or any more specific subclass, including `COIN_VESSEL`. Each result keeps its actual review code. Try the same parameter on `api.classification_catalog/items` to list the included codes. For only the parent label use `filter=classification = 'ANTHRO'`. On `api.source_associations`, use `slick_classification=anthro` for the same hierarchy.
 
 **Rank large detections, then check reviews.** This example restricts the list to positive matches and full areas over 5 km². Compare against the unfiltered scoped count. For human-classified apparent oil add `classification=ANTHRO,NATURAL`. Commas match either group. Report ambiguous and unreviewed detections separately.
 
@@ -205,29 +204,32 @@ If a saved ID disappears from `api.curated_slicks`, check that the deployment li
 ```sh
 cerulean_get api.raw_detections/items audit.geojson \
   --data-urlencode ids=4111397 --data-urlencode f=geojson \
-  --data-urlencode properties=id,active,is_curated,exclusion_reason,automatic_classification,classification,scene_id,run_id,precursor_ids,updated_at,revision
+  --data-urlencode properties=id,active,is_curated,curation_exclusion_reason,classification,scene_id,updated_at
 ```
 
-`is_curated=true` matches the current screen. Otherwise `exclusion_reason` gives the first failed check in order.
+`is_curated=true` matches the current screen. Otherwise `curation_exclusion_reason` gives the first failed check in order.
 
 | Reason | Interpretation |
 |---|---|
-| `inactive` | Deactivated, potentially before reprocessing finished. A replacement may never appear. |
-| `not_oil` | The effective class is `NOT_OIL` or a descendant. `automatic_classification` includes mask overrides. A human `classification` takes precedence. |
-| `nonpositive_score` | The best eligible score is zero or negative. |
-| `low_or_missing_confidence` | No eligible score and geometric confidence is missing or at most 0.8. |
+| `inactive` | Retired during reprocessing. A replacement may never appear. |
+| `reviewed_not_oil` | The latest human classification is `NOT_OIL` or a descendant. |
+| `land_mask` | The land mask applies and there is no human classification. |
+| `sea_ice_mask` | The sea ice mask applies and there is no human classification. |
+| `low_source_score` | The best eligible score is at or below the current threshold of 0. |
+| `missing_geometric_slick_potential` | Both eligible score and geometric potential are unavailable. This alone cannot establish processing status. |
+| `low_geometric_slick_potential` | There is no eligible score and geometric potential is at most 0.8. |
 
 Excluded detections have null source counts and IDs. Never infer an association from their scores. For a screening audit, scope the raw request by area and time and use `active=true` to exclude superseded runs. Count curated IDs separately.
 
-`precursor_ids` lists explicitly recorded earlier IDs. A null list means unknown. A shared scene alone cannot establish succession. The raw view shows the current state of retained records, without prior versions or physically deleted rows.
+A shared scene alone cannot establish succession. The raw view shows the current state of retained records, without prior versions or physically deleted rows.
 
 ## Refreshes
 
-Report the most recent seven days of images separately as provisional. A null `vessel_analyzed_at` or `infrastructure_analyzed_at` means no completion time is recorded. Record `processing_git_tag`, `source_git_tag` and `source_git_hash` when present.
+Treat images from the most recent seven days as provisional. Source matching and review can change the set of curated detections. Save `processing_git_tag` when available.
 
-Raw detections, curated slicks and their current source matches share the detection’s `updated_at`. A human review or a source match added, rescored or removed today can update an old image. Creation times stay unchanged. Raw `revision` counts tracked writes per ID, including writes that leave visible values unchanged. Check [area versions](#named-areas) separately for boundary changes.
+Raw detections, curated slicks and their current source matches share the detection’s `updated_at`. A human review or a source match added, rescored or removed today can update an old image. Creation times stay unchanged. Check [area versions](#named-areas) separately for boundary changes.
 
-1. Record the UTC start of the initial full download. Older untouched rows have null `updated_at` and revision 0.
+1. Record the UTC start of the initial full download. Older untouched rows have null `updated_at`.
 2. Poll `api.raw_detections/items` with `datetime-column=updated_at`, `datetime=start/end` and `sortby=id`. Start each UTC window before the previous successful end, for example by one hour. A transaction that commits later than this overlap can still be missed. Apply your selection locally so records leaving it remain visible.
 3. Remove excluded IDs (`is_curated=false`) and their matches from a curated cache. For each included ID, update the slick and replace **all** its matches from `api.source_associations/items?slick_id=ID`, including an empty result. Advance the window only after every page succeeds.
 4. Periodically reconcile against a full download. Hard deletes, vocabulary edits and screening changes can escape timestamp filters.
@@ -242,6 +244,8 @@ cerulean_get api.scene_inventory/items scenes.geojson \
   --data-urlencode "datetime=$week" --data-urlencode sortby=id --data-urlencode limit=100
 ```
 
-Each `scene_id` appears once with its latest attempt, ordered by inference start then run ID. Use `processing_status=succeeded` to measure successfully processed footprint coverage. `detection_count` counts retained raw records from that run, including excluded detections. A zero is meaningful only on success. Failed, unknown and absent runs (`failed`, `unknown`, `no_run`) return null. Report them separately. `analysis_status` describes recorded vessel and infrastructure completion times. Both yield `complete`, one yields `partial` and neither yields `unrecorded`. Missing timestamps cannot distinguish pending work from failure.
+Each `scene_id` appears once with its latest attempt, ordered by inference start then run ID. On success, `raw_detection_count` counts all retained detections from that attempt and `curated_slick_count` counts those currently passing the screen. These are whole-scene totals. A zero is a valid count. Both counts are null for a failed, unfinished or absent attempt. A finished attempt has a `processed_at` time even if it failed. Use `filter=raw_detection_count IS NOT NULL` for successfully processed coverage.
+
+Use `datetime-column=updated_at` with `datetime` to revisit scenes by the latest run time or tracked change to its detections. Reviews and matching can change curated totals after processing. Neither count establishes that source matching has finished.
 
 Cerulean records only a subset of acquisitions. A recorded footprint cannot establish usable conditions across the entire scene. Intersect footprints with a documented boundary, union overlaps in an equal-area projection and report the area fraction covered at least once. Include acquisition dates and gaps to both period boundaries. A bbox alone cannot establish named-area membership. Use the [map](computer-use.md) or a documented local boundary. Disclose missing coverage and the [limits of interpretation](methodology.md#coverage-context).

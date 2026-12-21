@@ -56,6 +56,8 @@ the report’s scope.
 | `area_type` | A type such as `EEZ`, `IHO` or `MPA` | The `id` in `api.area_type_catalog` and the code on areas and associations. |
 | `identifiers` | Named provider references, currently `MRGID` or `WDPAID` when available | The area catalog. Use a value in `q` and check the scheme in the result. |
 | `area_id` | One persistent public area within that Cerulean environment | The `id` in `api.area_catalog`, the `area_id` on associations and the slick filter. |
+| `area_ids` | All public area IDs grouped by type | On curated slicks, including matches outside the selected area filter. Filter with `area_id`. |
+| `area_url` | Map view of the current boundary | In the area catalog. The link uses the map’s current AOI key and the previous year of images. |
 | `area_version` | The published set of boundaries and matches for a type | All three area collections. Compare it for equality. When it changes, refresh that type’s catalog and saved matches, even if no slick’s `updated_at` changed. |
 | `slick_id` | One detection | The `id` in `api.curated_slicks` and `slick_id` on associations. |
 | Association `id` | One current pair, formatted as `slick_id:area_id` | The `id` in `api.area_associations`. Keep the version too for a dated report. |

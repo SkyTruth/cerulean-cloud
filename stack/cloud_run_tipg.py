@@ -22,7 +22,6 @@ api_tables = {
     "raw_detections": slick_config,
     "scene_inventory": {"pk": "id", "geomcol": "geometry", "datetimecol": "start_time"},
     "source_associations": slick_config,
-    "source_catalog": {"pk": "id", "geomcol": "geometry"},
     "classification_catalog": {"pk": "id"},
     "source_type_catalog": {"pk": "id"},
     "area_type_catalog": {"pk": "id"},

@@ -2155,7 +2155,7 @@
         <a href="#sources">Follow a vessel or structure</a>
         <a href="#scenes">Open a detection</a>
         <a href="#raw">Find a missing ID</a>
-        <a href="#catalogs">Look up codes and sites</a>
+        <a href="#catalogs">Look up codes and providers</a>
         <p><svg class="icon"><use href="#i-data" /></svg>Investigate and share</p>
         <a href="#detections">Count and filter slicks</a>
         <a href="#recent">Monitor recent activity</a>
@@ -2380,8 +2380,6 @@
                     <td>One possible link to a detection. Several links can refer to the same slick.</td></tr>
                   <tr><td><a href="#raw">Check a missing record</a></td><td><code>api.raw_detections</code></td>
                     <td>One saved detection, including inactive records and false positives.</td></tr>
-                  <tr><td><a href="#example-sites">Locate an offshore structure</a></td><td><code>api.source_catalog</code></td>
-                    <td>One structure with a public match and its location.</td></tr>
                   <tr><td><a href="#example-classes">Explain a review label</a></td><td><code>api.classification_catalog</code></td>
                     <td>One classification code, its meaning and its broader category.</td></tr>
                   <tr><td><a href="#example-types">Identify a source ID or credit its provider</a></td><td><code>api.source_type_catalog</code></td>
@@ -2399,19 +2397,15 @@
             </p>
             <div class="lab" data-examples="observations"></div>
             <p>
-              Check <code>processing_status</code> first. With <code>succeeded</code>, a
-              <code>detection_count</code> of zero means the latest run found no detections to keep
-              anywhere in that image. A blank count means we lack a successful result. Neither answer
-              proves the water was clean. Check the image dates and shapes for gaps.
+              <code>raw_detection_count</code> counts detections from the latest attempt across the whole scene.
+              <code>curated_slick_count</code> counts those that pass today’s screen. A zero means a
+              successful run found none in that category. Both counts are blank if the latest attempt
+              did not succeed or no run was recorded. An empty result cannot establish clean water.
             </p>
             <details>
               <summary>Why might my slick count differ?</summary>
-              <p>If the latest attempt succeeded, the count covers every detection it kept across the
-                whole image. Some fall outside your box or fail the <a href="#screening">checks for
-                inclusion on the map</a>. Compare <code>run_id</code> with the raw record.</p>
-              <p><code>analysis_status</code> tracks a separate step, matching vessels and infrastructure.
-                Two recorded completion times give <code>complete</code>, one gives <code>partial</code>
-                and none gives <code>unrecorded</code>.</p>
+              <p>A scene can extend beyond your search area. Reviews and source matching can also
+                change the curated count after processing. Use <code>updated_at</code> to recheck scenes.</p>
             </details>
             <div class="lesson" data-examples="empty"></div>
           </section>
@@ -2420,7 +2414,7 @@
             <p>
               Which slicks touched a Mediterranean sea area in the first week of May 2025? Start with its name.
               Look at the names in the results and save the <code>id</code>
-              of each area you want to include.
+              of each area you want to include. Open <code>area_url</code> for that area on the map.
             </p>
             <div class="lab" data-examples="places"></div>
             <p>
@@ -2454,8 +2448,8 @@
             <div class="lab" data-examples="vessel"></div>
             <p>
               Read <code>slick_id</code> to find the <a href="#scenes">detection</a>. The row’s own
-              <code>id</code> identifies the match. The shape belongs to the slick. For the structure’s
-              position, use the <a href="#example-sites">infrastructure catalog</a>.
+              <code>id</code> identifies the match. The shape belongs to the slick. Open <code>source_url</code> for the profile. For the structure’s
+              position, use the <a href="https://globalfishingwatch.org/datasets-and-code/">Global Fishing Watch datasets</a>.
             </p>
             <p>
               Pair the ID with <code>VESSEL</code> or <code>INFRA</code> because different providers can
@@ -2489,7 +2483,7 @@
             <h2>Find a missing ID</h2>
             <p>
               A slick in last month’s spreadsheet is missing from today’s map. Look up its ID in
-              <code>api.raw_detections</code> and check <code>exclusion_reason</code>.
+              <code>api.raw_detections</code> and check <code>curation_exclusion_reason</code>.
               Use an ID from the same server as your spreadsheet.
             </p>
             <div class="lab" data-examples="raw"></div>
@@ -2500,36 +2494,32 @@
               <summary>Reasons a record is excluded</summary>
               <p>
                 <code>is_curated</code> tells you whether the record qualifies today.
-                <code>exclusion_reason</code> reports the first check it failed, in this order.
+                <code>curation_exclusion_reason</code> reports the first check it failed, in this order.
               </p>
               <dl class="helpers">
                 <dt><code>inactive</code></dt>
-                <dd>The record was deactivated. Reprocessing may still be under way or may have failed.</dd>
-                <dt><code>not_oil</code></dt>
-                <dd>The latest human class, or the automatic class without a review, falls in the Not Oil family.</dd>
-                <dt><code>nonpositive_score</code></dt>
-                <dd>The maximum eligible score is zero or negative.</dd>
-                <dt><code>low_or_missing_<wbr>confidence</code></dt>
-                <dd>There is no eligible score and geometric confidence is missing or at most 0.8.</dd>
+                <dd>Retired during reprocessing. The latest run may have failed to produce a replacement.</dd>
+                <dt><code>reviewed_not_oil</code></dt><dd>The human review falls in the NOT_OIL family.</dd>
+                <dt><code>land_mask</code> or <code>sea_ice_mask</code></dt>
+                <dd>Without a human classification, the land or sea ice mask excludes the detection.</dd>
+                <dt><code>low_source_score</code></dt><dd>The best eligible score is at or below the current threshold of 0.</dd>
+                <dt><code>missing_geometric_slick_potential</code></dt><dd>No eligible score or geometric potential is available.</dd>
+                <dt><code>low_geometric_slick_potential</code></dt><dd>No eligible score is available and geometric potential is at most 0.8.</dd>
               </dl>
               <p>
                 Records that fail these checks have blank public source summaries. An inactive ID does not imply a
-                replacement. Only follow explicit <code>precursor_ids</code> links. A missing ID in both
+                replacement. A missing ID in both
                 collections cannot be recovered from these views.
               </p>
             </details>
-            <div class="lesson" data-examples="precursors"></div>
             <div class="lesson" data-examples="exclusions"></div>
           </section>
           <section id="catalogs">
-            <h2>Look up codes and sites</h2>
+            <h2>Look up codes and providers</h2>
             <p>
-              Preparing a map for a briefing? Find the coordinates of a platform by its ID.
-              The infrastructure catalog includes sites with public matches. Use the two dictionaries
-              below to read review codes and credit data providers.
+              Use these dictionaries to read review codes and credit data providers.
             </p>
-            <div class="lab" data-examples="sites"></div>
-            <div class="lesson" data-examples="classes"></div>
+            <div class="lab" data-examples="classes"></div>
             <div class="lesson" data-examples="types"></div>
           </section>
           <section id="detections">
@@ -2556,13 +2546,8 @@
             </p>
             <div class="lab" data-examples="recent"></div>
             <p>
-              Report the latest seven days as provisional. Null <code>vessel_analyzed_at</code> or
-              <code>infrastructure_analyzed_at</code> means no completion time is recorded. A missing
-              timestamp cannot tell you whether work is pending.
-            </p>
-            <p>
-              For a recurring export, recheck older intervals periodically. Rescoring can change an
-              association without advancing <code>association_created_at</code>, and a new review can remove a
+              Report the latest seven days as provisional. Recheck older intervals periodically.
+              Rescoring can change a match, and a new review can remove a
               detection from the collection.
             </p>
           </section>
@@ -2577,19 +2562,18 @@
             </p>
             <div class="lab" data-examples="review"></div>
             <p>
-              Use <code>is_event_fragment</code> to spot outlines that may belong to a larger event.
               A reviewer interprets the same radar image. Independent confirmation requires other evidence.
             </p>
             <h3>Which detections pass the checks?</h3>
             <p>
-              A curated detection must be active. Cerulean uses the latest human classification when
-              available and the automatic one otherwise. It excludes the <code>NOT_OIL</code> family,
-              including land and sea ice. A review does not bypass the next check.
+              A curated detection must be active. The latest human classification takes precedence.
+              Reviews in the <code>NOT_OIL</code> family exclude the detection. Without a human
+              classification, only the <code>LAND</code> and <code>SEA_ICE</code> masks exclude it by class.
             </p>
             <p>
-              A positive <code>max_source_score</code> passes. If that score is missing, the shape must
-              score above 0.8 on <code>slick_confidence</code>. A zero or negative source score fails.
-              The maximum can include matches hidden from the public API.
+              <code>max_source_score</code> must exceed the current threshold of 0.
+              Only when no eligible score exists can <code>geometric_slick_potential</code>
+              above 0.8 qualify a detection. A human review does not bypass this check.
             </p>
             <div class="lesson" data-examples="screen"></div>
           </section>
@@ -2626,10 +2610,10 @@
               <div>
                 <strong>Public matches have limits</strong>
                 <p>
-                  A DARK match is a possible vessel without a corresponding Automatic Identification
-                  System (AIS) broadcast. Its score can affect the maximum, but its ID stays hidden. One visible
-                  type can still have competition. Neither a missing MMSI nor an empty
-                  <code>source_ids</code> establishes DARK support, a vessel’s intent or responsibility.
+                  <code>source_type=DARK</code> finds radar detections without a confident AIS match.
+                  They count toward <code>source_count</code> and have a score and rank when available.
+                  They have no vessel identifier or profile and are omitted from <code>source_ids</code>.
+                  A DARK match does not establish intent or responsibility.
                 </p>
               </div>
             </aside>
@@ -2719,7 +2703,7 @@
             <p>
               Use the <a href="#observations">scene inventory</a> for the same box and period.
               Wait for all pages to load, then download GeoJSON. To measure successfully processed coverage, add
-              <code>processing_status: "succeeded"</code> before downloading. Keep your boundary loaded.
+              <code>filter: "raw_detection_count IS NOT NULL"</code> before downloading. Keep your boundary loaded.
               In the coverage example, select a scene GeoJSON file with unique <code>scene_id</code> and UTC
               <code>start_time</code> properties. Set the same period in both editors. This local
               estimate uses only the footprints in your file. Missing scenes can make coverage look lower.
@@ -2786,8 +2770,7 @@
               even if there are now zero matches.
             </p>
             <p>
-              Start with a full copy. Older untouched records have no update time and
-              <code>revision</code> zero. To catch late writes, try starting each refresh an hour
+              Start with a full copy. Older untouched records have no update time. To catch late writes, try starting each refresh an hour
               before the previous one ended. Periodically compare against a fresh copy to catch
               longer delays, permanent deletions and rule changes. For <a href="#areas">named areas</a>,
               check <code>area_version</code> separately for boundary changes.
@@ -2806,8 +2789,7 @@
                 Footprint size alone cannot establish a volume of oil.</dd>
               <dt>Possible sources</dt>
               <dd>A high score prioritizes review. A verified association means a reviewer judged the
-                match likely. Neither establishes responsibility, intent or legality. Public results cannot
-                distinguish DARK-only from mixed DARK support.</dd>
+                match likely. Neither establishes responsibility, intent or legality. Check all matches for DARK alongside other types.</dd>
               <dt>Comparisons</dt>
               <dd>Check imagery dates, gaps, weather and observation opportunities. An empty search cannot
                 establish clean water. Keep the most recent seven days separate as provisional.</dd>
@@ -2929,8 +2911,7 @@
                     <td><code>classification</code></td>
                     <td>Match a human review code and all its subclasses. Codes ignore case.
                       Use commas to include several groups. For just the parent label, use
-                      <code>filter=classification = 'ANTHRO'</code>. On raw detections,
-                      <code>automatic_classification</code> searches automatic labels separately.</td>
+                      <code>filter=classification = 'ANTHRO'</code>. Use <code>slick_classification</code> on source associations.</td>
                   </tr>
                   <tr>
                     <td>Field name</td>
@@ -3263,6 +3244,7 @@
           id: "Stable Cerulean ID. Use it as area_id to find slicks.",
           name: "Public name of the area.",
           area_type: "Code from area_type_catalog, such as EEZ.",
+          area_url: "Open this area on the map with a rolling year of data.",
           identifiers: "Provider IDs as text. A value may identify several areas.",
           area_version: "Published boundary version for this type of area.",
         },
@@ -3271,6 +3253,9 @@
           name: "Meaning of the area type.",
           citation: "Credit for the boundary data.",
           source_url: "Where the provider describes the boundaries.",
+          identifier_names: "Names of the provider identifiers in area_catalog.",
+          match_method: "How slicks are associated with areas.",
+          buffer_m: "Distance added to boundaries for matching, in metres.",
           area_version: "Current version to compare with saved area matches.",
         },
         area_associations: {
@@ -3281,8 +3266,6 @@
           area_name: "Public name of the matched area.",
           area_type: "Code from area_type_catalog.",
           area_version: "Boundary version for this match.",
-          match_type: "An intersection means the slick touches or overlaps the area.",
-          distance_m: "Distance in metres. Zero for an intersection.",
         },
         classification_catalog: {
           id: "Class code used by classification.",
@@ -3294,13 +3277,9 @@
           id: "Code used by source_type and source_ids.",
           name: "Source type label.",
           citation: "Provider or dataset credit.",
-          ext_id_name: "Meaning of source_ext_id for this type.",
-        },
-        source_catalog: {
-          id: "Infrastructure ID from source_ids.INFRA.",
-          source_type: "INFRA for every catalog entry.",
-          source_ext_id: "Structure ID as text.",
-          geometry: "Infrastructure location in WGS84.",
+          source_url: "Provider dataset or project page.",
+          provider: "Organization supplying the data.",
+          ext_id_name: "Name of the external identifier. Null for DARK.",
         },
         curated_slicks: {
           id: "Slick ID. Reprocessing can replace this ID.",
@@ -3308,28 +3287,24 @@
           created_at: "Slick record creation time in UTC.",
           processing_git_tag: "Detection software release, if recorded.",
           sea_ice_date: "Sea ice mask date, if recorded.",
-          vessel_analyzed_at: "Vessel analysis time in UTC, null if no completion recorded.",
-          infrastructure_analyzed_at: "Infrastructure analysis time in UTC, null if no completion recorded.",
           length_m: "Long side of the oriented envelope in metres.",
           perimeter_m: "Slick perimeter in metres.",
           polsby_popper: "Compactness, 4 pi times area divided by squared perimeter.",
           fill_factor: "Fraction of the oriented envelope covered by the slick.",
           aspect_ratio_factor: "Unitless elongation factor, if recorded.",
-          review_confidence: "Confidence of the latest review, if recorded.",
           max_source_score:
-            "Maximum active, non-rejected collated score across all types, including hidden matches. Null if none scored.",
+            "Maximum active, non-rejected collated score across all types. Null if none scored.",
           source_count: "Number of public matches, zero if none.",
           verified_source_count: "Number of reviewer-verified public matches.",
-          source_ids: "Text IDs grouped by source type, empty object if no public matches.",
+          source_ids: "External IDs grouped by type. DARK has no external ID.",
           slick_timestamp: "Image acquisition time in UTC. Used by datetime.",
           geometry: "Slick footprint in WGS84.",
           scene_id: "Sentinel-1 scene identifier, if known.",
           area_m2: "Slick area in square metres.",
-          slick_confidence: "Geometric slick potential from 0 to 1. This score is not a probability. Null if unavailable.",
+          geometric_slick_potential: "Geometric slick potential from 0 to 1. This score is not a probability. Null if unavailable.",
           classification: "Latest human class code, null if unreviewed.",
           classification_name: "Latest human class label, null if unreviewed.",
           reviewed_at: "Latest slick review time in UTC, null if unreviewed.",
-          is_event_fragment: "Reviewer marked this as part of a larger event, null if unspecified.",
           slick_url: "Slick details in Cerulean.",
         },
         source_associations: {
@@ -3337,57 +3312,43 @@
           updated_at: "Shared update time for the slick and its source matches. UTC, null before tracking.",
           slick_id: "ID in curated_slicks.",
           source_type: "Code in source_type_catalog.",
-          source_ext_id: "Text ID within source_type, e.g. MMSI for VESSEL.",
+          source_ext_id: "Text ID within source_type. Null for DARK.",
+          source_url: "Vessel or infrastructure profile, when available.",
           source_rank: "Original rank before filtering, if available.",
           source_score: "Collated score for this pair, null if unscored.",
           source_verified: "True if verified, null if undecided. Rejected matches are excluded.",
           source_reviewed_at: "Source review time in UTC, if recorded.",
-          source_review_confidence: "Source review confidence, if recorded.",
-          association_created_at: "Original match creation time in UTC. Rescoring does not reset it.",
-          source_git_hash: "Source analysis commit, if recorded.",
-          source_git_tag: "Source analysis release, if recorded.",
           slick_timestamp: "Image acquisition time in UTC. Used by datetime.",
           geometry: "Slick footprint in WGS84.",
           scene_id: "Sentinel-1 scene identifier, if known.",
           area_m2: "Slick area in square metres.",
-          slick_confidence: "Geometric slick potential from 0 to 1. This score is not a probability. Null if unavailable.",
-          classification: "Latest human class code, null if unreviewed.",
-          classification_name: "Latest human class label, null if unreviewed.",
-          reviewed_at: "Latest slick review time in UTC, null if unreviewed.",
-          is_event_fragment: "Reviewer marked this as part of a larger event, null if unspecified.",
+          geometric_slick_potential: "Geometric slick potential from 0 to 1. This score is not a probability. Null if unavailable.",
+          slick_classification: "Latest human class code, null if unreviewed.",
+          slick_classification_name: "Latest human class label, null if unreviewed.",
           slick_url: "Slick details in Cerulean.",
         },
       }
       fields.raw_detections = {
         ...fields.curated_slicks,
         active: "False for a deactivated detection. A replacement may not exist.",
-        automatic_classification: "Automatic class including land and sea ice overrides, before human review.",
         is_curated: "Whether this ID currently appears in curated_slicks.",
-        exclusion_reason: "First failed check. Null if curated.",
-        run_id: "Processing attempt that produced this detection.",
-        precursor_ids: "Explicitly recorded prior detection IDs. Null means unknown.",
-        revision: "Write counter for this ID since tracking began. Zero for untouched older rows.",
+        curation_exclusion_reason: "First failed check. Null if curated.",
         source_ids: "Public IDs by type. Null for excluded detections.",
         source_count: "Public match count. Null for excluded detections.",
         verified_source_count: "Verified public match count. Null for excluded detections.",
       }
+      fields.curated_slicks.area_ids = "All public area IDs grouped by area type. Use area_id to filter."
       fields.scene_inventory = {
         id: "Numeric inventory ID.",
         scene_id: "Sentinel-1 scene identifier, shared across processing attempts.",
         start_time: "Acquisition start in UTC. Used by datetime.",
         end_time: "Acquisition end in UTC.",
         geometry: "Scene footprint in WGS84.",
-        absolute_orbit_number: "Absolute orbit number, if recorded.",
         mode: "Radar acquisition mode.",
-        polarization: "Recorded radar polarization.",
-        run_id: "Latest processing attempt by start time, then ID. Null for no run.",
-        processing_status: "succeeded, failed, unknown or no_run.",
         processed_at: "End of the latest finished attempt in UTC, including failures.",
-        processing_git_tag: fields.curated_slicks.processing_git_tag,
-        detection_count: "All retained detections from this attempt. Null unless it succeeded.",
-        analysis_status: "Both vessel and infrastructure times recorded (complete), one (partial) or neither (unrecorded).",
-        vessel_analyzed_at: fields.curated_slicks.vessel_analyzed_at,
-        infrastructure_analyzed_at: fields.curated_slicks.infrastructure_analyzed_at,
+        updated_at: "Latest run time or tracked change to its detections, UTC.",
+        curated_slick_count: "Detections currently curated from this run. Null unless it succeeded.",
+        raw_detection_count: "All retained detections from this attempt. Null unless it succeeded.",
       }
       const collections = new Set(Object.keys(fields).map(name => "api." + name))
       const examples = []
@@ -3675,8 +3636,7 @@ console.log(await readPages(url))${paging}`,
         "empty", "Which images had no detections?",
         "Choose Rows to check when the satellite passed and confirm that processing succeeded.",
         pageCode("api.scene_inventory", `${area},
-  processing_status: "succeeded",
-  detection_count: 0,
+  raw_detection_count: 0,
   limit: 100`),
         "A failed run has a blank count. The zero here comes from a successful run.",
       )
@@ -3712,12 +3672,12 @@ console.log(await readPages(url))${paging}`,
       )
       example(
         "structure", "Check an offshore structure",
-        "Find the source_ext_id in the infrastructure catalog, then enter it here.",
+        "Enter the structure ID from a match or Global Fishing Watch.",
         pageCode(matches, `source_type: "INFRA",
   source_ext_id: "",
   ${week},
   limit: 100`),
-        "The outlines show slicks linked to the structure. Use the catalog for the structure’s position.",
+        "The outlines show slicks linked to the structure. Use Global Fishing Watch for the structure’s position.",
       )
       example(
         "linked", "Map each linked slick once",
@@ -3726,13 +3686,13 @@ console.log(await readPages(url))${paging}`,
   // area_id: "101,102",
   limit: 100`)}
 console.log(await readPages(url))${paging}`,
-        "A slick touching several selected areas appears once. Its source_ids still lists all public candidates.",
+        "A slick touching several selected areas appears once. Its area_ids and source_ids still list all public identifiers.",
       )
       example(
         "raw", "Check a missing detection",
         "",
         pageCode(rawView, `ids: "4111397",
-  properties: "id,is_curated,exclusion_reason,active,classification,automatic_classification,run_id,precursor_ids,revision,updated_at"`),
+  properties: "id,is_curated,curation_exclusion_reason,active,classification,updated_at"`),
         "",
         1,
       )
@@ -3743,7 +3703,7 @@ console.log(await readPages(url))${paging}`,
 const start = new Date(end.getTime() - 3600000)
 ${address(rawView, `"datetime-column": "updated_at",
   datetime: start.toISOString() + "/" + end.toISOString(),
-  properties: "id,slick_timestamp,updated_at,revision,is_curated,classification,source_count",
+  properties: "id,slick_timestamp,updated_at,is_curated,classification,source_count",
   "geom-column": "none",
   limit: 100`)}
 console.log(await readPages(url))${paging}`,
@@ -3752,28 +3712,13 @@ console.log(await readPages(url))${paging}`,
       )
       example(
         "exclusions", "Which active records were excluded?",
-        "Compare exclusion_reason with the classification and scores for each active detection.",
+        "Compare curation_exclusion_reason with the classification and scores for each active detection.",
         pageCode(rawView, `${area},
   active: true,
   is_curated: false,
-  properties: "id,exclusion_reason,classification,max_source_score,slick_confidence",
+  properties: "id,curation_exclusion_reason,classification,max_source_score,geometric_slick_potential",
   limit: 100`),
         "Count these separately from the curated records. A detection can fail several checks, but only the first reason appears.",
-        1,
-      )
-      example(
-        "precursors", "Find earlier versions of a detection",
-        "If you have the new ID, look for a link to the old one.",
-        pageCode(rawView, `ids: "4111397",
-  properties: "id,precursor_ids"`, `const ids = data.features[0]?.properties.precursor_ids
-if (ids?.length) {
-  url.searchParams.set("ids", ids.join(","))
-  url.searchParams.delete("properties")
-  console.log(await readPages(url))
-} else {
-  console.log({message: "No earlier IDs recorded."})
-}${paging}`),
-        "The code follows precursor_ids back one step. A missing link leaves the history unknown.",
         1,
       )
       for (const [key, name, title, intro, note] of [
@@ -3781,11 +3726,6 @@ if (ids?.length) {
           "areaTypes", "area_type_catalog", "Which boundaries can I search?",
           "Check the available area types and their sources. Use the code in id as your area_type filter.",
           "Keep the citation and area_version with your analysis.",
-        ],
-        [
-          "sites", "source_catalog", "Find an offshore structure",
-          "Select a point and use its source_ext_id in the structure search above.",
-          "This catalog includes infrastructure with public matches. A missing point does not rule out a structure.",
         ],
         [
           "classes", "classification_catalog", "Read a review label",
@@ -3798,8 +3738,8 @@ if (ids?.length) {
           "Use the public type and identifier together. Keep the provider’s credit with the data.",
         ],
       ]) example(key, title, intro,
-        pageCode("api." + name, key === "sites" ? 'bbox: "11,32,20,42",\n  limit: 100' : 'sortby: "id",\n  limit: 100'),
-        note, key === "sites" ? 0 : 1)
+        pageCode("api." + name, 'sortby: "id",\n  limit: 100'),
+        note, 1)
       example(
         "one", "Open a single detection",
         "Enter an ID from your first search and press Send.",
@@ -3860,7 +3800,7 @@ console.log({all: data.numberMatched, above_km2: km2,
   filter: "max_source_score > 0",
   sortby: "-max_source_score,id",
   limit: 100`),
-        "The strongest candidate can be hidden from public results. Scores are relative, not percentages.",
+        "Compare scores across candidates. A score is not a percentage.",
         1,
       )
       const rolling = `const end = new Date()
@@ -3878,8 +3818,7 @@ const data = await readPages(url)
 console.log(data.features.map(({id, properties: p}) => ({
   id, utc: p.slick_timestamp,
   basis: p.max_source_score == null ? "shape" : "match",
-  vessel_run: p.vessel_analyzed_at,
-  structure_run: p.infrastructure_analyzed_at
+  updated_at: p.updated_at
 })))${paging}`,
         "Check the basis column to see whether the shape alone qualified a detection.",
         1,
@@ -3889,7 +3828,7 @@ console.log(data.features.map(({id, properties: p}) => ({
         "Enter anthro to see anthropogenic reviews, or vessel to narrow the search to vessel subclasses.",
         pageCode(slicks, `${area},
   classification: "ANTHRO,NATURAL",
-  properties: "id,classification,classification_name,reviewed_at,is_event_fragment",
+  properties: "id,classification,classification_name,reviewed_at",
   limit: 100`),
         "This starts with reviews that indicate apparent oil. A blank classification means no human label is available.",
         1,
@@ -3898,7 +3837,7 @@ console.log(data.features.map(({id, properties: p}) => ({
         "screen", "Inspect the screening results",
         "Compare the server’s decision with the scores. Check what happens when the best score is zero or missing.",
         pageCode(rawView, `${area},
-  properties: "id,is_curated,exclusion_reason,active,classification,max_source_score,slick_confidence",
+  properties: "id,is_curated,curation_exclusion_reason,active,classification,max_source_score,geometric_slick_potential",
   limit: 100`),
         "The server reports the first failed check. A blank exclusion reason means the detection passed.",
         1,
@@ -3946,7 +3885,7 @@ console.log(leads.map(({id, properties: p, types}) => {
       types.length > 1 ? "Uncertain" : types[0] || "Unknown",
     basis: human ? "human review" : "public candidates only"}
 }))${paging}`,
-        "Use these labels to plan follow-up. A single public type can still have competing matches that are hidden.",
+        "Use these labels to plan follow-up. Multiple candidates can share a type.",
         1,
       )
       example(
@@ -4065,11 +4004,10 @@ console.log(data)${paging}`,
         <li>Use <code>api.scene_inventory</code> for recorded scenes and <a href="#areas">public areas</a>
           for recorded intersections. Boundary editions can differ.</li>
         <li>The curated screen replaces the notebook’s machine-confidence and zero-inclusive score thresholds.
-          Public matches omit rejected pairs and DARK identifiers. Exact historical populations and DARK-only
-          versus mixed counts cannot be reconstructed.</li>
+          Public matches omit rejected pairs. DARK matches have no external identifier.</li>
         <li>Use <code>source_type</code> with <code>source_ext_id</code> for source queries and
-          <code>slick_url</code> for imagery. There is no direct <code>source_url</code> field in v2.</li>
-        <li>Follow recorded <code>precursor_ids</code> in raw detections. V2 omits the older recursive
+          <code>slick_url</code> for imagery. Use <code>source_url</code> for a vessel or structure profile.</li>
+        <li>V2 omits the older recursive
           history function, model and layer collections, centerlines, centroids and linearity.</li>
       </ul>
       <button id="enable">Open v1 examples</button>
@@ -4487,12 +4425,12 @@ console.log(data)`,
         area_type: ["filters", "Area type", "Use a code from api.area_type_catalog."],
         area_id: ["filters", "Area IDs", "Use Cerulean IDs from api.area_catalog."],
         classification: ["filters", "Review classes", "Include each code and all its subclasses. Separate codes with commas."],
-        automatic_classification: ["filters", "Automatic classes", "Match automatic codes and subclasses before human review."],
         source_type: ["filters", "Source type", "Choose a type of source, such as a vessel or platform."],
+        slick_classification: ["filters", "Slick review classes", "Match human slick review codes and subclasses."],
+        curated_slick_count: ["filters", "Curated slicks", "Current curated count in this scene."],
         source_ext_id: ["filters", "Source ID", "The provider’s identifier, including any leading zeros."],
         filter: ["filters", "Condition", "Keep records that meet a condition, such as a minimum slick area."],
-        processing_status: ["filters", "Processing", "Filter by the outcome of the most recent processing attempt."],
-        detection_count: ["filters", "Detections", "Filter by the number of retained detections in the whole scene."],
+        raw_detection_count: ["filters", "Detections", "Filter by the number of retained detections in the whole scene."],
         active: ["filters", "Active status", "True keeps only active detections."],
         is_curated: ["filters", "Map checks", "False finds records excluded from the curated collection."],
         "bbox-only": ["results", "Shape detail", "True returns a rectangle around each match. False keeps the full shape."],
@@ -4639,7 +4577,7 @@ console.log(data)`,
           byArea: ["Area IDs", "text", /^(\s*area_id:\s*")([\d,]*)(?=")/m],
           review: ["Class codes", "text", /^(\s*classification:\s*")([\w, ]*)(?=")/m],
           memberships: ["Detection ID", "text", /^(\s*slick_id:\s*")(\d+)(?=")/m],
-          raw: detection, precursors: detection, one: detection, scene: detection,
+          raw: detection, one: detection, scene: detection,
           vessel: ["Vessel MMSI", "text", source],
           linked: ["Vessel MMSI", "text", source],
           structure: ["Structure ID", "text", source],
@@ -4672,10 +4610,6 @@ console.log(data)`,
           items.forEach((e) => select.append(new Option(e.title, e.key)))
           select.onchange = () => show(select.value)
           $("choices").append(select)
-        }
-        function attributed(url) {
-          for (const [k, v] of Object.entries(run.attribution)) url.searchParams.set(k, v)
-          return url.href
         }
         function showUrl(entry) {
           const url = new URL(entry.url)
@@ -4728,7 +4662,6 @@ console.log(data)`,
           const entry = {url: url.href, method: post ? "POST" : "GET", body: options?.body, utc: new Date().toISOString(), status: "Sending"}
           run.requests.push(entry)
           if (run.requests.length === 1) {
-            run.attribution = {utm_medium: params.get("utm_medium"), utm_source: params.get("utm_source")}
             showUrl(entry)
           } else $("summary").textContent = "First of " + run.requests.length + " " + entry.method + " requests"
           $("status").textContent = run.environment.toUpperCase() + " · request " + run.requests.length
@@ -4837,7 +4770,6 @@ console.log(data)`,
             mode: active.local ? "Local" : "Live",
             code: $("code").value,
             requests: [],
-            attribution: {},
           }
           if (usesFiles) {
             const missing = active.local && (!uploads.boundary || !uploads.inventory)
@@ -4872,12 +4804,14 @@ ${run.code}
           display(1)
           document.body.append(frame)
         }
-        function evidence(p) {
-          if (run.environment !== "production" || !p.slick_url) return ""
+        function evidence(p, key = "slick_url") {
+          if (run.environment !== "production" || !p[key]) return ""
           try {
-            const url = new URL(p.slick_url)
-            if (url.origin === "https://cerulean.skytruth.org" && !url.username && !url.password)
-              return `<a target="_blank" rel="noopener noreferrer" href="${escapeHtml(attributed(url))}">Inspect imagery ↗</a>`
+            const url = new URL(p[key])
+            if (url.origin === "https://cerulean.skytruth.org" && !url.username && !url.password) {
+              const label = {slick_url: "Inspect imagery", source_url: "Open source", area_url: "Open area"}[key]
+              return `<a target="_blank" rel="noopener noreferrer" href="${escapeHtml(url.href)}">${label} ↗</a>`
+            }
           } catch {}
           return ""
         }
@@ -4944,7 +4878,7 @@ ${run.code}
             const area = p.area_m2 ?? p.area
             const info = [
               area != null ? (area / 1e6).toFixed(2) + " km²" : null,
-              p.exclusion_reason ?? p.processing_status ?? p.classification_name ?? p.hitl_cls_name ?? (p.source_type || "Unreviewed"),
+              p.curation_exclusion_reason ?? p.slick_classification_name ?? p.classification_name ?? p.hitl_cls_name ?? (p.source_type || "Unreviewed"),
             ].filter(Boolean)
             $("locate").textContent =
               "⌕ " + (p.slick_timestamp ? "#" : "") + (p.slick_id ?? f.id ?? selected + 1)
@@ -5047,7 +4981,16 @@ ${run.code}
             }
           }
           const keys = [...new Set(list.flatMap(Object.keys))]
-          const cell = (r, k) => "<td>" + ((k === "slick_url" && evidence(r)) || escapeHtml(fmt(r[k]))) + "</td>"
+          const cell = (r, k) => {
+            const link = ["slick_url", "source_url", "area_url"].includes(k) && evidence(r, k)
+            const value = r[k]
+            const metres = ["area_m2", "length_m", "perimeter_m"].includes(k)
+            const digits = metres ? 4 : 3
+            const shown = typeof value === "number" && (metres || !Number.isInteger(value))
+              ? value.toLocaleString("en-US", { useGrouping: false, minimumSignificantDigits: digits, maximumSignificantDigits: digits })
+              : fmt(value)
+            return "<td>" + (link || escapeHtml(shown)) + "</td>"
+          }
           if (list.length === 1) {
             const [record] = list
             panel.innerHTML = '<table class="record"><tbody>' + keys.map(k =>
@@ -5286,7 +5229,6 @@ ${run.code}
         raw_detections: "raw",
         scene_inventory: "observations",
         source_associations: "matches",
-        source_catalog: "sites",
         classification_catalog: "classes",
         source_type_catalog: "types",
       }

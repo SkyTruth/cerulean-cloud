@@ -103,7 +103,7 @@ async function check(browser) {
       await lab.getByLabel("Vessel MMSI").fill("000000013")
     }
     if (key === "scene") replies.push(collection([slicks[0]]))
-    if (key === "raw" || key === "screen") replies.push(one({ is_curated: false, exclusion_reason: "inactive" }))
+    if (key === "raw" || key === "screen") replies.push(one({ is_curated: false, curation_exclusion_reason: "inactive" }))
     if (key === "count" || key === "size") replies.push(collection([slicks[0]], 17))
     if (key === "size") replies.push(collection([slicks[0]], 4))
     if (key === "observations" || key === "polygon") replies.push({ ...nextPage }, collection([slicks[1]]))
@@ -143,7 +143,7 @@ async function check(browser) {
     if (key === "structure") assert.equal(first.searchParams.get("source_ext_id"), "site-9")
     if (key === "screen") {
       assert.equal(first.pathname, "/collections/api.raw_detections/items")
-      assert.match(first.searchParams.get("properties"), /is_curated,exclusion_reason/)
+      assert.match(first.searchParams.get("properties"), /is_curated,curation_exclusion_reason/)
     }
     assert.equal(await lab.getAttribute("data-active"), key)
     await ui(lab, "views").selectOption("JSON")
@@ -155,7 +155,7 @@ async function check(browser) {
       assert.equal(await ui(lab, "paint").locator("[data-key=filter]").getAttribute("data-group"), "filters")
     }
     if (key === "count") assert.deepEqual(output, { total: 17, received: 1 })
-    if (key === "screen") assert.equal(output.features[0].properties.exclusion_reason, "inactive")
+    if (key === "screen") assert.equal(output.features[0].properties.curation_exclusion_reason, "inactive")
     if (["export", "observations", "polygon", "search"].includes(key)) {
       assert.deepEqual(output.features.map(f => f.id), [42, 43])
       const next = requests[start + 1].searchParams
@@ -217,7 +217,7 @@ async function check(browser) {
   assert.deepEqual(await page.locator("#requestGroups dt").allTextContents(), groups)
   assert.deepEqual(await quick.locator(".request-url .group-name").allTextContents(), groups)
   assert.deepEqual(await page.locator("#parameters [scope=rowgroup]").allTextContents(), groups.slice(1))
-  assert.equal(await page.locator("#collections code[data-group=collection]").count(), 10)
+  assert.equal(await page.locator("#collections code[data-group=collection]").count(), 9)
   assert.equal(await paint.locator('[data-key="path"]').getAttribute("data-group"), "collection")
   for (const [param, group] of Object.entries(labels)) {
     assert.equal(await paint.locator(`[data-key="${param}"]`).getAttribute("data-group"), group, param)
@@ -391,14 +391,10 @@ async function check(browser) {
   assert.equal(await quick.locator(".shape").count(), 0)
   // Cerulean only substitutes centers for sparse results. Point sources remain points.
   await editor.fill(first.replace("console.log(data)", `
-url.pathname = "/collections/api.source_catalog/items"
-url.searchParams.delete("bbox")
-url.searchParams.delete("datetime")
-const sites = await (await fetch(url)).json()
 data.features = Array.from({length: 100}, (_, id) => ({...data.features[0], id}))
-data.features.push(sites.features[0])
+data.features.push({...data.features[0], geometry: {type: "Point", coordinates: [12,36]}})
 console.log(data)`))
-  replies.push(collection(slicks), collection([{...slicks[0], geometry: {type: "Point", coordinates: [12, 36]}}]))
+  replies.push(collection(slicks))
   await ui(quick, "send").click()
   await waitForRun(quick)
   for (let i = 0; i < 5; ++i) await map.press("-")
@@ -450,7 +446,7 @@ console.log(data)`))
   assert.equal(await page.locator("#retired").count(), 0)
   // The guide explains every follow-up before the reader opens its editor.
   const seen = new Set()
-  assert.equal(await page.locator("article .lesson").count(), 21)
+  assert.equal(await page.locator("article .lesson").count(), 19)
   assert.equal(await page.locator("article .lesson textarea").count(), 0)
   assert.equal(await page.locator("article .lab .choices button, .request-key").count(), 0)
   assert.equal(await page.locator('#contents a[href="#refresh"]').count(), 1)
@@ -467,10 +463,10 @@ console.log(data)`))
     await inspect(lab, key)
     seen.add(key)
   }
-  assert.equal(seen.size, 35)
+  assert.equal(seen.size, 33)
   await ui(example("raw"), "views").selectOption("Rows")
-  assert.deepEqual(await example("raw").locator(".record tr", {hasText: "exclusion_reason"})
-    .locator("th, td").allTextContents(), ["exclusion_reason", "inactive"])
+  assert.deepEqual(await example("raw").locator(".record tr", {hasText: "curation_exclusion_reason"})
+    .locator("th, td").allTextContents(), ["curation_exclusion_reason", "inactive"])
   assert(await ui(example("raw"), "parts").isHidden())
   await ui(example("raw"), "summary").click()
   assert(await ui(example("raw"), "parts").isVisible())
@@ -637,7 +633,7 @@ console.log(data)`))
   await expectLive(page.locator('#scenes .lab[data-active="batch"]'))
   assert.equal(requests.length, 0)
   await checkTarget('#scenes .lesson[data-examples="batch"]')
-  assert.equal(await page.locator("article .lab").count(), 35)
+  assert.equal(await page.locator("article .lab").count(), 33)
   assert.equal(await page.locator("article .lesson textarea").count(), 1)
   assert(await example("one").isVisible())
   if (await page.locator("#enable").count()) {
@@ -787,6 +783,19 @@ console.log(data)`))
   await expectLive(quick, "PRODUCTION")
   assert.equal(await page.inputValue("#environment"), "production")
   assert.equal(requests.length, 2)
+  const exact = {
+    id: 3000001, area_m2: 1665666.163758397, length_m: 8568.73801418, fill_factor: 0.11113207635783515,
+    slick_url: "https://cerulean.skytruth.org/slicks/3000001",
+  }
+  replies.push(one(exact))
+  await ui(quick, "send").click()
+  await waitForRun(quick)
+  await ui(quick, "views").selectOption("Rows")
+  assert.deepEqual(await quick.locator(".record td").allTextContents(),
+    ["3000001", "1666000", "8569", "0.111", "Inspect imagery ↗"])
+  assert.equal(await quick.locator(".record a").getAttribute("href"), exact.slick_url)
+  await ui(quick, "views").selectOption("JSON")
+  assert.deepEqual(JSON.parse(await ui(quick, "viewport").innerText()).features[0].properties, exact)
   await page.route(productionOrigin + "/**", route => route.abort("internetdisconnected"))
   await ui(quick, "send").click()
   await waitForRun(quick, "error")

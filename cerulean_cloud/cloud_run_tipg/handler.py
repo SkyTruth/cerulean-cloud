@@ -16,6 +16,7 @@ import re
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
+from decimal import Decimal
 from itertools import chain, pairwise
 from pathlib import Path
 from typing import Any, List, Literal, Optional
@@ -23,7 +24,7 @@ from typing import Any, List, Literal, Optional
 import asyncpg
 import jinja2
 import pydantic_settings
-from buildpg import Func, SqlBlock, V, clauses
+from buildpg import Func, RawDangerous, SqlBlock, V, clauses
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from geojson_pydantic import MultiPolygon, Polygon
@@ -139,8 +140,20 @@ templates_location: List[Any] = [
     jinja2.PackageLoader("tipg", "templates"),  # default template directory
 ]
 
+
+def _display_value(value, key):
+    """Round measurements only in HTML, keeping identifiers and counts exact."""
+    if value is None:
+        return "—"
+    if not isinstance(value, (float, Decimal)):
+        return value
+    digits = 4 if key in {"area_m2", "perimeter_m", "length_m"} else 3
+    return format(Decimal(format(float(value), f"#.{digits}g")), "f")
+
+
 templates = Jinja2Templates(directory="cerulean_cloud/cloud_run_tipg/templates/")
 templates.env.loader = jinja2.ChoiceLoader(templates_location)
+templates.env.filters["display_value"] = _display_value
 app.state.guide_templates = templates
 
 _curated_request = ContextVar("curated_request", default=False)
@@ -298,7 +311,37 @@ class _PagedCollection(PgCollection):
 
     def _datetime_filter_to_sql(self, interval, dt_name):
         try:
-            return super()._datetime_filter_to_sql(interval, dt_name)
+            time_filter = super()._datetime_filter_to_sql
+            exact = time_filter(interval, dt_name)
+            if (
+                self.id != "api.scene_inventory"
+                or dt_name != "updated_at"
+                or interval[0] in ("", "..")
+            ):
+                return exact
+            # A refresh can touch old imagery. Find candidate scenes using the
+            # run and detection clocks before computing each scene's counts.
+            # Keep the exact test on the latest attempt to discard stale hits.
+            candidates = clauses.Clauses(
+                clauses.Select(["sentinel1_grd"]),
+                clauses.From("public.orchestrator_run"),
+                clauses.Where(
+                    time_filter(interval, "inference_start_time")
+                    | time_filter(interval, "inference_end_time")
+                ),
+                RawDangerous("UNION ALL"),
+                clauses.Select(["sentinel1_grd"]),
+                clauses.From("api_private.detection_version"),
+                clauses.Join(
+                    "public.slick", V("slick.id") == V("detection_version.slick_id")
+                ),
+                clauses.Join(
+                    "public.orchestrator_run",
+                    V("orchestrator_run.id") == V("slick.orchestrator_run"),
+                ),
+                clauses.Where(time_filter(interval, "updated_at")),
+            )
+            return exact & (V("id") == Func("ANY", Func("ARRAY", candidates)))
         except InvalidDatetime as exc:
             raise HTTPException(
                 422, "Specify at least one date and put the start before the end."
@@ -349,7 +392,7 @@ class _PagedCollection(PgCollection):
         params = request.query_params
         groups = {
             key: {code.strip().upper() for code in params[key].split(",")}
-            for key in ("classification", "automatic_classification")
+            for key in ("classification", "slick_classification")
             if key in params
         }
         if not groups:
@@ -380,7 +423,9 @@ class _PagedCollection(PgCollection):
         for key in params:
             if key == "tag" or key.startswith("utm_"):
                 continue
-            if key == "mmsi_or_structure_id":
+            if key == "area_ids":
+                raise HTTPException(422, "Use area_id to filter by one or more areas.")
+            if key in ("mmsi_or_structure_id", "source_ids"):
                 raise HTTPException(
                     422,
                     "Use source_type with source_ext_id on api.curated_slicks or api.source_associations.",
@@ -420,6 +465,13 @@ class _PagedCollection(PgCollection):
             )
         if "datetime" in params and not self.datetime_columns:
             raise HTTPException(422, f"{self.id} has no datetime column.")
+        if params.get("source_type") == "DARK" and (
+            curated or "source_ext_id" in params
+        ):
+            raise HTTPException(
+                422,
+                "DARK matches have no vessel identifier. Use source_type=DARK on api.source_associations.",
+            )
         if curated and params.keys() & _SOURCE_FILTERS:
             if not _SOURCE_FILTERS.issubset(params):
                 raise HTTPException(422, "Use source_type and source_ext_id together.")

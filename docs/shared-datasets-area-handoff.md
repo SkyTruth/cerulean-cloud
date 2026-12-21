@@ -6,8 +6,8 @@ area ID, report and map link still work after cutover. Keep the UAT hold in
 place. Use local fixtures and disposable databases. Do not deploy or run a
 production backfill.
 
-Read `docs/public_aoi_associations.md` on your branch and the v2 area migration
-`d924ccf6b031`. Reconcile with the actual deployed Alembic head.
+Read `docs/public_aoi_associations.md` on your branch and the v2 area migrations
+`d924ccf6b031` and `3a8e9d6f204b`. Reconcile with the actual deployed Alembic head.
 Never edit a stamped revision. No new public endpoint, shared-datasets
 artifact or dataset-specific API column is needed.
 
@@ -19,7 +19,10 @@ artifact or dataset-specific API column is needed.
 * Keep `q` trimmed. Digits alone match exact provider values as text, preserving
   leading zeros. Other text matches literal case-insensitive substrings of
   current names and EEZ sovereigns, plus exact provider values. Allow one
-  optional `area_type`. Keep provider scheme names accurate across releases.
+  optional `area_type`. Update `identifier_names` with the provider schemes
+  present in the release. Keep `match_method` and `buffer_m` on the type.
+* Keep `area_url` usable in the map and `area_ids` on each curated slick
+  consistent with all its published associations, even on filtered pages.
 * Keep `api.curated_slicks/items?area_id=A,B` a union with each slick counted
   once. When `source_type` and `source_ext_id` are supplied, require a public
   match to that source as well. Preserve paging, dates, spatial filters and

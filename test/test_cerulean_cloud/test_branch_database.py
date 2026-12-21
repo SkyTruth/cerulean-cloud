@@ -18,7 +18,7 @@ from scripts.branch_db import cutover, deploy, restore, snapshot
 from stack.branch_database import LIVE, NEXT
 
 BASE = "9c73b5c1d2e4"  # Last revision before mandatory column labels.
-V2 = "f71ac44ea21c"
+V2 = "3a8e9d6f204b"
 BRANCH = "ceru_test_123_1"
 TILER = "https://test123.execute-api.eu-central-1.amazonaws.com"
 STAGING_TILER = "https://stage123.execute-api.eu-central-1.amazonaws.com"
@@ -371,7 +371,7 @@ def test_disposable_schema_permissions(
         assert not db.execute("SELECT 1 FROM api_private.detection_version").fetchone()
         db.execute("UPDATE public.slick SET active=true WHERE id=1")
         assert db.execute(
-            "SELECT revision FROM api.raw_detections WHERE id=1"
+            "SELECT revision FROM api_private.detection_version WHERE slick_id=1"
         ).fetchone() == (1,)
         assert not db.execute(
             "SELECT has_database_privilege(current_database(), 'CREATE')"

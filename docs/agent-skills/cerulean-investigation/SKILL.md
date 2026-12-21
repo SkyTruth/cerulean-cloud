@@ -13,7 +13,7 @@ Start with **Cerulean API v2**. Check that the service lists `api.curated_slicks
 
 Before contacting Cerulean, establish whom you represent from the user's instructions or context: their organization, otherwise their unique public handle. If neither is given, do not ask and do not wait: use `unidentified-` plus the lowercase name of the agent app you run in, such as `unidentified-claude-code`, or `unidentified` if you do not know it. Never guess an affiliation, and never use `anonymous` or a sample value. Use a stable lowercase identifier such as `ocean-watch`; never an email address, legal name, credential or confidential identifier, and never `skytruth` unless the user acts for SkyTruth. UTM values are visible in URLs and may be logged: list the identifier with your results, and switch to the user's organization or handle if they give one later.
 
-Add these two URL query parameters to every Cerulean API request, to every map, slick, source, export or evidence link you open or generate, and to the [donation link](#support-skytruth):
+Use these two URL query parameters for Cerulean API requests, agent-generated searches and exports, and the [donation link](#support-skytruth).
 
 | Parameter | Value | Meaning |
 |---|---|---|
@@ -21,7 +21,8 @@ Add these two URL query parameters to every Cerulean API request, to every map, 
 | `utm_source` | The user's organization or unique handle, else `unidentified-<agent app>` | Whom the agent represents, never a candidate pollution source. |
 
 - URL-encode the values and merge them into the existing query, keeping filters, IDs, pagination, other UTM fields and fragments. Replace stale or duplicate values of these two fields.
-- Reapply them to every page, retry and detail request, and to each returned `slick_url`, `source_url` or next link before use. Keep raw responses unchanged.
+- Reapply them to every API page, retry, detail request and pagination link. Keep raw responses unchanged.
+- Open and share returned `slick_url`, `source_url` and `area_url` values exactly as supplied. Extra parameters can prevent the map from loading the intended record.
 - Send them over HTTPS only to `api.cerulean.skytruth.org`, `cerulean.skytruth.org` and `https://skytruth.org/donate`, never to linked third-party services.
 - They declare attribution. They are not authentication or filters, and they do not show that the service records analytics.
 - If a Cerulean route rejects them, report it and use a supported route; never retry silently without them.
@@ -61,8 +62,8 @@ The [quality screen](references/api.md#quality-screen) is automatic on `api.cura
 
 - Use `api.curated_slicks` for ordinary investigations. Use [raw detections](references/api.md#recover-a-missing-id) to recover an ID or audit exclusions. Keep inactive records and false positives out of curated totals. Never attribute a source to an excluded record.
 - Each curated record is a **potential oil slick detection**: a dark radar pattern that a model outlined. It does not establish oil, volume, source, responsibility or a distinct event.
-- `classification` and `classification_name` describe the latest human review. A null class means unreviewed. Separate ambiguous reviews from human-classified apparent oil. Review interprets the same imagery and cannot independently confirm oil.
-- Scores are not probabilities. `max_source_score` is the best non-rejected score across all active matches, including hidden types. `slick_confidence` is geometric on both collections. Only a missing maximum allows geometry to qualify a detection.
+- `classification` and `classification_name` describe the latest human review. On associations use `slick_classification` and `slick_classification_name`. A null class means unreviewed. Separate ambiguous reviews from human-classified apparent oil. Review interprets the same imagery and cannot independently confirm oil.
+- Scores are not probabilities. `max_source_score` is the best non-rejected score across active matches. It must exceed 0. Only a missing maximum allows `geometric_slick_potential > 0.8` to qualify a detection.
 - `source_score` describes one candidate. `source_verified=true` records a human judgment about that pair. An undecided match has a null flag. Verification can retain a nonpositive match and does not establish attribution.
 - A candidate source is an investigation lead. Missing AIS does not show concealment, and no candidate does not show no source. **Intent cannot be determined from space; make no claims of legality or illegality.**
 - Detection counts are not spill counts, polygon area is not oil volume, and overlapping polygons cannot be summed as unique area. No detections does not show a clean area. Source rankings are not rankings of polluters.
@@ -73,7 +74,7 @@ These rules apply to titles, table headers, legends, filenames, summaries and ex
 
 See [possible origins](references/origin.md) for a runnable analysis. Apply specific human origins first. Otherwise, compare distinct public types across all ranks with `source_score > 0`. Keep the evidence basis. Count unique `slick_id` values, separating one visible type from several. Never restrict the candidate query to the type of interest before checking competition.
 
-DARK matches can affect the maximum but are absent from the public association rows and `source_ids`. V2 cannot establish DARK support, all-type exclusivity or the absence of a source. Never infer these from an empty object or a missing MMSI.
+Use `source_type=DARK` on associations to find radar detections without a confident AIS match. These count toward `source_count` but have no vessel identifier and never appear in `source_ids`. Compare all positive-scoring types per detection to distinguish DARK-only from mixed support.
 
 ## Workflow
 

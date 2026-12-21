@@ -19,10 +19,10 @@ A candidate estimate cannot turn ambiguous imagery into human-classified apparen
 
 1. Retrieve the whole screened population for the area and acquisition interval. Save detection `id` and `source_count`. Retrieve its `api.source_associations` by `slick_id` in batches, without restricting type or rank. Reconcile each collection’s unique `id` values to its own `numberMatched` and match the public counts for each slick.
 2. Preserve all returned pairs, including those with `source_verified=true` but no positive score. Build the positive set from each pair’s own `source_score > 0`. Use distinct types across all ranks. Several MMSIs still represent one visible type.
-3. When there is no specific human override, label one positive visible type with its name, several `Uncertain`, and none `Unknown`. Only independent evidence that analysis is pending justifies `Pending` or `Infrastructure (Pending)` for infrastructure-only support awaiting vessel analysis. A null analysis timestamp cannot establish that state.
+3. When there is no specific human override, label one positive visible type with its name, several `Uncertain`, and none `Unknown`. Only independent evidence that analysis is pending justifies `Pending` or `Infrastructure (Pending)` for infrastructure-only support awaiting vessel analysis.
 4. Report unique detections, split human and candidate bases, and keep one visible type separate from several visible types. For example, report “eight detections with positive public vessel matches, three of which also had infrastructure matches.” Do not sum overlapping type groups.
 
-**DARK is hidden in v2.** A maximum can include hidden matches. Neither `source_ids`, a missing MMSI, a human Vessel review nor a discrepancy between the maximum and visible scores establishes DARK support. V2 cannot answer DARK-only versus mixed-type questions. State that limitation instead of returning zero. Even a single public type may have hidden competition.
+**DARK matches are anonymous.** Use `source_type=DARK` on associations to find radar detections without a confident AIS match. For each slick, compare all positive-scoring types to separate DARK-only from mixed support. Count unique slicks. A null external ID cannot link a vessel across detections or establish concealment.
 
 ## Runnable example
 
@@ -53,6 +53,7 @@ for pair in matches:
 
 labels = {"VESSEL": "Vessel", "INFRA": "Infrastructure", "NATURAL": "Natural"}
 human = {**labels, **dict.fromkeys(["OLD_VESSEL", "REC_VESSEL", "COIN_VESSEL"], "Vessel")}
+labels["DARK"] = "Dark"
 estimates = []
 for slick in slicks:
     pairs = by_slick[slick["id"]]

@@ -1,0 +1,10 @@
+{% macro property_value(key, value) -%}
+  {%- if not request.path_params.get('collectionId', '').startswith('api.') -%}
+    {{ value }}
+  {%- elif key in ('slick_url', 'area_url', 'source_url') and value is string and value.startswith('https://')
+           and (request.url.hostname == 'api.cerulean.skytruth.org' or not value.startswith('https://cerulean.skytruth.org/')) -%}
+    <a href="{{ value }}" target="_blank" rel="noopener noreferrer">{{ value }}</a>
+  {%- else -%}
+    {{ value|display_value(key) }}
+  {%- endif -%}
+{%- endmacro %}

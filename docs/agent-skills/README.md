@@ -75,7 +75,7 @@ Use `--depth 100` for a small TEST sample or if locating row 10,000 times out.
 An unavailable sample is reported separately from a measured page.
 
 The checker defaults to production for existing callers. TEST selects a linked
-detection from the first 100 public matches on that service so a sanitized
+detection with a source ID from the first 100 public matches on that service so a sanitized
 sample can use its own dates and IDs. STAGING and production
 use the fixed regional check. An empty sample or missing collection fails
 the check. There is no fallback to another environment.

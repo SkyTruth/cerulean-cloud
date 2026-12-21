@@ -33,7 +33,7 @@ V2_SEARCH_PARAMS = {
     "area_type": "Use one area type code on api.area_catalog or api.area_associations.",
     "area_id": "Use a current area ID on api.area_associations or a comma-separated list on api.curated_slicks.",
     "classification": "Match human review codes and their subclasses, or list them on api.classification_catalog. Codes are case-insensitive and comma-separated. Use CQL2 equality for an exact code.",
-    "automatic_classification": "Match automatic codes and their subclasses on api.raw_detections. Accepts the same syntax as classification.",
+    "slick_classification": "Match human slick reviews and their subclasses on api.source_associations. Accepts the same syntax as classification.",
     "count": "Use none (default) or exact to request the total number of matches.",
     "cursor": "Follow the HTTP next link for ascending numeric IDs. Omit count=exact.",
 }
@@ -271,6 +271,7 @@ class AgentDiscoveryMiddleware:
                     "api.raw_detections",
                     "api.curated_slicks",
                     "api.source_associations",
+                    "api.scene_inventory",
                 ) and (
                     request.query_params.get("datetime-column") == "updated_at"
                     or "ids" in request.query_params

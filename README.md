@@ -434,7 +434,7 @@ If you want to look at common operations with `alembic` make sure to check out t
 - [Adding columns to existing tables](alembic/versions/0a4536575154_add_simplified_eez_geom.py [OUTDATED])
 - And much more!
 
-**API v2 ships before shared-datasets.** The migrations through `f71ac44ea21c`
+**API v2 ships before shared-datasets.** The migrations through `3a8e9d6f204b`
 use the existing schema. A later shared-datasets migration must preserve the public
 `sea_ice_date` field and update both `api.raw_detections` and the revision trigger
 on `orchestrator_run` before dropping the original column. Test that upgrade from a

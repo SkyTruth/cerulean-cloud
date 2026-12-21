@@ -1,6 +1,8 @@
 # Cerulean map with computer use
 
-For agentic use, add the two [attribution parameters](../SKILL.md#identify-agentic-use-and-the-user) to the entry URL (`https://cerulean.skytruth.org/?utm_medium=agentic&utm_source=<identifier>`), example searches, slick and source links, and share or export links, without changing filters or fragments. After navigation or filter changes, check the current URL and restore them if dropped. The map's background API and tile requests do not carry them: do not claim those requests are tagged, and do not inject the parameters into them.
+Open the map or a returned `slick_url`, `source_url` or `area_url` unchanged. The map uses an empty query string to set default filters and resolve bare slick and vessel links. On searches and exports you construct, add the [agent attribution parameters](../SKILL.md#identify-agentic-use-and-the-user) after setting the filters. Leave the map’s background requests alone.
+
+A returned `area_url` includes the map’s default filters and the year ending on the UTC date of the API request. Check that the named area is selected. For infrastructure, keep the `structure_id` query parameter in `source_url` so the map searches for a structure instead of an MMSI.
 
 Open `https://cerulean.skytruth.org`. Searching needs no account. SkyTruth's guides cover [search and filter](https://skytruth.org/cerulean/guide-search-and-filter), [slick details](https://skytruth.org/cerulean/guide-slick-details) and [source profiles](https://skytruth.org/cerulean/guide-source-profile). Labels below match the English interface on 2026-10-25. Where they differ, use the current labels. For automated interactions, use accessible names, take a fresh screenshot after each action, and never reuse saved coordinates.
 

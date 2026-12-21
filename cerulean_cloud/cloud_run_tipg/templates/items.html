@@ -1,3 +1,4 @@
+{% from "property.html" import property_value with context %}
 {% include "header.html" %}
 
 <nav aria-label="breadcrumb">
@@ -48,10 +49,11 @@
 </div>
 <div class="table-responsive">
 {% if response.features is defined and response.features|length > 0 %}
+{% set hide_id = response.features.0.properties.get('id') == response.features.0.id %}
 <table class="table">
   <thead class="thead-light">
     <th>ID</th>
-{% for key, value in response.features.0.properties.items() %}
+{% for key, value in response.features.0.properties.items() if key != 'id' or not hide_id %}
     <th>{{ key }}</th>
 {% endfor %}
   </thead>
@@ -59,8 +61,8 @@
 {% for feature in response.features %}
     <tr>
       <td><a target="_blank" href="{{ template.api_root }}/collections/{{ response.id }}/items/{{ feature.id }}">{{ feature.id }}</a></td>
-  {% for key, value in feature.properties.items() %}
-      <td>{{ value }}</td>
+  {% for key, value in feature.properties.items() if key != 'id' or not hide_id %}
+      <td>{{ property_value(key, value) }}</td>
   {% endfor %}
     </tr>
 {% endfor %}

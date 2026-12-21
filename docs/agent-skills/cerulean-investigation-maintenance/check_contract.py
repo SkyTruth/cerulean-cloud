@@ -86,11 +86,9 @@ def main(environment):
             raise ValueError(f"{name} shadows a pagination parameter")
         actual = get(api, f"/{name}/queryables")["properties"]
         check(name, sorted(actual), columns)
-        if name == "api.raw_detections":
-            check("predecessor list type", actual["precursor_ids"]["type"], "array")
 
     codes = {r["id"] for r in items(api, "source_type_catalog")}
-    check("public types", codes, {"VESSEL", "NATURAL", "INFRA"})
+    check("public types", codes, {"VESSEL", "NATURAL", "INFRA", "DARK"})
     classes = {r["id"] for r in items(api, "classification_catalog")}
     check("documented review codes", set(EXPECTED["review_codes"]) - classes, set())
 
@@ -98,21 +96,24 @@ def main(environment):
         scope = {"datetime": "2025-05-01T00:00:00Z/2025-05-08T00:00:00Z"}
         selection = {"bbox": "11,36,20,43", **scope}
     else:
-        # Isolated TEST samples runs across dates and replaces external IDs.
+        # Isolated TEST samples runs across dates.
         page = get(
             api,
             "/api.source_associations/items",
             f="geojson",
             limit=100,
             sortby="id",
-            properties="id,slick_id,scene_id",
+            properties="id,slick_id,scene_id,source_ext_id",
             **{"geom-column": "none"},
         )
         matches = (f["properties"] for f in page["features"])
-        slick_id = next((m["slick_id"] for m in matches if m["scene_id"]), None)
+        slick_id = next(
+            (m["slick_id"] for m in matches if m["scene_id"] and m["source_ext_id"]),
+            None,
+        )
         if slick_id is None:
             raise ValueError(
-                "No scene in the first 100 public matches. Check the sample."
+                "No identifiable source with a scene in the first 100 matches. Check the sample."
             )
         selection = {"ids": slick_id}
         scope = {"slick_id": slick_id}
@@ -137,13 +138,18 @@ def main(environment):
     check("area lookup", [a["id"] for a in areas], [link["area_id"]])
     hits = items(api, "curated_slicks", area_id=link["area_id"], ids=link["slick_id"])
     check("slick by area", [s["id"] for s in hits], [link["slick_id"]])
+    check(
+        "area summary", link["area_id"] in hits[0]["area_ids"][link["area_type"]], True
+    )
     for slick in slicks:
         best = slick["max_source_score"]
         passes = (
-            best > 0 if best is not None else (slick["slick_confidence"] or 0) > 0.8
+            best > 0
+            if best is not None
+            else (slick["geometric_slick_potential"] or 0) > 0.8
         )
         check(f"score gate {slick['id']}", passes, True)
-        check("public identifiers", set(slick["source_ids"]) <= codes, True)
+        check("public identifiers", set(slick["source_ids"]) <= codes - {"DARK"}, True)
     raw, pairs = [], []
     for start in range(0, len(slicks), 100):
         ids = ",".join(str(s["id"]) for s in slicks[start : start + 100])
@@ -164,7 +170,7 @@ def main(environment):
     check(
         "curated membership",
         all(
-            s["active"] and s["is_curated"] and s["exclusion_reason"] is None
+            s["active"] and s["is_curated"] and s["curation_exclusion_reason"] is None
             for s in raw
         ),
         True,
@@ -176,11 +182,53 @@ def main(environment):
     inventory = items(api, "scene_inventory", scene_id=scene, **{"geom-column": "none"})
     check("one row per recorded scene", [s["scene_id"] for s in inventory], [scene])
     attempt = inventory[0]
-    check(
-        "count requires successful processing",
-        attempt["detection_count"] is not None,
-        attempt["processing_status"] == "succeeded",
+    refreshed = items(
+        api,
+        "scene_inventory",
+        ids=attempt["id"],
+        datetime=attempt["updated_at"],
+        **{"datetime-column": "updated_at", "geom-column": "none"},
     )
+    check("scene lookup by update time", [s["id"] for s in refreshed], [attempt["id"]])
+    check(
+        "counts available together",
+        attempt["raw_detection_count"] is not None,
+        attempt["curated_slick_count"] is not None,
+    )
+    if attempt["raw_detection_count"] is not None:
+        check(
+            "scene counts",
+            0 <= attempt["curated_slick_count"] <= attempt["raw_detection_count"],
+            True,
+        )
+        total = get(
+            api,
+            "/api.curated_slicks/items",
+            scene_id=scene,
+            f="geojson",
+            count="exact",
+            properties="id",
+            limit=1,
+            **{"geom-column": "none"},
+        )["numberMatched"]
+        check("curated rows for scene", total, attempt["curated_slick_count"])
+    dark = get(
+        api,
+        "/api.source_associations/items",
+        source_type="DARK",
+        f="geojson",
+        limit=1,
+        **{"geom-column": "none"},
+    )["features"]
+    if dark:
+        match = dark[0]["properties"]
+        check(
+            "DARK filter and anonymity",
+            (match["source_type"], match["source_ext_id"], match["source_url"]),
+            ("DARK", None, None),
+        )
+    else:
+        print("SKIP  No DARK association available to verify anonymity.")
     for slick in slicks:
         related = [m for m in pairs if m["slick_id"] == slick["id"]]
         check(f"public count {slick['id']}", len(related), slick["source_count"])
@@ -196,9 +244,17 @@ def main(environment):
             True,
         )
         check("visible type", match["source_type"] in codes, True)
-        check("text identifier", isinstance(match["source_ext_id"], str), True)
+        if match["source_type"] == "DARK":
+            check(
+                "anonymous match",
+                (match["source_ext_id"], match["source_url"]),
+                (None, None),
+            )
+        else:
+            check("text identifier", isinstance(match["source_ext_id"], str), True)
+    pairs = [m for m in pairs if m["source_ext_id"]]
     if not pairs:
-        raise ValueError("No visible matches to check. Review the example window.")
+        raise ValueError("No identifiable matches to check. Review the example window.")
     candidate = next((m for m in pairs if m["source_type"] == "VESSEL"), pairs[0])
     source = {key: candidate[key] for key in ("source_type", "source_ext_id")}
     by_source = items(
