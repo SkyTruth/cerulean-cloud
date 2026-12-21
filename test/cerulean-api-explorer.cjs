@@ -1,11 +1,65 @@
-// Run with playwright-core and Google Chrome installed. No public API calls.
+// Offline by default. Pass --live-test after a TEST deployment or snapshot change.
 const assert = require("node:assert/strict")
 const fs = require("node:fs")
+const { pathToFileURL } = require("node:url")
 const { chromium } = require("playwright-core")
 const html = fs.readFileSync("docs/cerulean-api-explorer.html", "utf8")
 const testOrigin = "https://cerulean-cloud-test-cr-tipg-734798842681.europe-west1.run.app"
 const stagingOrigin = "https://cerulean-cloud-staging-cr-tipg-734798842681.europe-west1.run.app"
 const productionOrigin = "https://api.cerulean.skytruth.org"
+
+async function checkSnapshot(browser) {
+  const page = await browser.newPage()
+  await page.route(/^https?:/, route =>
+    new URL(route.request().url()).origin === testOrigin ? route.continue() : route.abort())
+  await page.goto(pathToFileURL("docs/cerulean-api-explorer.html").href + "?env=test")
+  assert.equal(await page.inputValue("#environment"), "test")
+  await page.click("#retired summary")
+  await page.click("#enable")
+  const failures = []
+  const checked = new Set()
+  let scenes
+  for (const lab of await page.locator(".lab[data-examples]").all()) {
+    const keys = (await lab.getAttribute("data-examples")).split(" ")
+    const ui = name => lab.locator('[data-ui="' + name + '"]')
+    for (const key of keys) {
+      try {
+        checked.add(key)
+        if (await lab.isHidden()) await page.locator(`.lesson[data-examples="${key}"] summary`).first().press("Enter")
+        if (keys.length > 1) await ui("choices").locator("select").selectOption(key)
+        if (key === "inventory") {
+          // Supply both required files, using the preceding live scene download.
+          const boundary = await page.evaluate(() => box(sample().bounds))
+          for (const [name, value] of Object.entries({ boundary, inventory: scenes })) {
+            await page.locator(`input[data-ui="${name}"]`).setInputFiles({
+              name: name + ".geojson", mimeType: "application/geo+json",
+              buffer: Buffer.from(JSON.stringify(value)),
+            })
+          }
+        }
+        await ui("send").click()
+        await lab.locator(':scope:is([data-state="complete"],[data-state="error"])').waitFor({state: "attached"})
+        assert.equal(await lab.getAttribute("data-state"), "complete", await ui("status").innerText())
+        await ui("views").selectOption("JSON")
+        const data = JSON.parse(await ui("viewport").innerText())
+        if (key === "observations") scenes = data
+        const count = key === "dark" ? data.reduce((sum, group) => sum + group.count, 0)
+          : key === "notebook" ? data.scored + data.provisional
+          : data.features?.length ?? data.length ?? data.total ?? data.selected ?? data.scenes_sampled_inside
+        assert(count > 0, "No matching records")
+        if (key === "scene" || key === "batch") assert(count >= 2)
+        if (key === "empty") assert(data.features.every(f => f.properties.raw_detection_count === 0))
+        if (key === "raw") assert.equal(data.features[0].properties.is_curated, false)
+        console.log(key, count)
+      } catch (err) {
+        failures.push(key + " — " + err.message)
+      }
+    }
+  }
+  assert.equal(checked.size, 40)
+  assert.deepEqual(failures, [])
+  console.log("All " + checked.size + " examples returned results on TEST.")
+}
 
 async function check(browser) {
   const page = await browser.newPage({ viewport: { width: 1100, height: 800 } })
@@ -33,7 +87,12 @@ async function check(browser) {
   await page.route("https://**/*", route => {
     const url = new URL(route.request().url())
     requests.push(url)
-    assert.equal(route.request().method(), "GET")
+    const post = url.pathname.endsWith("/search")
+    assert.equal(route.request().method(), post ? "POST" : "GET")
+    if (post) {
+      assert.equal(route.request().headers()["content-type"], "application/json")
+      url.body = route.request().postData()
+    }
     const headers = { "Access-Control-Allow-Origin": "*", "Access-Control-Expose-Headers": "Link" }
     const json = replies.shift() ?? collection([])
     if (json === nextPage) headers.Link = '<?cursor=42>; rel="next"'
@@ -70,9 +129,11 @@ async function check(browser) {
     }
     const actual = await blank.evaluate(async ({code, requests}) => {
       let result, index = 0
-      const fetch = async url => {
+      const fetch = async (url, options) => {
         const req = requests[index++]
         if (String(url) !== req.url) throw Error("Edited URL differs from the request")
+        if ((options?.method ?? "GET") !== req.method || options?.body !== req.body)
+          throw Error("Method or body differs from the request")
         return new Response(req.raw, { headers: req.link ? { Link: req.link } : {} })
       }
       const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor
@@ -90,12 +151,17 @@ async function check(browser) {
       assert.equal(requests.length, before)
       await lab.locator(".example-input input").fill(key === "byArea" ? "7,8" : "site-9")
     }
+    if (key === "linked") {
+      const editor = ui(lab, "code")
+      await editor.fill((await editor.inputValue()).replace('// area_id: "101,102"', 'area_id: "7,8"'))
+      await lab.getByLabel("Vessel MMSI").fill("000000013")
+    }
     if (key === "scene") replies.push(collection([slicks[0]]))
-    if (key === "raw" || key === "screen") replies.push(one({ is_curated: false, exclusion_reason: "inactive" }))
+    if (key === "raw" || key === "screen") replies.push(one({ is_curated: false, curation_exclusion_reason: "inactive" }))
     if (key === "count" || key === "size") replies.push(collection([slicks[0]], 17))
     if (key === "size") replies.push(collection([slicks[0]], 4))
-    if (key === "observations") replies.push({ ...nextPage }, collection([slicks[1]]))
-    if (key === "export") replies.push(nextPage, collection([slicks[1]]))
+    if (key === "observations" || key === "polygon") replies.push({ ...nextPage }, collection([slicks[1]]))
+    if (key === "export" || key === "search") replies.push(nextPage, collection([slicks[1]]))
     if (key === "membership" || key === "areaCoverage")
       replies.push(one({ aoi_id: 42 }), collection([slicks[0]]))
     const start = requests.length
@@ -104,11 +170,34 @@ async function check(browser) {
     assert.equal(replies.length, 0, key)
     assert(requests.length > start, key)
     const first = requests[start]
+    if (key === "search") {
+      assert.equal(first.pathname, "/collections/api.curated_slicks/search")
+      assert(!first.searchParams.has("intersects"))
+      assert.equal(JSON.parse(first.body).intersects.type, "Polygon")
+      assert.equal(requests[start + 1].body, first.body)
+      await ui(lab, "summary").click()
+      await ui(lab, "copyUrl").click()
+      const curl = await page.evaluate(() => window.copied)
+      assert(curl.includes(first.href) && curl.includes(first.body))
+    }
+    if (key === "polygon") {
+      assert.equal(first.searchParams.has("bbox"), false)
+      assert.equal(first.searchParams.get("filter"), "S_INTERSECTS(geometry,POLYGON((48.7 28.1,49 28.1,48.7 28.4,48.7 28.1)))")
+      assert.equal(requests[start + 1].searchParams.get("filter"), first.searchParams.get("filter"))
+      assert.equal(await ui(lab, "urlSize").textContent(), Buffer.byteLength(first.href).toLocaleString("en-US"))
+    }
     if (key === "byArea") assert.equal(first.searchParams.get("area_id"), "7,8")
+    if (key === "review") assert.equal(first.searchParams.get("classification"), "ANTHRO,NATURAL")
+    if (key === "linked") {
+      assert.equal(first.pathname, "/collections/api.curated_slicks/items")
+      assert.equal(first.searchParams.get("source_type"), "VESSEL")
+      assert.equal(first.searchParams.get("source_ext_id"), "000000013")
+      assert.equal(first.searchParams.get("area_id"), "7,8")
+    }
     if (key === "structure") assert.equal(first.searchParams.get("source_ext_id"), "site-9")
     if (key === "screen") {
       assert.equal(first.pathname, "/collections/api.raw_detections/items")
-      assert.match(first.searchParams.get("properties"), /is_curated,exclusion_reason/)
+      assert.match(first.searchParams.get("properties"), /is_curated,curation_exclusion_reason/)
     }
     assert.equal(await lab.getAttribute("data-active"), key)
     await ui(lab, "views").selectOption("JSON")
@@ -120,12 +209,12 @@ async function check(browser) {
       assert.equal(await ui(lab, "paint").locator("[data-key=filter]").getAttribute("data-group"), "filters")
     }
     if (key === "count") assert.deepEqual(output, { total: 17, received: 1 })
-    if (key === "screen") assert.equal(output.features[0].properties.exclusion_reason, "inactive")
-    if (key === "export" || key === "observations") {
+    if (key === "screen") assert.equal(output.features[0].properties.curation_exclusion_reason, "inactive")
+    if (["export", "observations", "polygon", "search"].includes(key)) {
       assert.deepEqual(output.features.map(f => f.id), [42, 43])
       const next = requests[start + 1].searchParams
-      if (key === "observations") assert.equal(next.get("offset"), "1")
-      else assert.equal(next.get("cursor"), "42")
+      if (key === "export" || key === "search") assert.equal(next.get("cursor"), "42")
+      else assert.equal(next.get("offset"), "1")
     }
     await ui(lab, "views").selectOption("Requests")
     for (const text of await lab.locator(".request code").allTextContents()) {
@@ -145,9 +234,15 @@ async function check(browser) {
   }
   await page.goto("https://explorer.test/v2")
   const quick = page.locator("#quickstart .lab")
+  await expectLive(quick)
   assert.equal(await page.inputValue("#environment"), "test")
   assert.equal(await page.innerText("#baseUrl"), testOrigin)
-  await expectLive(quick)
+  await page.selectOption("#environment", "production")
+  assert.equal(await page.inputValue("#environment"), "production")
+  assert.equal(await page.innerText("#baseUrl"), productionOrigin)
+  await expectLive(quick, "PRODUCTION")
+  const productionSnippet = await page.textContent("#snippet")
+  assert(await page.isEnabled("#copySnippet"))
   assert.equal(await page.locator('[data-ui="modes"]').count(), 0)
   assert.match(await ui(quick, "viewport").innerText(), /Press Send/)
   assert.equal(requests.length, 0)
@@ -157,10 +252,13 @@ async function check(browser) {
   assert(await page.locator("#overview").evaluate(el => document.activeElement === el))
   await page.selectOption("#environment", "staging")
   await expectLive(quick, "STAGING")
+  const stagingSnippet = await page.textContent("#snippet")
   assert.equal(requests.length, 0)
   replies.push(collection(slicks))
   await ui(quick, "send").click()
   await waitForRun(quick)
+  assert.equal(stagingSnippet, `curl -fsS "${requests[0].href}"`)
+  assert.equal(productionSnippet, stagingSnippet.replace(stagingOrigin, productionOrigin))
   const first = await ui(quick, "code").inputValue()
   assert.match(first, /new URLSearchParams\(/)
   assert.match(first, /await fetch\(url\)/)
@@ -177,7 +275,7 @@ async function check(browser) {
   assert.deepEqual(await page.locator("#requestGroups dt").allTextContents(), groups)
   assert.deepEqual(await quick.locator(".request-url .group-name").allTextContents(), groups)
   assert.deepEqual(await page.locator("#parameters [scope=rowgroup]").allTextContents(), groups.slice(1))
-  assert.equal(await page.locator("#collections code[data-group=collection]").count(), 10)
+  assert.equal(await page.locator("#collections code[data-group=collection]").count(), 9)
   assert.equal(await paint.locator('[data-key="path"]').getAttribute("data-group"), "collection")
   for (const [param, group] of Object.entries(labels)) {
     assert.equal(await paint.locator(`[data-key="${param}"]`).getAttribute("data-group"), group, param)
@@ -209,7 +307,7 @@ async function check(browser) {
   await ui(quick, "copy").click()
   assert.equal(await page.evaluate(() => window.copied), first)
   const warning = "DRAFT, DO NOT USE"
-  assert((await page.title()).startsWith(warning))
+  assert.equal(await page.title(), warning + " · Cerulean API v2 · Documentation")
   assert.equal(await page.getAttribute('meta[name="robots"]', "content"), "noindex, nofollow")
   // Link crawlers only see the initial HTML. Keep card metadata ahead of the inline assets.
   const head = html.split('<link rel="icon"')[0]
@@ -355,14 +453,10 @@ async function check(browser) {
   assert.equal(await quick.locator(".shape").count(), 0)
   // Cerulean only substitutes centers for sparse results. Point sources remain points.
   await editor.fill(first.replace("console.log(data)", `
-url.pathname = "/collections/api.source_catalog/items"
-url.searchParams.delete("bbox")
-url.searchParams.delete("datetime")
-const sites = await (await fetch(url)).json()
 data.features = Array.from({length: 100}, (_, id) => ({...data.features[0], id}))
-data.features.push(sites.features[0])
+data.features.push({...data.features[0], geometry: {type: "Point", coordinates: [12,36]}})
 console.log(data)`))
-  replies.push(collection(slicks), collection([{...slicks[0], geometry: {type: "Point", coordinates: [12, 36]}}]))
+  replies.push(collection(slicks))
   await ui(quick, "send").click()
   await waitForRun(quick)
   for (let i = 0; i < 5; ++i) await map.press("-")
@@ -370,6 +464,7 @@ console.log(data)`))
   assert.equal(await quick.locator(".center:visible").count(), 1)
   await ui(quick, "reset").click()
   await expectLive(quick, "STAGING")
+  assert.equal(await page.textContent("#snippet"), stagingSnippet)
   assert.equal(await boxes.isChecked(), false)
   const edited = (await editor.inputValue()).replace("2025-05-08", "2025-05-05")
   const endDate = quick.getByLabel("End date (UTC)")
@@ -432,8 +527,8 @@ console.log(data)`))
   }
   assert.equal(seen.size, 33)
   await ui(example("raw"), "views").selectOption("Rows")
-  assert.deepEqual(await example("raw").locator(".record tr", {hasText: "exclusion_reason"})
-    .locator("th, td").allTextContents(), ["exclusion_reason", "inactive"])
+  assert.deepEqual(await example("raw").locator(".record tr", {hasText: "curation_exclusion_reason"})
+    .locator("th, td").allTextContents(), ["curation_exclusion_reason", "inactive"])
   assert(await ui(example("raw"), "parts").isHidden())
   await ui(example("raw"), "summary").click()
   assert(await ui(example("raw"), "parts").isVisible())
@@ -442,6 +537,7 @@ console.log(data)`))
     ["places", "Name or ID", "France", "q"],
     ["places", "Name or ID", "05677", "q"],
     ["places", "Name or ID", "5677", "q"],
+    ["review", "Class codes", "anthro", "classification"],
     ["vessel", "Vessel MMSI", "000000013", "source_ext_id"],
     ["raw", "Detection ID", "1039", "ids"],
     ["memberships", "Detection ID", "43", "slick_id"],
@@ -496,6 +592,29 @@ console.log(data)`))
   assert.equal(await boundary.locator("[data-point]").count(), 1)
   assert.match(await boundary.locator(".readout").innerText(), /42/)
   assert.match(await ui(boundary, "url").textContent(), /bbox=11.9%2C36.8%2C15.75%2C37.75/)
+  const search = example("search")
+  await waitForRun(search)
+  const postCode = await ui(search, "code").inputValue()
+  assert(!postCode.includes(JSON.stringify(region)))
+  const beforePost = requests.length
+  for (const invalid of [postCode.replace("/search", "/items"), postCode.replace("POST", "PUT")]) {
+    await ui(search, "code").fill(invalid)
+    await ui(search, "send").click()
+    await waitForRun(search, "error")
+  }
+  assert.equal(requests.length, beforePost)
+  // A MultiPolygon split at the date line has a wide bbox but short edges.
+  const split = {
+    type: "MultiPolygon",
+    coordinates: [[rectangle(-180, 0, -179, 1)], [rectangle(179, 0, 180, 1)]],
+  }
+  await choose("search", split)
+  await waitForRun(search, "ready")
+  await ui(search, "send").click()
+  await waitForRun(search)
+  assert.deepEqual(JSON.parse(requests.at(-1).body).intersects, split)
+  await ui(search, "clearFiles").click()
+  await waitForRun(search, "ready")
   const beforeUploads = requests.length
   await waitForRun(inventory, "ready")
   await ui(inventory, "send").click()
@@ -572,8 +691,14 @@ console.log(data)`))
 
   await page.emulateMedia({ colorScheme: "dark" })
   requests.length = 0
-  await page.goto("https://explorer.test/#example-batch")
+  await page.goto("https://explorer.test/?env=test#example-batch")
   await expectLive(page.locator('#scenes .lab[data-active="batch"]'))
+  const batchCode = ui(example("batch"), "code")
+  assert.match(await batchCode.inputValue(), /ids: "5165418,5165430"/)
+  await page.selectOption("#environment", "production")
+  assert.match(await batchCode.inputValue(), /ids: "4111397,4112995"/)
+  await page.selectOption("#environment", "test")
+  assert.match(await batchCode.inputValue(), /ids: "5165418,5165430"/)
   assert.equal(requests.length, 0)
   await checkTarget('#scenes .lesson[data-examples="batch"]')
   assert.equal(await page.locator("article .lab").count(), 33)
@@ -606,8 +731,8 @@ console.log(data)`))
       const paint = lab.querySelector("pre")
       return Math.abs(code.scrollHeight - paint.scrollHeight) <= 1
     })
-    const notice = await page.locator("header .draft-banner").boundingBox()
-    assert(notice.y >= 0 && notice.y + notice.height < 150, "visible draft warning at " + width)
+    const notice = await page.locator("header #environment").boundingBox()
+    assert(notice.y >= 0 && notice.y + notice.height < 150, "visible environment selector at " + width)
     if (width >= 960) {
       const bounds = await map.boundingBox()
       assert(Math.abs(bounds.width - bounds.height) <= 1, "square result map at " + width)
@@ -631,6 +756,7 @@ console.log(data)`))
   await boxes.check()
   await ui(quick, "reset").click()
   await expectLive(quick)
+  const testSnippet = await page.textContent("#snippet")
   const live = await editor.inputValue()
   assert.match(live, /source_count > 0/)
   assert(await endDate.isHidden())
@@ -646,6 +772,7 @@ console.log(data)`))
   await waitForRun(quick)
   assert.equal(requests.length, 1)
   assert.equal(requests[0].origin, testOrigin)
+  assert.equal(testSnippet, `curl -fsS "${requests[0].href}"`)
   assert.equal(requests[0].searchParams.get("limit"), "10")
   assert.equal(requests[0].searchParams.get("filter"), "source_count > 0")
   assert.equal(requests[0].searchParams.get("bbox-only"), "false")
@@ -723,14 +850,31 @@ console.log(data)`))
   await page.goto("https://explorer.test/?env=https://other.test/#quickstart")
   await expectLive(quick)
   assert.equal(await page.inputValue("#environment"), "test")
+  assert.equal(await page.innerText("#baseUrl"), testOrigin)
+  await page.selectOption("#environment", "production")
+  await expectLive(quick, "PRODUCTION")
+  assert.equal(await page.inputValue("#environment"), "production")
   assert.equal(requests.length, 2)
-  await page.route(testOrigin + "/**", route => route.abort("internetdisconnected"))
+  const exact = {
+    id: 3000001, area_m2: 1665666.163758397, length_m: 8568.73801418, fill_factor: 0.11113207635783515,
+    slick_url: "https://cerulean.skytruth.org/slicks/3000001",
+  }
+  replies.push(one(exact))
+  await ui(quick, "send").click()
+  await waitForRun(quick)
+  await ui(quick, "views").selectOption("Rows")
+  assert.deepEqual(await quick.locator(".record td").allTextContents(),
+    ["3000001", "1666000", "8569", "0.111", "Inspect imagery ↗"])
+  assert.equal(await quick.locator(".record a").getAttribute("href"), exact.slick_url)
+  await ui(quick, "views").selectOption("JSON")
+  assert.deepEqual(JSON.parse(await ui(quick, "viewport").innerText()).features[0].properties, exact)
+  await page.route(productionOrigin + "/**", route => route.abort("internetdisconnected"))
   await ui(quick, "send").click()
   await waitForRun(quick, "error")
   assert.match(await quick.getByRole("alert").innerText(), /Could not reach/)
   assert.equal(await quick.locator("[data-point]").count(), 0)
   assert(await ui(quick, "json").isDisabled())
-  assert.equal(new URL(await ui(quick, "url").textContent()).origin, testOrigin)
+  assert.equal(new URL(await ui(quick, "url").textContent()).origin, productionOrigin)
   assert.deepEqual(errors, [])
   console.log(
     "Passed standalone example replay, editing, map, export, search, keyboard, layout and mocked live paging checks.",
@@ -742,7 +886,8 @@ console.log(data)`))
     process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {},
   )
   try {
-    await check(browser)
+    if (process.argv.includes("--live-test")) await checkSnapshot(browser)
+    else await check(browser)
   } finally {
     await browser.close()
   }
