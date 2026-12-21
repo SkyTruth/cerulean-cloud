@@ -42,13 +42,9 @@ runs:
           *) exit 1 ;;
         esac
         [[ "$instance" =~ ^cerulean-338116:europe-west1:cerulean-cloud-${stack}-database-instance-[a-z0-9-]+$ ]]
-        start_sql_proxy() {
-          docker run -d --rm --network host --user "$(id -u):$(id -g)" \
-            -v "$GOOGLE_APPLICATION_CREDENTIALS:/adc.json:ro" \
-            gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.28.2 \
-            --credentials-file=/adc.json --address=127.0.0.1 "$@" "$instance"
-        }
-        start_sql_proxy --port="$port"
-        if [[ "$OPERATION" == refresh ]]; then start_sql_proxy --auto-iam-authn --port=5435; fi
+        docker run -d --rm --network host --user "$(id -u):$(id -g)" \
+          -v "$GOOGLE_APPLICATION_CREDENTIALS:/adc.json:ro" \
+          gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.28.2 \
+          --credentials-file=/adc.json --address=127.0.0.1 --port="$port" "$instance"
         timeout 60 bash -c 'until pg_isready -q -h 127.0.0.1 -p "$1"; do sleep 1; done' _ "$port"
         if [[ "$stack" == test ]]; then echo "TEST_INSTANCE=$instance" >> "$GITHUB_ENV"; fi

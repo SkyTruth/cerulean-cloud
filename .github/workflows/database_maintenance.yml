@@ -51,6 +51,8 @@ jobs:
     timeout-minutes: 350
     env:
       STAGING_REFRESH_INSTANCE: ${{ vars.STAGING_REFRESH_INSTANCE }}
+      STAGING_REFRESH_TAG: ${{ vars.STAGING_REFRESH_TAG }}
+      STAGING_RECOVERY_BUCKET: ${{ vars.STAGING_RECOVERY_BUCKET }}
       RESTORE_ACCOUNT: ${{ vars.STAGING_RESTORE_ACCOUNT }}
     steps:
       - uses: actions/checkout@v4
@@ -65,7 +67,8 @@ jobs:
           service_account: ${{ env.RESTORE_ACCOUNT }}
       - uses: ./.github/actions/branch_db_tools
         with: {operation: refresh}
-      - run: python -m scripts.branch_db.restore refresh
+      - name: Isolate STAGING, recover the restored login, sanitize and publish
+        run: python -m scripts.branch_db.restore refresh
         env:
           BACKUP: ${{ inputs.backup }}
           RESUME_OPERATION: ${{ inputs.resume_operation }}

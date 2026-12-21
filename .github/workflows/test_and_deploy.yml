@@ -169,6 +169,7 @@ jobs:
     concurrency: staging
     env:
       STAGING_REFRESH_INSTANCE: ${{ vars.STAGING_REFRESH_INSTANCE }}
+      STAGING_REFRESH_TAG: ${{ vars.STAGING_REFRESH_TAG }}
     needs: [tests]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     steps:
