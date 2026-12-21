@@ -580,6 +580,8 @@ def console(monkeypatch):
     for key, value in dict(
         STAGING_REFRESH_INSTANCE=target,
         RESTORE_ACCOUNT=account,
+        STAGING_REFRESH_TAG="tagValues/123",
+        STAGING_RECOVERY_BUCKET="private-recovery",
         APPROVED_SCHEMA_SHA256="f" * 64,
         RESUME_OPERATION="",
         BACKUP=backup,
@@ -593,7 +595,8 @@ def console(monkeypatch):
     clock.time.return_value = datetime.fromisoformat(now).timestamp()
 
     def sleep(seconds):
-        clock.time.return_value += 7201
+        if seconds != 65 * 60:
+            clock.time.return_value += 7201
 
     clock.sleep.side_effect = sleep
     monkeypatch.setattr(restore, "time", clock)
@@ -620,14 +623,52 @@ def console(monkeypatch):
             state="RUNNABLE",
             settings=dict(
                 tier="db-custom-4-15360",
-                databaseFlags=[dict(name="cloudsql.iam_authentication", value="on")],
+                connectorEnforcement="REQUIRED",
             ),
+        ),
+        "resource-manager tags values describe": dict(
+            parent="tagKeys/456", name="tagValues/123"
+        ),
+        "resource-manager tags bindings list": [],
+        "iam policies get": dict(
+            rules=[
+                dict(
+                    denyRule=restore.isolation_policy(
+                        "tagKeys/456", "tagValues/123", account
+                    )
+                )
+            ]
         ),
         "sql operations list": [op],
         "sql databases list": [{"name": restore.SOURCE}],
         "logging read": logs,
     }
-    monkeypatch.setattr(restore, "gcloud", lambda command, *args: responses[command])
+
+    def gcloud(command, *args):
+        bindings = responses["resource-manager tags bindings list"]
+        if command in (
+            "resource-manager tags bindings create",
+            "resource-manager tags bindings delete",
+        ):
+            assert args == (
+                f"--parent=//sqladmin.googleapis.com/projects/{restore.PROJECT}/instances/{instance}",
+                "--location=europe-west1",
+                "--tag-value=tagValues/123",
+            )
+            if command.endswith("create"):
+                bindings.append(dict(tagValue="tagValues/123"))
+            else:
+                bindings.remove(dict(tagValue="tagValues/123"))
+            return
+        return responses[command]
+
+    monkeypatch.setattr(restore, "gcloud", Mock(side_effect=gcloud))
+    bucket = Mock()
+    bucket.iam_configuration.public_access_prevention = "enforced"
+    bucket.iam_configuration.uniform_bucket_level_access_enabled = True
+    monkeypatch.setattr(
+        snapshot.storage, "Client", lambda: Mock(get_bucket=Mock(return_value=bucket))
+    )
     return responses
 
 
@@ -639,6 +680,118 @@ def test_restore_guard(console):
     console["sql operations list"][0]["status"] = "RUNNING"
     with pytest.raises(restore.Blocked, match="progress"):
         restore.main("guard")
+
+
+def test_restore_guard_with_maintenance_tag(console):
+    console["sql databases list"] = [{"name": deploy.STAGING_LIVE}]
+    console["resource-manager tags bindings list"].append(
+        dict(tagValue="tagValues/123")
+    )
+    with pytest.raises(restore.Blocked, match="isolated"):
+        restore.main("guard")
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "direct",
+        "missing",
+        "exception",
+        "exemption",
+        "condition",
+        "no_connect",
+        "resume",
+    ],
+)
+def test_require_isolation_before_restore(console, monkeypatch, fault):
+    rules = console["iam policies get"]["rules"]
+    rule = rules[0]["denyRule"]
+    if fault == "direct":
+        console["sql instances describe"]["settings"]["connectorEnforcement"] = (
+            "NOT_REQUIRED"
+        )
+    if fault == "missing":
+        rules.clear()
+    if fault == "exception":
+        rule["exceptionPrincipals"].append("principal://goog/subject/other@example.com")
+    if fault == "exemption":
+        rule["exceptionPermissions"] = ["cloudsql.googleapis.com/instances.connect"]
+    if fault == "condition":
+        rule["denialCondition"]["expression"] = "false"
+    if fault == "no_connect":
+        rule["deniedPermissions"].remove("cloudsql.googleapis.com/instances.connect")
+    if fault == "resume":
+        monkeypatch.setenv("RESUME_OPERATION", "op")
+    monkeypatch.setattr(restore, "wait_for_restore", Mock(side_effect=AssertionError))
+    monkeypatch.setattr(restore, "repair_logins", Mock(side_effect=AssertionError))
+    with pytest.raises(restore.Blocked, match="enforcement|isolation"):
+        restore.main("refresh")
+    assert not console["resource-manager tags bindings list"]
+
+
+def test_isolate_before_console_and_keep_closed_on_import_failure(console, monkeypatch):
+    bindings = console["resource-manager tags bindings list"]
+
+    def wait(instance, backup):
+        assert bindings == [dict(tagValue="tagValues/123")]
+        restore.time.sleep.assert_called_once_with(65 * 60)
+        return "op"
+
+    monkeypatch.setattr(restore, "wait_for_restore", wait)
+    monkeypatch.setattr(
+        restore, "repair_logins", Mock(side_effect=RuntimeError("import failed"))
+    )
+    with pytest.raises(RuntimeError, match="import failed"):
+        restore.main("refresh")
+    assert bindings == [dict(tagValue="tagValues/123")]
+
+
+@pytest.mark.parametrize("fault", ["early_restore", "tag_removed", "policy_changed"])
+def test_recheck_after_certificate_expiry(console, monkeypatch, fault):
+    def during_wait(seconds):
+        assert seconds == 65 * 60
+        if fault == "early_restore":
+            ops = console["sql operations list"]
+            console["sql operations list"] = [*ops, dict(ops[0], name="early")]
+        elif fault == "tag_removed":
+            console["resource-manager tags bindings list"].clear()
+        else:
+            console["iam policies get"]["rules"].clear()
+
+    restore.time.sleep.side_effect = during_wait
+    monkeypatch.setattr(restore, "wait_for_restore", Mock(side_effect=AssertionError))
+    with pytest.raises(restore.Blocked, match="isolation"):
+        restore.main("refresh")
+    assert not any(
+        args[0] == "resource-manager tags bindings delete"
+        for args, _ in restore.gcloud.call_args_list
+    )
+
+
+def test_recovery_upload(console):
+    bucket = restore.recovery_bucket()
+    bucket.name = "private-recovery"
+    iam = bucket.iam_configuration
+    iam.public_access_prevention = "inherited"
+    with pytest.raises(restore.Blocked, match="private"):
+        restore.repair_logins("instance", "repair")
+    bucket.blob.assert_not_called()
+    iam.public_access_prevention = "enforced"
+    blob = bucket.blob.return_value
+    blob.name = "recovery-abc.sql"
+    blob.generation = 12
+    restore.gcloud.side_effect = RuntimeError("import failed")
+    with pytest.raises(RuntimeError, match="import failed"):
+        restore.repair_logins("instance", "repair")
+    blob.upload_from_string.assert_called_once_with("repair", if_generation_match=0)
+    restore.gcloud.assert_called_once_with(
+        "sql import sql",
+        "instance",
+        "gs://private-recovery/recovery-abc.sql",
+        "--database=postgres",
+        "--user=postgres",
+    )
+    blob.delete.assert_called_once_with(if_generation_match=12)
 
 
 @pytest.mark.parametrize(
@@ -674,6 +827,7 @@ def test_restore_refuses_before_connecting(console, monkeypatch, fault):
     if fault == "concurrent":
         operations.append(dict(operations[0], name="other", status="RUNNING"))
     monkeypatch.setattr(psycopg, "connect", Mock(side_effect=AssertionError))
+    monkeypatch.setattr(restore, "repair_logins", Mock(side_effect=AssertionError))
     with pytest.raises(restore.Blocked):
         restore.main("refresh")
 
@@ -686,6 +840,7 @@ def test_restore_refuses_before_connecting(console, monkeypatch, fault):
         ("prod", "rollback"),
         ("fresh", "resume"),
         ("fresh", "second"),
+        ("fresh", "published_login"),
     ],
     indirect=["history"],
 )
@@ -713,16 +868,13 @@ def test_console_restore(
             conn.execute(f"""
                 CREATE ROLE cloudsqladmin LOGIN SUPERUSER;
                 CREATE ROLE cloudsqlsuperuser LOGIN PASSWORD 'managed';
-                CREATE ROLE recovery LOGIN CREATEDB CREATEROLE;
                 CREATE ROLE cerulean_snapshot_reader LOGIN PASSWORD 'copied';
-                CREATE ROLE "{restore.SOURCE}" LOGIN PASSWORD 'copied';
-                GRANT "{restore.SOURCE}", cerulean_snapshot_reader TO recovery WITH ADMIN OPTION
+                CREATE ROLE "{restore.SOURCE}" LOGIN CREATEDB PASSWORD 'copied';
             """)
             if failure == "resume":
                 conn.execute("""
                     CREATE ROLE cc_ro_ethan LOGIN PASSWORD 'copied';
                     CREATE ROLE cc_ro_skytruth LOGIN PASSWORD 'copied';
-                    GRANT cc_ro_ethan, cc_ro_skytruth TO recovery WITH ADMIN OPTION
                 """)
             conn.execute(
                 f'CREATE DATABASE "{restore.SOURCE}" OWNER "{restore.SOURCE}" TEMPLATE postgres'
@@ -735,12 +887,16 @@ def test_console_restore(
                 + hba.read_text()
             )
             conn.execute("SELECT pg_reload_conf()")
-        with psycopg.connect(**dict(admin, user="cloudsqladmin")) as conn:
-            conn.execute("ALTER ROLE postgres RENAME TO original_admin")
-            conn.execute("ALTER ROLE original_admin NOLOGIN")
-            conn.execute(
-                "CREATE ROLE postgres LOGIN; GRANT postgres TO recovery WITH ADMIN OPTION"
-            )
+
+        # Execute exactly the SQL Cloud SQL imports. The restored server has no
+        # recovery login. Only the control plane can import as postgres.
+        def import_logins(instance, statement):
+            assert restore.isolated(instance)
+            assert "SCRAM-SHA-256$" in statement and "new-password" not in statement
+            with psycopg.connect(**admin) as conn:
+                conn.execute(statement)
+
+        monkeypatch.setattr(restore, "repair_logins", import_logins)
         source = dict(
             admin, user=restore.SOURCE, dbname=restore.SOURCE, password="copied"
         )
@@ -762,7 +918,7 @@ def test_console_restore(
             "local",
             lambda port, user, password, dbname="postgres": dict(
                 admin,
-                user="recovery" if port == 5435 else user,
+                user=user,
                 password=password,
                 dbname=dbname,
             ),
@@ -780,20 +936,42 @@ def test_console_restore(
             password="new-password",
         )
         copy = dict(admin, user="cloudsqladmin", dbname=restore.SOURCE)
+        if failure == "published_login":
+            connect = psycopg.connect
+
+            def unreachable(**kwargs):
+                if kwargs["dbname"] == deploy.STAGING_LIVE:
+                    raise psycopg.OperationalError("cannot verify published login")
+                return connect(**kwargs)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(psycopg, "connect", unreachable)
+                with pytest.raises(psycopg.OperationalError, match="published login"):
+                    restore.main("refresh")
+            assert console["resource-manager tags bindings list"]
+            with connect(**db) as conn:
+                assert conn.execute("SELECT count(*) FROM sessions").fetchone() == (0,)
+            return
         if failure == "resume":
+            console["resource-manager tags bindings list"].append(
+                dict(tagValue="tagValues/123")
+            )
             with monkeypatch.context() as patch:
                 patch.setenv("RESUME_OPERATION", "op")
-                with pytest.raises(restore.Blocked, match="original refresh"):
+                with pytest.raises(
+                    psycopg.errors.RaiseException, match="original refresh"
+                ):
                     restore.main("refresh")
             with psycopg.connect(**copy, autocommit=True) as conn:
                 conn.execute(f'CREATE DATABASE "{deploy.STAGING_LIVE}"')
-                with pytest.raises(restore.Blocked, match="unambiguous"):
+                with pytest.raises(psycopg.errors.RaiseException, match="unambiguous"):
                     restore.main("refresh")
                 conn.execute(f'DROP DATABASE "{deploy.STAGING_LIVE}"')
                 for unknown in ("cc_ro_other", "cloudsqlother"):
                     conn.execute(f"CREATE ROLE {unknown} LOGIN")
                     with pytest.raises(
-                        restore.Blocked, match="Unexpected restored logins"
+                        psycopg.errors.RaiseException,
+                        match="Unexpected restored logins",
                     ):
                         restore.main("refresh")
                     conn.execute(f"DROP ROLE {unknown}")
@@ -818,6 +996,7 @@ def test_console_restore(
                     SystemExit if failure == "resume" else restore.Blocked
                 ):
                     restore.main("refresh")
+            assert console["resource-manager tags bindings list"]
             if failure == "second":
                 with pytest.raises(restore.Blocked, match="progress"):
                     restore.main("guard")
@@ -826,6 +1005,7 @@ def test_console_restore(
             with pytest.raises(psycopg.errors.CheckViolation):
                 restore.main("refresh")
         if failure:
+            assert console["resource-manager tags bindings list"]
             for login in (db, dict(db, dbname=restore.SOURCE), source):
                 with pytest.raises(psycopg.OperationalError):
                     psycopg.connect(**login)
@@ -871,9 +1051,12 @@ def test_console_restore(
                     ).fetchall() == [("op",)]
                 with monkeypatch.context() as patch:
                     patch.setenv("BACKUP", "projects/cerulean-338116/backups/different")
-                    with pytest.raises(restore.Blocked, match="original refresh"):
+                    with pytest.raises(
+                        psycopg.errors.RaiseException, match="original refresh"
+                    ):
                         restore.main("refresh")
         restore.main("refresh")
+        assert not console["resource-manager tags bindings list"]
         with pytest.raises(psycopg.OperationalError, match="authentication failed"):
             psycopg.connect(**dict(db, password="copied"))
         with psycopg.connect(**db, autocommit=True) as conn:

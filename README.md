@@ -352,52 +352,92 @@ to accounts and sessions. Disable the login after use, including on failure.
 </details>
 
 **Automatic sanitization after a Console restore** (disabled by default).
-Dispatch **Database maintenance → refresh** on reviewed main with the exact PROD backup
-(`projects/cerulean-338116/backups/UID`). The reviewer confirms the source, capacity,
-recovery point, isolation, drained clients and exclusive restore window. After approval,
-wait for **Waiting for Console restore** and restore that backup to the printed STAGING
-instance in Console. The job waits up to two hours for a successful restore and matching
-audit records. A restore outside the waiting job starts nothing.
 
-The job repairs copied logins, verifies the public schema and runs
-[the sanitizer](scripts/branch_db/sanitize_staging.sql). Cleanup, scene URL replacement
-and a receipt commit together. After checking the receipt, data and URLs, the job renames
-the database and sets the STAGING password together. An imagery outage cannot block it.
+1. Drain STAGING clients and pause intake and outbound delivery. Verify the recovery
+   point, backup source, capacity and exclusive restore window. Keep raw backups private.
+2. Dispatch **Database maintenance → refresh** on `main` with the exact PROD backup
+   (`projects/cerulean-338116/backups/UID`) and confirm the checks. The job verifies
+   connector enforcement and the IAM deny rule, applies the isolation tag and waits
+   65 minutes for [existing connector certificates](https://cloud.google.com/sql/docs/postgres/sql-proxy)
+   to expire. The tag also blocks deployments, even if the job stops.
+3. Only when the running job prints **Waiting for Console restore**, restore that backup
+   to the printed STAGING instance in Console. The job waits up to two hours for the
+   matching successful operation and audit records. A restore outside the job starts nothing.
+4. After the job reports publication, verify public and staff access before resuming
+   intake. An imagery outage cannot block publication.
 
-STAGING keeps job history but redacts commands and removes request geometry and error
-text. Verified, unbanned staff keep their existing roles. Other retained accounts get
-`user`. Staff profiles are cleared, so sign-in may require onboarding again.
+The job uses [Cloud SQL import](https://cloud.google.com/sql/docs/postgres/import-export/import-export-sql)
+as `postgres` to run [login repair](scripts/branch_db/restore_logins.sql) on the
+destination. A temporary private object holds SQL with a one-use SCRAM verifier.
+No database rows or plaintext passwords enter the bucket. The restored owner becomes
+the STAGING login. The job clears the copied `postgres` password and disables the three
+known reader logins. It stops on unexpected logins. The restored owner must have
+`CREATEDB` and access to the maintenance database `postgres` for publication.
 
-**Before enabling**, rehearse on disposable Cloud SQL with synthetic data.
+After schema verification, [sanitization](scripts/branch_db/sanitize_staging.sql),
+scene URL replacement and the receipt commit together. The job checks the data,
+receipt and URLs before committing the database rename and permanent password together.
+Only then does it remove the tag. Job history remains with redacted commands and no
+request geometry or error text. Verified, unbanned staff retain their roles. Other
+retained accounts get `user`. Cleared staff profiles may require onboarding again.
 
-- Prove independent access controls keep raw data and backups inaccessible throughout
-  restore, including to direct clients with copied passwords. The PROD database name
-  keeps ordinary STAGING clients out until publication. It cannot prevent direct access.
-  Only the named database is sanitized. Check other databases separately since roles
-  are shared. Keep outbound delivery suppressed. Verify staff and public access afterward.
-- Verify IAM database authentication and a STAGING-only recovery login that can manage
-  the copied owner, readers and postgres roles, change ownership and rename the database.
-  On the restored instance, the job disables login and clears the passwords of active
-  readers `cerulean_snapshot_reader`, `cc_ro_ethan` and `cc_ro_skytruth`. It leaves
-  Cloud SQL's `cloudsqlsuperuser` role untouched. Unexpected logins stop the run
-  before any role changes. Verify operation and audit reads and deny access to
-  PROD and restore initiation. Confirm capacity against the selected backup.
-- Set repository variable `STAGING_REFRESH_INSTANCE` to the connection name for both
-  workflows. Allow the STAGING deploy identity to list operations and databases. Deploys
-  stop during restore and while the PROD-named copy exists.
-- Restrict the reviewer-protected `staging-refresh` environment to main. Set
-  `STAGING_REFRESH_WIF_PROVIDER`, `STAGING_RESTORE_ACCOUNT`, `STAGING_REFRESH_TITILER_URL`
-  (the STAGING `titiler_sentinel_url` output) and secret `STAGING_REFRESH_PASSWORD`.
-  Set `APPROVED_SCHEMA_SHA256` from TEST step 1 above using
-  `ddl_digest(sys.argv[1], skip_indexes=True)`. Standalone index changes need no
-  reapproval. Review new fields against the sanitizer before updating the digest.
-  Only after rehearsal set protected `STAGING_RESTORE_VERIFIED` to the connection name.
+<details>
+<summary>One-time STAGING setup and rehearsal</summary>
 
-On failure keep the copy isolated. Once login repair commits, a new approved dispatch
-with the original backup and exact `resume_operation` can resume that copy. The job
-checks the database marker and latest restore. A committed receipt skips cleanup.
-Without a matching marker, start a new approved restore or recover from the independent
-recovery point. Never rerun cleanup on a published database.
+- Require Cloud SQL connector enforcement (`REQUIRED`) on STAGING. Verify all clients
+  use connectors first. Restrict direct access, backup administration, other databases
+  and changes to the deny policy, tag bindings and instance configuration independently.
+  Only the named database is sanitized.
+- Create a dedicated [tag value](https://cloud.google.com/sql/docs/postgres/manage-tags)
+  and a project [IAM deny policy](https://cloud.google.com/iam/docs/deny-overview)
+  named `staging-refresh-isolation`. Leave the tag unbound. Generate the rule below
+  using the numeric key and value IDs and the dedicated refresh service account email.
+  Review it and install it once as a project administrator. The workflow only reads it.
+
+  ```sh
+  python - "$TAG_KEY" "$TAG_VALUE" "$RESTORE_ACCOUNT" <<'PY'
+  import json, sys
+  from scripts.branch_db.restore import isolation_policy
+  print(json.dumps({"rules": [{"denyRule": isolation_policy(*sys.argv[1:])}]}, indent=2))
+  PY
+  ```
+
+- Scope the refresh identity's Cloud SQL get, connect, import and tag binding rights
+  to the exact STAGING instance. Grant use of only this tag value. Allow reading the
+  tag, effective tags, policy, operations and audit logs. Do not grant restore,
+  project-wide Cloud SQL Admin or user-management permissions.
+  [Cloud SQL IAM conditions](https://cloud.google.com/sql/docs/postgres/iam-conditions)
+  cannot restrict the Users API to one instance.
+- Use a dedicated uniform-access bucket with public access prevention enforced.
+  Limit object creation and deletion to the refresh identity, allow it to read
+  bucket metadata, and grant the STAGING Cloud SQL service account object read.
+  Disable versioning and soft delete and expire stray objects after a day in case
+  a runner is cancelled. Protect the bucket like an administrative script.
+- Set repository variables `STAGING_REFRESH_INSTANCE` (connection name) and
+  `STAGING_REFRESH_TAG` (e.g. `tagValues/456`, paired with `tagKeys/123` above).
+  Allow the STAGING deploy identity to list effective tags, operations and databases.
+  Restrict the `staging-refresh` environment and workload identity to `main`.
+  Set `STAGING_REFRESH_WIF_PROVIDER`, `STAGING_RESTORE_ACCOUNT`, `STAGING_RECOVERY_BUCKET`,
+  `STAGING_REFRESH_TITILER_URL` (the STAGING `titiler_sentinel_url` output) and secret
+  `STAGING_REFRESH_PASSWORD`. Set `APPROVED_SCHEMA_SHA256` from TEST step 1 using
+  `ddl_digest(sys.argv[1], skip_indexes=True)`. Review new fields against the sanitizer
+  before updating the digest. Standalone index changes need no reapproval.
+- Rehearse on disposable Cloud SQL with synthetic data. Prove an ordinary connector
+  with a copied password and a direct client cannot access raw data during restore,
+  including after a failed job. Verify the tag survives restore, the refresh identity
+  cannot access PROD, login repair works and access returns only after validation.
+  Only then set `STAGING_RESTORE_VERIFIED` to the target connection name.
+
+</details>
+
+**On failure**, keep STAGING isolated. After login repair commits, dispatch again
+with the original backup and exact `resume_operation`. The job requires the tag,
+latest successful restore and matching database marker. A committed receipt skips
+cleanup. Without a marker, start a new approved restore or recover from the independent
+recovery point. If publication committed but tag removal failed, independently verify
+the matching receipt, sanitized database and absence of any newer restore before an
+administrator removes the tag. Never rerun cleanup on a published database.
+
 
 We are using [alembic](https://alembic.sqlalchemy.org/en/latest/tutorial.html) to run migration in our database. You can create a new revision using:
 ```sh

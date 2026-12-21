@@ -36,6 +36,147 @@ def gcloud(command, *args):
     return json.loads(data or "null")
 
 
+def tag_args(instance):
+    return (
+        f"--parent=//sqladmin.googleapis.com/projects/{PROJECT}/instances/{instance}",
+        f"--location={REGION}",
+    )
+
+
+def isolated(instance):
+    tag = os.environ["STAGING_REFRESH_TAG"]
+    bindings = gcloud(
+        "resource-manager tags bindings list", *tag_args(instance), "--effective"
+    )
+    return any(b["tagValue"] == tag and not b.get("inherited") for b in bindings)
+
+
+def isolation_policy(key, value, account):
+    return {
+        "deniedPrincipals": ["principalSet://goog/public:all"],
+        "exceptionPrincipals": [
+            f"principal://iam.googleapis.com/projects/-/serviceAccounts/{account}"
+        ],
+        "deniedPermissions": [
+            f"cloudsql.googleapis.com/instances.{permission}"
+            for permission in (
+                "connect",
+                "executeSql",
+                "executeSqlReadOnly",
+                "export",
+                "clone",
+                "import",
+            )
+        ],
+        "denialCondition": {"expression": f"resource.matchTagId('{key}', '{value}')"},
+    }
+
+
+def check_isolation(instance, *, before_lock=False):
+    env = os.environ
+    info = gcloud("sql instances describe", instance)
+    require(
+        info["connectionName"] == env["STAGING_REFRESH_INSTANCE"]
+        and info["state"] == "RUNNABLE"
+        and info["settings"].get("connectorEnforcement") == "REQUIRED",
+        "Require the exact running STAGING instance with connector enforcement",
+    )
+    tag = gcloud("resource-manager tags values describe", env["STAGING_REFRESH_TAG"])
+    policy = gcloud(
+        "iam policies get",
+        "staging-refresh-isolation",
+        "--kind=denypolicies",
+        "--attachment-point=cloudresourcemanager.googleapis.com/projects/734798842681",
+    )
+    expected = isolation_policy(tag["parent"], tag["name"], env["RESTORE_ACCOUNT"])
+    rules = [item["denyRule"] for item in policy["rules"] if "denyRule" in item]
+    require(
+        tag["name"] == env["STAGING_REFRESH_TAG"]
+        and any(
+            rule.get("deniedPrincipals") == expected["deniedPrincipals"]
+            and rule.get("exceptionPrincipals") == expected["exceptionPrincipals"]
+            and set(rule["deniedPermissions"]) >= set(expected["deniedPermissions"])
+            and not rule.get("exceptionPermissions")
+            and rule.get("denialCondition", {}).get("expression")
+            == expected["denialCondition"]["expression"]
+            for rule in rules
+        ),
+        "Missing STAGING isolation policy",
+    )
+    if not before_lock:
+        require(isolated(instance), "STAGING isolation tag missing")
+
+
+def set_isolation(instance, lock):
+    gcloud(
+        "resource-manager tags bindings " + ("create" if lock else "delete"),
+        *tag_args(instance),
+        "--tag-value=" + os.environ["STAGING_REFRESH_TAG"],
+    )
+    for _ in range(30):
+        if isolated(instance) == lock:
+            return
+        time.sleep(5)
+    raise Blocked("Could not verify STAGING isolation tag change")
+
+
+def login_sql(db, marker, resume):
+    from psycopg import pq, sql
+
+    # libpq needs a connection handle to generate SCRAM verifiers. With the
+    # algorithm specified it needs no authenticated connection or server query.
+    handle = pq.PGconn.connect_start(b"host=127.0.0.1 port=5434 dbname=postgres")
+    try:
+        verifier = handle.encrypt_password(
+            db["password"].encode(), db["user"].encode(), b"scram-sha-256"
+        ).decode("ascii")
+    finally:
+        handle.finish()
+    return (
+        sql.SQL(Path(__file__).with_name("restore_logins.sql").read_text())
+        .format(
+            source=sql.Literal(SOURCE),
+            source_id=sql.Identifier(SOURCE),
+            live=sql.Literal(db["user"]),
+            live_id=sql.Identifier(db["user"]),
+            readers=sql.SQL(", ").join(map(sql.Literal, sorted(COPIED_READERS))),
+            resume=sql.Literal(bool(resume)),
+            marker=sql.Literal(marker),
+            verifier=sql.Literal(verifier),
+        )
+        .as_string()
+    )
+
+
+def recovery_bucket():
+    from google.cloud import storage
+
+    bucket = storage.Client().get_bucket(os.environ["STAGING_RECOVERY_BUCKET"])
+    iam = bucket.iam_configuration
+    require(
+        iam.public_access_prevention == "enforced"
+        and iam.uniform_bucket_level_access_enabled,
+        "Require a private recovery bucket with uniform access",
+    )
+    return bucket
+
+
+def repair_logins(instance, statement):
+    bucket = recovery_bucket()
+    blob = bucket.blob(f"recovery-{secrets.token_hex(16)}.sql")
+    blob.upload_from_string(statement, if_generation_match=0)
+    try:
+        gcloud(
+            "sql import sql",
+            instance,
+            f"gs://{bucket.name}/{blob.name}",
+            "--database=postgres",
+            "--user=postgres",
+        )
+    finally:
+        blob.delete(if_generation_match=blob.generation)
+
+
 def restores(instance):
     return gcloud(
         "sql operations list",
@@ -53,6 +194,7 @@ def wait_for_restore(instance, backup):
     start = time.time()
     print(f"Waiting for Console restore of {backup} to {instance}.", flush=True)
     while time.time() < start + 7200:
+        require(isolated(instance), "STAGING isolation tag missing")
         recent = [op for op in restores(instance) if inserted(op) >= start]
         require(len(recent) <= 1, "Competing restores")
         if recent and recent[0]["status"] == "DONE":
@@ -103,27 +245,42 @@ def refresh(instance):
         and re.fullmatch("[0-9a-f]{64}", env["APPROVED_SCHEMA_SHA256"])
         and env["RECOVERY_CONFIRMED"] == "true"
         and env["STAGING_REFRESH_PASSWORD"]
-        and account,
+        and re.fullmatch(
+            r"[a-z][a-z0-9-]+@cerulean-338116\.iam\.gserviceaccount\.com", account
+        )
+        and re.fullmatch(r"tagValues/[0-9]+", env["STAGING_REFRESH_TAG"])
+        and re.fullmatch(
+            r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", env["STAGING_RECOVERY_BUCKET"]
+        ),
         "Missing reviewed refresh inputs",
     )
-    info = gcloud("sql instances describe", instance)
-    require(
-        info["connectionName"] == env["STAGING_REFRESH_INSTANCE"]
-        and info["state"] == "RUNNABLE"
-        and any(
-            flag["name"] == "cloudsql.iam_authentication" and flag.get("value") == "on"
-            for flag in info["settings"].get("databaseFlags", [])
-        ),
-        "STAGING or recovery login unavailable",
-    )
-
+    if not resume:
+        check_isolation(instance, before_lock=True)
+        recovery_bucket()
+        previous = restores(instance)
+        require(all(op["status"] == "DONE" for op in previous), "Restore in progress")
+        if not isolated(instance):
+            set_isolation(instance, True)
+        # Existing connectors can still hold a one-hour client certificate.
+        print(
+            "STAGING isolated. Waiting 65 minutes for connector certificates to expire.",
+            flush=True,
+        )
+        time.sleep(65 * 60)
+        require(
+            {op["name"] for op in restores(instance)}
+            == {op["name"] for op in previous},
+            "Unexpected restore during isolation. Keep the copy isolated.",
+        )
+    check_isolation(instance)
     operation = resume or wait_for_restore(instance, backup)
+    require(re.fullmatch("[a-zA-Z0-9_-]+", operation), "Invalid restore ID")
     marker = f"cerulean-refresh:{operation}:{backup}"
-    admin = deploy.local(5435, account.removesuffix(".gserviceaccount.com"), "")
     db = deploy.local(5434, live, secrets.token_urlsafe(32), SOURCE)
     digest = hashlib.sha256(SQL).hexdigest()
 
     def check():
+        check_isolation(instance)
         operations = restores(instance)
         require(
             operations and all(o["status"] == "DONE" for o in operations),
@@ -142,52 +299,7 @@ def refresh(instance):
 
     check()
     print(f"Verifying STAGING copy for restore {operation}.", flush=True)
-    with psycopg.connect(**admin, connect_timeout=30) as conn:
-        names = """
-            SELECT datname, shobj_description(oid,'pg_database') FROM pg_database
-            WHERE datname IN (%s, %s)
-        """
-        databases = dict(conn.execute(names, (SOURCE, live)).fetchall())
-        require(
-            SOURCE in databases and live not in databases,
-            "No unambiguous pending PROD copy",
-        )
-        require(
-            not resume or databases[SOURCE] == marker,
-            "Restore does not match the original refresh",
-        )
-        clients = conn.execute("""
-            SELECT pid FROM pg_stat_activity WHERE backend_type='client backend'
-            AND pid<>pg_backend_pid() AND usename NOT LIKE 'cloudsql%'
-        """).fetchall()
-        require(not clients, "Drain database clients")
-        logins = conn.execute("""
-            SELECT rolname FROM pg_roles WHERE rolcanlogin AND rolname NOT IN
-            (current_user,'postgres','cloudsqladmin','cloudsqlagent','cloudsqlconnpooladmin',
-             'cloudsqlimportexport','cloudsqllogical','cloudsqlobservability','cloudsqlreplica',
-             'cloudsqlsuperuser')
-        """)
-        roles = {r[0] for r in logins}
-        require(
-            roles - COPIED_READERS == {live if resume else SOURCE},
-            "Unexpected restored logins",
-        )
-        if not resume:
-            conn.execute(f"""
-                ALTER ROLE "{SOURCE}" RENAME TO "{live}";
-                ALTER ROLE postgres PASSWORD NULL;
-                ALTER DATABASE "{SOURCE}" OWNER TO "{live}";
-                REVOKE CONNECT ON DATABASE "{SOURCE}" FROM PUBLIC
-            """)
-            # A retry must identify this exact copy before changing any credentials.
-            deploy.mark(conn, SOURCE, marker)
-        for reader in roles & COPIED_READERS:
-            conn.execute(
-                psycopg.sql.SQL("ALTER ROLE {} NOLOGIN PASSWORD NULL").format(
-                    psycopg.sql.Identifier(reader)
-                )
-            )
-        conn.pgconn.change_password(live.encode(), db["password"].encode())
+    repair_logins(instance, login_sql(db, marker, resume))
 
     with tempfile.TemporaryDirectory() as directory:
         schema = Path(directory) / "public.dump"
@@ -197,6 +309,14 @@ def refresh(instance):
             == env["APPROVED_SCHEMA_SHA256"],
             "Unexpected public schema",
         )
+
+    def verify_receipt(connection):
+        receipt = connection.execute("""
+            SELECT operation,digest FROM staging_restore.receipt
+            WHERE db=(SELECT oid FROM pg_database WHERE datname=current_database()) AND login=session_user
+        """).fetchall()
+        require(receipt == [(operation, digest)], "Invalid sanitizer receipt")
+
     with psycopg.connect(**db) as conn:
         check()
         receipt = conn.execute(
@@ -218,21 +338,22 @@ def refresh(instance):
                 (operation, digest),
             )
     with psycopg.connect(**db) as conn:
-        receipt = conn.execute("""
-            SELECT operation,digest FROM staging_restore.receipt
-            WHERE db=(SELECT oid FROM pg_database WHERE datname=current_database()) AND login=session_user
-        """).fetchall()
-        require(receipt == [(operation, digest)], "Invalid sanitizer receipt")
+        verify_receipt(conn)
     snapshot.validate(db, full=True)
     snapshot.check_scene_urls(db, endpoint)
     check()
     # Publish the STAGING database and permanent password together, only after validation.
-    with psycopg.connect(**admin) as conn:
+    with psycopg.connect(**dict(db, dbname="postgres")) as conn:
         deploy.mark(conn, SOURCE, None)
         conn.execute(f'ALTER DATABASE "{SOURCE}" RENAME TO "{live}"')
         conn.pgconn.change_password(
             live.encode(), env["STAGING_REFRESH_PASSWORD"].encode()
         )
+    published = dict(db, dbname=live, password=env["STAGING_REFRESH_PASSWORD"])
+    with psycopg.connect(**published, connect_timeout=30) as conn:
+        verify_receipt(conn)
+    check()
+    set_isolation(instance, False)
     print(f"Published sanitized STAGING database for {operation}.")
 
 
@@ -255,6 +376,8 @@ def main(action):
             all(db["name"] != SOURCE for db in databases),
             "STAGING has an unpublished PROD copy",
         )
+        if os.environ.get("STAGING_REFRESH_TAG"):
+            require(not isolated(instance), "STAGING is isolated for maintenance")
         return
     require(action == "refresh", "Invalid operation")
     refresh(instance)
