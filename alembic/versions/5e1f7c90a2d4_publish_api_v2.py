@@ -100,9 +100,18 @@ def _track_updates() -> None:
 
         CREATE TABLE api_private.detection_version (
             slick_id bigint PRIMARY KEY REFERENCES public.slick(id) ON DELETE CASCADE,
-            updated_at timestamptz NOT NULL
+            updated_at timestamptz NOT NULL,
+            max_source_score float8
         );
         CREATE INDEX idx_api_detection_updated ON api_private.detection_version (updated_at, slick_id);
+        CREATE INDEX idx_api_detection_score ON api_private.detection_version (max_source_score DESC NULLS LAST);
+
+        -- VOLATILE reads the latest scores after a wait for another writer.
+        CREATE FUNCTION api_private.best_score(bigint) RETURNS float8 LANGUAGE sql VOLATILE AS $$
+            SELECT max(a.collated_score) FROM public.slick_to_source a
+            JOIN public.source s ON s.id = a.source JOIN public.source_type t ON t.id = s.type
+            WHERE a.slick = $1 AND a.active AND a.hitl_verification IS NOT FALSE AND t.short_name <> 'NATURAL'
+        $$;
 
         CREATE FUNCTION api_private.touch_detection() RETURNS trigger
         LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
@@ -121,9 +130,10 @@ def _track_updates() -> None:
                 ids := ARRAY[OLD.slick, NEW.slick];
             END IF;
             -- Joining slick skips detections deleted in the same transaction.
-            INSERT INTO api_private.detection_version AS v (slick_id, updated_at)
-            SELECT id, clock_timestamp() FROM public.slick WHERE id = ANY(ids) ORDER BY id
-            ON CONFLICT (slick_id) DO UPDATE SET updated_at = clock_timestamp()
+            INSERT INTO api_private.detection_version AS v
+            SELECT id, clock_timestamp(), api_private.best_score(id) FROM public.slick WHERE id = ANY(ids) ORDER BY id
+            ON CONFLICT (slick_id) DO UPDATE SET updated_at = clock_timestamp(),
+                max_source_score = api_private.best_score(v.slick_id)
             -- Write once per transaction. PostgreSQL rechecks the foreign key when
             -- a transaction updates its own row, and that waits for ASA's slick lock.
             WHERE v.xmin <> pg_current_xact_id()::xid;
@@ -406,7 +416,7 @@ def _publish_detections() -> None:
                s.perimeter AS perimeter_m, s.polsby_popper, s.fill_factor,
                s.aspect_ratio_factor, s.geometric_slick_potential,
                c.short_name AS classification, c.long_name AS classification_name,
-               review.update_time AS reviewed_at, score.max_source_score, v.updated_at,
+               review.update_time AS reviewed_at, v.max_source_score, v.updated_at,
                CASE
                  WHEN NOT s.active THEN 'inactive'
                  WHEN {_family("NOT_OIL")} THEN 'reviewed_not_oil'
@@ -439,7 +449,7 @@ def _publish_detections() -> None:
                   WHERE type = (SELECT id FROM public.source_type WHERE short_name = 'NATURAL')
               )
         ) score ON true
-        LEFT JOIN api_private.detection_version v ON v.slick_id = s.id;
+        JOIN api_private.detection_version v ON v.slick_id = s.id;
 
         CREATE VIEW api.raw_detections AS
         SELECT s.id, s.slick_timestamp, s.geometry::geometry AS geometry,

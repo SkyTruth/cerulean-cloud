@@ -21,13 +21,13 @@ def seed_detection_versions(cursor, batch_size=5000):
                 SELECT id, create_time FROM public.slick
                 WHERE id BETWEEN %s AND %s ORDER BY id LIMIT %s
             ), seeded AS (
-                INSERT INTO api_private.detection_version (slick_id, updated_at)
+                INSERT INTO api_private.detection_version
                 SELECT s.id, greatest(
                     s.create_time,
                     (SELECT max(h.update_time) FROM public.hitl_slick h WHERE h.slick = s.id),
                     (SELECT max(greatest(a.create_time, a.hitl_time))
                      FROM public.slick_to_source a WHERE a.slick = s.id)
-                ) AT TIME ZONE 'UTC'
+                ) AT TIME ZONE 'UTC', api_private.best_score(s.id)
                 FROM batch s
                 WHERE NOT EXISTS (
                     SELECT 1 FROM api_private.detection_version v WHERE v.slick_id = s.id

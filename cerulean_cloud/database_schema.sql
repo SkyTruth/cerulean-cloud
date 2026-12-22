@@ -43,6 +43,19 @@ COMMENT ON EXTENSION postgis IS 'PostGIS geometry, geography, and raster spatial
 
 
 --
+-- Name: best_score(bigint); Type: FUNCTION; Schema: api_private; Owner: -
+--
+
+CREATE FUNCTION api_private.best_score(bigint) RETURNS double precision
+    LANGUAGE sql
+    AS $_$
+            SELECT max(a.collated_score) FROM public.slick_to_source a
+            JOIN public.source s ON s.id = a.source JOIN public.source_type t ON t.id = s.type
+            WHERE a.slick = $1 AND a.active AND a.hitl_verification IS NOT FALSE AND t.short_name <> 'NATURAL'
+        $_$;
+
+
+--
 -- Name: publish_new_areas(); Type: FUNCTION; Schema: api_private; Owner: -
 --
 
@@ -90,9 +103,10 @@ CREATE FUNCTION api_private.touch_detection() RETURNS trigger
                 ids := ARRAY[OLD.slick, NEW.slick];
             END IF;
             -- Joining slick skips detections deleted in the same transaction.
-            INSERT INTO api_private.detection_version AS v (slick_id, updated_at)
-            SELECT id, clock_timestamp() FROM public.slick WHERE id = ANY(ids) ORDER BY id
-            ON CONFLICT (slick_id) DO UPDATE SET updated_at = clock_timestamp()
+            INSERT INTO api_private.detection_version AS v
+            SELECT id, clock_timestamp(), api_private.best_score(id) FROM public.slick WHERE id = ANY(ids) ORDER BY id
+            ON CONFLICT (slick_id) DO UPDATE SET updated_at = clock_timestamp(),
+                max_source_score = api_private.best_score(v.slick_id)
             -- Write once per transaction. PostgreSQL rechecks the foreign key when
             -- a transaction updates its own row, and that waits for ASA's slick lock.
             WHERE v.xmin <> pg_current_xact_id()::xid;
@@ -616,7 +630,8 @@ CREATE VIEW api_private.candidates AS
 
 CREATE TABLE api_private.detection_version (
     slick_id bigint NOT NULL,
-    updated_at timestamp with time zone NOT NULL
+    updated_at timestamp with time zone NOT NULL,
+    max_source_score double precision
 );
 
 
@@ -691,7 +706,7 @@ CREATE VIEW api_private.screened_detections AS
     c.short_name AS classification,
     c.long_name AS classification_name,
     review.update_time AS reviewed_at,
-    score.max_source_score,
+    v.max_source_score,
     v.updated_at,
         CASE
             WHEN (NOT s.active) THEN 'inactive'::text
@@ -753,7 +768,7 @@ CREATE VIEW api_private.screened_detections AS
                   WHERE (source.type = ( SELECT source_type.id
                            FROM public.source_type
                           WHERE (source_type.short_name = 'NATURAL'::text)))))))) score ON (true))
-     LEFT JOIN api_private.detection_version v ON ((v.slick_id = s.id)));
+     JOIN api_private.detection_version v ON ((v.slick_id = s.id)));
 
 
 --
@@ -2968,6 +2983,13 @@ ALTER TABLE ONLY public.users
 
 ALTER TABLE ONLY public.verifications
     ADD CONSTRAINT verifications_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: idx_api_detection_score; Type: INDEX; Schema: api_private; Owner: -
+--
+
+CREATE INDEX idx_api_detection_score ON api_private.detection_version USING btree (max_source_score DESC NULLS LAST);
 
 
 --

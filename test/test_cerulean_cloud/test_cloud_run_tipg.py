@@ -593,6 +593,7 @@ def check_source_evidence(db):
     db.execute(
         "UPDATE slick_to_source SET source=3, collated_score=-0.6, hitl_verification=true WHERE id=16"
     )
+    db.execute("SET CONSTRAINTS ALL IMMEDIATE")
     assert db.execute("""
         SELECT max_source_score, source_ids FROM api.curated_slicks WHERE id=2
     """).fetchone() == (-0.6, {"DARK": ["D85"], "NATURAL": ["seep"]})
@@ -733,6 +734,7 @@ def check_reviewed_origins(db):
         SELECT 10 + r.slick, r.slick, u.id, c.id, '2025-05-09'
         FROM (VALUES (1,'NATURAL'), (2,'ANTHRO'), (5,'COIN_VESSEL'), (6,'INFRA')) r(slick,code)
         JOIN cls c ON c.short_name=r.code JOIN users u ON u.email='review@example.org';
+        SET CONSTRAINTS ALL IMMEDIATE;
     """)
     assert db.execute("""
         SELECT id, curation_exclusion_reason, source_count, verified_source_count
