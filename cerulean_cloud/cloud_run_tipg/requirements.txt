@@ -1,6 +1,7 @@
 pydantic-settings
 asyncpg>=0.30
-tipg~=1.0.0
+# handler.py overrides internals of this version. Rerun its tests before changing it.
+tipg==1.0.1
 uvicorn[standard]
 mangum
 PyYAML

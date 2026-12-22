@@ -10,10 +10,12 @@ Make sure to set in your environment:
 
 """
 
+import asyncio
+import json
 import logging
 import math
 import re
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -24,7 +26,7 @@ from typing import Any, List, Literal, Optional
 import asyncpg
 import jinja2
 import pydantic_settings
-from buildpg import Func, RawDangerous, SqlBlock, V, clauses
+from buildpg import Func, RawDangerous, SqlBlock, V, clauses, funcs
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from geojson_pydantic import MultiPolygon, Polygon
@@ -54,6 +56,8 @@ from tipg.errors import (
     DEFAULT_STATUS_CODES,
     InvalidDatetime,
     InvalidGeometryColumnName,
+    InvalidPropertyName,
+    TiPgError,
     add_exception_handlers,
 )
 from tipg.factory import Endpoints
@@ -165,14 +169,41 @@ app.state.guide_templates = templates
 _curated_request = ContextVar("curated_request", default=False)
 
 
-def _normalize_nulls(node):
-    """TiPG 1.0.1 ignores IsNull.not_ but honors an explicit NOT node."""
+def _normalize_filter(node):
+    """Rewrite the CQL2 nodes that TiPG 1.0.1 renders incorrectly."""
+    if isinstance(node, list):
+        return [_normalize_filter(child) for child in node]
+    # Bind time literals as instants. A bare parameter takes the column's type,
+    # and asyncpg rejects UTC offsets for columns without a time zone. The
+    # session runs in UTC, so naive columns and dates compare correctly.
+    if isinstance(node, datetime):
+        instant = node if node.tzinfo else node.replace(tzinfo=timezone.utc)
+        return ast.Function("to_timestamp", [instant.timestamp()])
+    if not isinstance(node, ast.Node):
+        return node
+    for name, child in vars(node).items():
+        setattr(node, name, _normalize_filter(child))
+    # The text parser reads DATE('2025-05-01') as a function call.
+    if isinstance(node, ast.Function) and node.name == "date":
+        if isinstance(node.arguments[0], str):
+            return _normalize_filter(datetime.strptime(node.arguments[0], "%Y-%m-%d"))
+    # TiPG ignores IsNull.not_ but honors an explicit NOT node.
     if isinstance(node, ast.IsNull) and node.not_:
         return ast.Not(ast.IsNull(node.lhs, False))
-    if isinstance(node, ast.Combination):
-        return type(node)(_normalize_nulls(node.lhs), _normalize_nulls(node.rhs))
-    if isinstance(node, ast.Not):
-        return ast.Not(_normalize_nulls(node.sub_node))
+    # TiPG applies both bounds to one expression: "id >= 1 <= 2".
+    if isinstance(node, ast.Between):
+        both = ast.And(
+            ast.GreaterEqual(node.lhs, node.low), ast.LessEqual(node.lhs, node.high)
+        )
+        return ast.Not(both) if node.not_ else both
+    # TiPG binds the options as one array, which cannot hold expressions.
+    if isinstance(node, ast.In) and any(
+        isinstance(option, ast.Node) for option in node.sub_nodes
+    ):
+        either = ast.Or.from_items(
+            *(ast.Equal(node.lhs, option) for option in node.sub_nodes)
+        )
+        return ast.Not(either) if node.not_ else either
     return node
 
 
@@ -187,12 +218,11 @@ def _collection_filter(
         raise HTTPException(422, "Use filter-lang with a filter expression.")
     try:
         # The text and JSON parsers raise different syntax and grammar errors.
-        node = filter_query(query, filter_lang)
+        return _normalize_filter(filter_query(query, filter_lang))
     except Exception as exc:
         raise HTTPException(
             422, "Check the CQL2 filter syntax and filter-lang."
         ) from exc
-    return _normalize_nulls(node)
 
 
 def _collection_bbox(request: Request, bbox: Optional[str] = Query(None)):
@@ -225,10 +255,17 @@ _AREA_FILTERS = {
     "area_id": ("api.curated_slicks", "api.area_associations"),
 }
 _SOURCE_FILTERS = {"source_type", "source_ext_id"}
-_ITEM_CONTROLS = frozenset(
-    "f ids datetime bbox properties filter filter-lang geom-column datetime-column "
-    "limit offset bbox-only simplify sortby count cursor".split()
-).union(_AREA_FILTERS)
+# NULLS LAST would bypass the indexes on these columns.
+_NEVER_NULL = frozenset(
+    "id slick_id area_id area_m2 length_m perimeter_m polsby_popper fill_factor".split()
+)
+_TILE_CONTROLS = frozenset(
+    "ids datetime bbox properties filter filter-lang geom-column datetime-column "
+    "limit sortby".split()
+)
+_ITEM_CONTROLS = _TILE_CONTROLS.union(
+    "f offset bbox-only simplify count cursor".split(), _AREA_FILTERS
+)
 
 
 def _check_datetime_interval(value: str | None):
@@ -272,7 +309,12 @@ async def _collection_access(request: Request):
         raise HTTPException(
             422, "Check the IDs and filter values against the collection's queryables."
         ) from exc
-    except (asyncpg.UndefinedFunctionError, asyncpg.DatatypeMismatchError) as exc:
+    except (
+        asyncpg.SyntaxOrAccessError,
+        asyncpg.FeatureNotSupportedError,
+        asyncpg.ReadOnlySQLTransactionError,
+        asyncpg.InternalServerError,  # PostGIS reports bad geometry arguments here.
+    ) as exc:
         if "filter" not in params:
             raise
         raise HTTPException(
@@ -293,7 +335,45 @@ async def _setup_connection(conn):
             SET statement_timeout = '10s';
             SET from_collapse_limit = 20;
             SET join_collapse_limit = 20;
+            SET plan_cache_mode = force_custom_plan;
         """)
+
+
+class _SharedPool:
+    """Limit v2 to half the connections, so v1 always has some left."""
+
+    # Half the statement timeout. A burst of ordinary queries clears within it.
+    # A longer wait means slow queries hold every slot.
+    wait = 5
+
+    def __init__(self, pool, size: int):
+        self._pool = pool
+        self._v2_slots = asyncio.Semaphore(max(1, size // 2))
+
+    def __getattr__(self, name):
+        return getattr(self._pool, name)
+
+    def acquire(self, **kwargs):
+        if _curated_request.get():
+            return self._acquire_v2()
+        return self._pool.acquire(**kwargs)
+
+    @asynccontextmanager
+    async def _acquire_v2(self):
+        # Hold a slot only with its connection. Requests take connections one
+        # after another, so none waits for a slot while holding one.
+        async with AsyncExitStack() as held:
+            try:
+                async with asyncio.timeout(self.wait):
+                    await held.enter_async_context(self._v2_slots)
+                    conn = await held.enter_async_context(self._pool.acquire())
+            except TimeoutError as exc:
+                raise HTTPException(
+                    503,
+                    "The API is busy. Retry in a few seconds.",
+                    headers={"Retry-After": "5"},
+                ) from exc
+            yield conn
 
 
 class _PagedCollection(PgCollection):
@@ -303,6 +383,30 @@ class _PagedCollection(PgCollection):
     _class_filters: dict[str, list[str]] = {}
     _area_filter: Optional[SqlBlock] = None
     _source_filter: Optional[SqlBlock] = None
+    _csv: bool = False
+
+    def _sortby(self, sortby):
+        """Break ties by ID, so pages neither drop nor repeat rows."""
+        keys = [key.strip() for key in (sortby or "id").split(",")]
+        names = [key[1:].strip() if key[:1] in "+-" else key for key in keys]
+        # A slick and area pair is already unique.
+        if "id" not in names and not {"slick_id", "area_id"}.issubset(names):
+            # Keep the last direction, so one index on (slick_timestamp, id)
+            # serves both oldest first and newest first.
+            keys.append("-id" if keys[-1].startswith("-") else "id")
+            names.append("id")
+        order = []
+        for key, name in zip(keys, names):
+            column = self.get_column(name)
+            if not column:
+                raise InvalidPropertyName(f"Property {name} does not exist.")
+            term = V(name)
+            if key.startswith("-"):
+                term = term.desc()
+                if column.json_type == "number" and name not in _NEVER_NULL:
+                    term = term.nulls_last()
+            order.append(term)
+        return clauses.OrderBy(*order)
 
     async def _features_query(self, *args, **kwargs):
         # Cerulean stores naive timestamps in UTC. Keep indexed columns intact
@@ -313,6 +417,10 @@ class _PagedCollection(PgCollection):
             for name in naive:
                 if isinstance(value := props.get(name), datetime):
                     props[name] = value.replace(tzinfo=timezone.utc)
+            if self._csv:
+                for name, value in props.items():
+                    if isinstance(value, (dict, list)):
+                        props[name] = json.dumps(value, ensure_ascii=False)
             yield row
 
     def _datetime_filter_to_sql(self, interval, dt_name):
@@ -358,21 +466,32 @@ class _PagedCollection(PgCollection):
             ) from exc
 
     def _where(self, **filters):
-        if self._class_filters:
-            # Replace TiPG's equality on the requested codes, leaving CQL2 exact.
-            filters["properties"] = [
-                (key, value)
-                for key, value in filters["properties"]
-                if key not in self._class_filters
-            ]
+        equalities, instants = [], []
+        for key, value in filters.get("properties") or []:
+            if key in self._class_filters:
+                continue  # Added below with subclasses. CQL2 stays exact.
+            if self.get_column(key).is_datetime:
+                instants.append((key, value))
+                continue
+            if key == "source_type":
+                value = value.strip().upper()
+            equalities.append((key, value))
+        filters["properties"] = equalities
         try:
             where = super()._where(**filters)
-        except TypeError as exc:
+        except (HTTPException, TiPgError):
+            raise
+        except Exception as exc:
             if filters.get("cql") is None:
                 raise
             raise HTTPException(
                 422, "Check the field names and types in filter."
             ) from exc
+        for key, value in instants:
+            # Casting to the type of a naive column would drop the UTC offset.
+            where.logic &= V(key) == funcs.cast(
+                funcs.cast(value, "text"), "timestamptz"
+            )
         for key, codes in self._class_filters.items():
             field = "id" if self.id == "api.classification_catalog" else key
             where.logic &= V(field) == Func("ANY", codes)
@@ -426,6 +545,8 @@ class _PagedCollection(PgCollection):
         params = request.query_params
         curated = self.id == "api.curated_slicks"
         controls = _ITEM_CONTROLS | _SOURCE_FILTERS if curated else _ITEM_CONTROLS
+        if request.scope["route"].name == "collection_get_tile":
+            controls = _TILE_CONTROLS
         for key in params:
             if key == "tag" or key.startswith("utm_"):
                 continue
@@ -471,32 +592,29 @@ class _PagedCollection(PgCollection):
             )
         if "datetime" in params and not self.datetime_columns:
             raise HTTPException(422, f"{self.id} has no datetime column.")
-        if (
-            curated
-            and params.get("source_type") == "DARK"
-            and "source_ext_id" not in params
-        ):
+        source_type = params.get("source_type", "").strip().upper()
+        if curated and source_type == "DARK" and "source_ext_id" not in params:
             raise HTTPException(
                 422,
                 "Use source_type=DARK on api.source_associations. DARK IDs encode estimated length and can repeat.",
             )
-        if curated and params.keys() & _SOURCE_FILTERS:
-            if not _SOURCE_FILTERS.issubset(params):
-                raise HTTPException(422, "Use source_type and source_ext_id together.")
+        if curated and len(params.keys() & _SOURCE_FILTERS) == 1:
+            raise HTTPException(422, "Use source_type and source_ext_id together.")
+        if source_type:
             async with request.app.state.pool.acquire() as conn:
                 if not await conn.fetchval(
-                    "SELECT 1 FROM api.source_type_catalog WHERE id = $1",
-                    params["source_type"],
+                    "SELECT 1 FROM api.source_type_catalog WHERE id = $1", source_type
                 ):
                     raise HTTPException(
                         422, "Choose one code from api.source_type_catalog."
                     )
+        if curated and source_type:
             # Match one public pair without multiplying slicks or narrowing source_ids.
             candidates = clauses.Clauses(
                 clauses.Select(["slick_id"]),
                 clauses.From("api_private.candidates"),
                 clauses.Where(
-                    (V("source_type") == params["source_type"])
+                    (V("source_type") == source_type)
                     & (V("source_ext_id") == params["source_ext_id"])
                 ),
             )
@@ -552,6 +670,11 @@ class _PagedCollection(PgCollection):
 
     async def features(self, request: Request, *, limit=None, offset=None, **kwargs):
         params = request.query_params
+        # A polygon search returns GeoJSON whatever its Accept header says.
+        self._csv = (
+            request.scope["route"].name != "search"
+            and ItemsOutputType(request, params.get("f")) == MediaType.csv
+        )
         if "itemId" in request.path_params:
             # The public pair ID is text. Use its indexed numeric keys for reads.
             if self.id == "api.area_associations":
@@ -595,13 +718,16 @@ class _PagedCollection(PgCollection):
             page = await self._page(request, limit, offset, kwargs)
         # TiPG 1.0 reads the first CSV row after sending headers. Stop before
         # streaming when there is no row to supply column names.
-        if (
-            not page["items"]
-            and request.scope["route"].name == "items"
-            and ItemsOutputType(request, params.get("f")) == MediaType.csv
-        ):
+        if self._csv and not page["items"]:
             raise HTTPException(204)
         return page
+
+    async def get_tile(self, request: Request, **kwargs):
+        await self._prepare_filters(request)
+        # TiPG 1.0 writes invalid SQL for a tile without attributes.
+        if not self.columns(kwargs["properties"]):
+            raise HTTPException(422, "Request at least one property in a tile.")
+        return await super().get_tile(request, **kwargs)
 
     async def _page(self, request, limit, offset, kwargs):
         params = request.query_params
@@ -656,6 +782,7 @@ async def _collection(request: Request, collection=Depends(CollectionParams)):
         "item",
         "items",
         "search",
+        "collection_get_tile",
     ):
         # Keep page state off the shared catalog entry.
         return _PagedCollection.model_construct(**vars(collection))
@@ -861,6 +988,7 @@ async def _initialize_db(app: FastAPI):
         schemas=db_settings.schemas,
         setup=_setup_connection,
     )
+    app.state.pool = _SharedPool(app.state.pool, postgres_settings.db_max_conn_size)
     await register_collection_catalog(app, db_settings=db_settings)
 
 

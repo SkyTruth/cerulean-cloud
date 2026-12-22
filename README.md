@@ -4,7 +4,9 @@ For most users, we recommend using the [Cerulean web application](https://cerule
 
 For users who want to directly access and download potential oil slick detection data, we provide programmatic free access to an [OGC compliant API](https://api.cerulean.skytruth.org/).
 
-Start with the [interactive v2 explorer](https://skytruth.github.io/cerulean-cloud/). Edit a request, press **Send** to query the selected server and inspect results on a map or as GeoJSON. Use `api.curated_slicks` for detections of possible human-caused oil pollution, `api.scene_inventory` for recorded scenes including zero detections, and `api.raw_detections` to check a missing ID or audit exclusions. Requests require a deployment listing the relevant collection. See the [v2 query guide](docs/agent-skills/cerulean-investigation/references/api.md) and [Cerulean investigation skill](docs/agent-skills/cerulean-investigation/SKILL.md) for reproducible investigations.
+Start with the [API guide](https://api.cerulean.skytruth.org/guide) for queries, data definitions and interpretation. The API serves this guide itself, so it describes the version that is running. Automated clients can also use the [Cerulean investigation skill](https://api.cerulean.skytruth.org/skills/cerulean-investigation/SKILL.md).
+
+API v2 collections have names that start with `api.`, such as `api.curated_slicks`. The [collection list](https://api.cerulean.skytruth.org/collections) shows whether they are available. API v1, the `public.*` collections, is deprecated on **February 15, 2027**. Its endpoints stay available after that date, and no removal date is set. For v1, [run the example notebook in Colab](https://colab.research.google.com/github/SkyTruth/cerulean-cloud/blob/main/notebooks/Cerulean%20API%20Guide.ipynb). The [v1 reference](docs/agent-skills/cerulean-investigation/references/legacy-v1.md) maps saved queries to v2.
 
 
 # cerulean-cloud
@@ -35,7 +37,7 @@ For each of these deployments there exists a configuration directory that includ
 
 __Initial deployment__
 
-If you are deploying a completely new stack, make sure to create matching configuration files in `cerulean-cloud-images` and `cerulean-cloud`, with matching stack names. In addition, specifically for the tipg deployment, since the database is empty when a stack is deployed for the first time (alembic migrations occur after the initial migration), if you want to access `tipg` after this initial deployment make sure to poll the `/register` endpoint of the resulting URL in order to correctly load the tables (i.e. `curl https://some-tipg-url.app/register`). For any deployments after the first one, this is not required.
+If you are deploying a completely new stack, make sure to create matching configuration files in `cerulean-cloud-images` and `cerulean-cloud`, with matching stack names. In addition, specifically for the tipg deployment, since the database is empty when a stack is deployed for the first time (the deployment workflow migrates an existing database only, so run `pulumi up` and then `alembic upgrade head` yourself the first time), if you want to access `tipg` after this initial deployment make sure to poll the `/register` endpoint of the resulting URL in order to correctly load the tables (i.e. `curl https://some-tipg-url.app/register`). For any deployments after the first one, this is not required.
 
 __Decreasing cold starts for Cloud Run__
 
@@ -339,9 +341,9 @@ to accounts and sessions. Disable the login after use, including on failure.
    embedded secrets, executable SQL and defaults, and review [which fields leave PROD](scripts/branch_db/sample.py).
    After v2 lands on PROD, reapply the reader grants and approve a fresh digest.
    Include `api` and `api_private` so public triggers can resolve their function.
-   The archive excludes production detection revisions. TEST reconstructs
-   baseline timestamps from the sanitized sample, including on restores
-   where the backfill migration has already run.
+   The archive excludes production detection update times. TEST rebuilds
+   them from the sanitized sample, including on restores where the
+   backfill migration has already run.
 
    ```sh
    umask 077
@@ -436,83 +438,61 @@ If you want to look at common operations with `alembic` make sure to check out t
 - [Adding columns to existing tables](alembic/versions/0a4536575154_add_simplified_eez_geom.py [OUTDATED])
 - And much more!
 
-**API v2 ships before shared-datasets.** The migrations through `c82137ea6d90`
-use the existing schema. A later shared-datasets migration must preserve the public
-`sea_ice_date` field and update both `api.raw_detections` and the revision trigger
-on `orchestrator_run` before dropping the original column. Test that upgrade from a
-populated v2 database.
+**STAGING and PROD migrate before their services change.** Merging to `main`
+migrates STAGING. Any tag migrates PROD, including a hotfix tag. The deployed code
+keeps running on the new schema until Pulumi replaces it, so a revision must keep
+everything that code uses. Remove a column or table one release later. A failed
+migration stops the job and leaves the services and the inference GPU as they were.
 
-Revision `b70f3c2d94e1` commits the write triggers before seeding missing
-detection versions in batches of 5,000. Revision zero marks the latest known
-historical event. The first tracked edit advances it to one. An interrupted
-upgrade can resume with `alembic upgrade head`. Retries preserve tracked edits.
-Downgrading just this revision removes only reconstructed versions still at zero.
+**API v2 migrations.** `5e1f7c90a2d4` builds the indexes, then creates the `api` and
+`api_private` schemas, the views and the update triggers. `a93d4b7e1f60` splits stored
+slicks at the date line and gives each existing detection its last known update time,
+5,000 rows at a time. An interrupted upgrade resumes with `alembic upgrade head`
+and keeps edits made in the meantime.
 
-For the first v2 rollout, schedule a quiet window. A long v1 read can queue
-other reads and ingestion while Alembic installs triggers and replaces the
-source type index. After the concurrent index builds, the migration limits
-each lock wait to three seconds. On a lock timeout the transaction rolls back.
-Let competing transactions finish, then retry the deployment so that subsequent
-steps, including GPU configuration, run. If it times out again, reschedule.
-Rehearse on STAGING and check v1 reads, ingestion and source attribution writes.
-Test undated vessel, area and slick ID lookups on production-sized data.
+The index builds wait for older transactions without blocking anyone. The schema change
+then waits for open writes, but not for reads. Each attempt gives up after three
+seconds so that ingestion keeps moving. The job tries again every 30 seconds, up to
+10 times. If they all fail, find the long transaction in `pg_stat_activity`, let it
+finish and rerun the job.
 
-As the tagging role, run this permission check before migrating. It should
-return zero rows without an error.
+An interrupted index build leaves an invalid index, and the next attempt names it.
+Check `pg_stat_progress_create_index` for an active build. Once the build has
+stopped, drop only that index concurrently and rerun the job.
 
-```sql
-SELECT id FROM public.slick LIMIT 0 FOR NO KEY UPDATE;
-```
+A later migration that moves or drops `orchestrator_run.sea_ice_date` must first update
+`api.raw_detections` and the `api_detection_version` trigger on `orchestrator_run`. Test
+it from a populated v2 database. Batch large source imports because each new match
+holds an advisory lock until commit.
 
-The lock requires `SELECT` on `id` and `UPDATE` on at least one column of
-`public.slick`. After upgrading, test an exclusion with the same role. Batch
-large imports because each new source identity takes an advisory lock until
-commit.
-
-If a retry reports an invalid index, check `pg_stat_progress_create_index` for
-an active build. Once the build has stopped, verify the named index is still
-invalid in `pg_index`, drop only that index concurrently and retry the upgrade.
-
-**Rehearse the v2 rollback on STAGING before tagging a release.** A tag on
-any commit containing v2 also deploys it to PROD, including a hotfix tag.
+**Rehearse the v2 rollback on STAGING before tagging a release.**
 
 1. Before merging to `main` (STAGING) or tagging (PROD), record the serving
    Cloud Run revision of the public TiPG service in that environment and confirm
    it serves v1. If v2 fails, pause deploys and route 100%
    of that service’s traffic back to the recorded revision. Leave the v2 schema
    in place. Verify the v1 catalog, a `public.slick_plus` query and ingestion.
-   Pulumi routes traffic to the latest revision on deployment. Redeploying an
-   old tag can fail at Alembic because it lacks the v2 revisions and can skip
-   [later deployment steps](.github/actions/deploy_infrastructure/action.yml).
-2. If the schema itself must be reverted, schedule a quiet window. Confirm the
-   target database and back it up, including the area tables described below.
-   From the v2 checkout, check `alembic current` and use
-   `alembic downgrade 9c73b5c1d2e4` to return to pre-v2. This drops the v2
-   schemas and detection update history. All v2 downgrades limit individual
-   lock waits to three seconds. On timeout, confirm the revision is unchanged
-   and v1 reads and writes work. Retry only after the blocker clears.
+   The next deployment routes traffic to its own revision again.
+2. A tag from before v2 cannot be deployed while the v2 schema is in place. Its
+   Alembic does not know the v2 revisions, so the job stops at the migration. Return
+   the schema first. Confirm the target database and back it up, including
+   `api_private.area_identity` and `api_private.area_publication`. From the v2
+   checkout, run `alembic downgrade 9c73b5c1d2e4`, then deploy the older tag. The
+   downgrade drops the v2 schemas and update times. Unlike the upgrade it
+   also waits for reads. After a lock timeout nothing has changed, so
+   wait for the long query to finish and run it again.
 3. Recheck the revision, v1 reads, ingestion and source attribution writes.
-   After a full downgrade and re-upgrade, restore area mappings, take a fresh
-   copy for incremental consumers and verify the v2 catalog before resuming v2
-   traffic. Once PROD serves v2, [publish the Explorer](docs/agent-skills/README.md)
-   from `main`.
+   After a downgrade and re-upgrade, restore both area tables to keep the public
+   area IDs and versions. Take a fresh copy for incremental consumers and verify the
+   v2 catalog before resuming v2 traffic. Once PROD serves v2,
+   [publish the Explorer](docs/agent-skills/README.md) from `main`.
 
-**Publishing public areas.** The first release registers existing public EEZ, IHO
-and MPA rows. Preserve `api_private.area_identity.id` across imports. Register new
-areas explicitly, retain retired IDs and never reuse them. Review ambiguous matches,
-splits and mergers individually. Provider identifiers can repeat. When changing
-providers, map the same IDs to verified release and feature keys before replacing
-the catalog, `api_private.area_search_terms` and `api_private.area_matches` views.
-See [Which area ID should I use?](docs/area-identifiers.md) and the
-[shared-datasets implementation handoff](docs/shared-datasets-area-handoff.md).
-Before downgrading past `d924ccf6b031`, back up `api_private.area_identity` and
-`api_private.area_publication`. Restore both after upgrading to retain remapped IDs
-and published versions.
-
-Verify historical and incoming intersections, including evaluated zeroes, before
-publishing. Switch definitions and matches together and advance the type’s
-`api_private.area_publication.area_version` in that transaction. Leave detection
-`updated_at` alone. Withdraw a type by removing its publication row. Rerun
+**Publishing public areas.** The v2 upgrade publishes the existing EEZ, IHO and MPA
+rows. Later areas stay unpublished until a maintainer runs
+`SELECT api_private.publish_new_areas();`. It assigns public IDs, matches existing
+slicks and raises the type's `area_version` in one transaction. Follow
+[the steps for adding or replacing an area](docs/area-identifiers.md#for-maintainers).
+Withdraw a type by removing its `api_private.area_publication` row. Rerun
 `scripts/branch_db/reader.sql` before building the next TEST snapshot.
 
 During the deployment process with GitHub Actions, migrations will be automatically run when new revisions are included in the branch/commit.

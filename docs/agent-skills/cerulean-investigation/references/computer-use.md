@@ -8,7 +8,16 @@ Open `https://cerulean.skytruth.org`. Searching needs no account. SkyTruth's gui
 
 ## Default filters
 
-The map opens with these URL parameters. Keep them unless a deliberate, recorded change is part of the question, and save the final URL. They are not the API's [quality screen](api.md#quality-screen): the map adds the 0.7 `min_confidence` threshold, hides detections without a qualifying candidate and counts only candidates ranked 1–3, so counts from the two routes differ.
+The map opens with these URL parameters. Keep them unless a deliberate, recorded change is part of the question, and save the final URL. They are not the API's [quality screen](api.md#quality-screen), so counts from the two routes differ:
+
+- The map drops detections below the 0.7 `min_confidence` threshold. The API has no such threshold.
+- The map hides every detection without a qualifying vessel, infrastructure or dark-vessel candidate. The API also returns detections that a person classified as human-caused, and detections without a scored match whose geometric score is above 0.8.
+- The map counts candidates ranked 1–3 with a score of 0 or more. The API needs a score above 0, at any rank. Both accept a match that a person verified.
+- The map keeps detections that a person classified as natural (class 3). The API excludes them.
+- The map filters on the machine class (`classes`). The API uses only the automatic land and sea ice masks, and only without a human review.
+- A match that a person rejected can still qualify a detection on the map. The API ignores it.
+
+Check `vessel_analysis` through the API before you report that no vessel matched.
 
 | URL parameter | Default | Meaning |
 |---|---|---|
@@ -51,7 +60,7 @@ For many records, use the API.
 
 The map’s source-type filter can hide competing candidates. Retrieve all public matches for each slick through v2 before [comparing possible origins or counting support](origin.md).
 
-- For possible origins, use a specific human origin first. Otherwise compare all types with a positive score **or** a verified match. A positive DARK match plus a verified infrastructure match with a negative score gives `Uncertain`.
+- For possible origins, use a specific human origin first. Otherwise check `vessel_analysis`, then compare all types with a positive score **or** a verified match. A positive DARK match plus a verified infrastructure match with a negative score gives `Uncertain`.
 - For counts of positive support, compare only positive-scoring types. Label the count accordingly. If you cannot retrieve the other types, report the matching candidates and leave the split unknown.
 
 Do not create accounts, sign in, request verification or submit anything unless the user asks, and do not look for staff-only controls. If the interface differs from this guide, record the difference and continue through the API where possible.

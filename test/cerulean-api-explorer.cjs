@@ -1,4 +1,5 @@
-// Offline by default. Pass --live-test after a TEST deployment or snapshot change.
+// Offline by default. Pass --live-test after a TEST deployment or snapshot change,
+// or --live-test=production (or staging) to run that server's examples before publishing.
 const assert = require("node:assert/strict")
 const fs = require("node:fs")
 const { pathToFileURL } = require("node:url")
@@ -7,13 +8,58 @@ const html = fs.readFileSync("docs/cerulean-api-explorer.html", "utf8")
 const testOrigin = "https://cerulean-cloud-test-cr-tipg-734798842681.europe-west1.run.app"
 const stagingOrigin = "https://cerulean-cloud-staging-cr-tipg-734798842681.europe-west1.run.app"
 const productionOrigin = "https://api.cerulean.skytruth.org"
+const origins = { test: testOrigin, staging: stagingOrigin, production: productionOrigin }
+const contract = JSON.parse(
+  fs.readFileSync("docs/agent-skills/cerulean-investigation-maintenance/expected_contract.json", "utf8"),
+)
+// Item parameters that cloud_run_tipg/handler.py accepts besides collection fields.
+const controls = new Set(("f ids datetime bbox properties filter filter-lang geom-column datetime-column " +
+  "limit offset bbox-only simplify sortby count cursor").split(" "))
+const special = {
+  q: ["api.area_catalog"],
+  area_id: ["api.curated_slicks", "api.area_associations"],
+  source_type: ["api.curated_slicks"],
+  source_ext_id: ["api.curated_slicks"],
+}
 
-async function checkSnapshot(browser) {
+// Mocked replies accept any query, so compare every name with the published contract.
+function checkFields(key, urls, code = "") {
+  const known = new Set()
+  let complete = true
+  for (const url of urls) {
+    const collection = url.pathname.split("/")[2]
+    const columns = contract.queryables[collection]
+    // The contract has no field list for the v1 area and scene tables.
+    if (!columns) {
+      assert(collection.startsWith("public."), collection)
+      complete = false
+      continue
+    }
+    columns.forEach(name => known.add(name))
+    const params = url.searchParams
+    for (const name of params.keys())
+      assert(name.startsWith("utm_") || controls.has(name) || columns.includes(name) ||
+        special[name]?.includes(collection), `${key}: ${collection} has no parameter ${name}`)
+    const list = name => params.get(name)?.split(",") ?? []
+    // CQL2 keywords and functions are uppercase in the examples. Field names are lowercase.
+    const filter = params.get("filter")?.replace(/'[^']*'/g, "").match(/\b[a-z]\w*/g) ?? []
+    for (const name of [...list("properties"), ...list("sortby").map(s => s.replace(/^-/, "")),
+      ...list("datetime-column"), ...filter])
+      assert(columns.includes(name), `${key}: ${collection} has no field ${name}`)
+  }
+  if (!complete) return
+  const added = [...code.matchAll(/\bp\.(\w+) = /g)].map(match => match[1])
+  for (const [, name] of code.matchAll(/\b(?:p|m|match|properties)\.(\w+)/g))
+    assert(known.has(name) || added.includes(name), `${key}: no field ${name} in the example's collections`)
+}
+
+async function checkSnapshot(browser, env) {
+  assert(Object.hasOwn(origins, env), "Use --live-test=test, staging or production.")
   const page = await browser.newPage()
   await page.route(/^https?:/, route =>
-    new URL(route.request().url()).origin === testOrigin ? route.continue() : route.abort())
-  await page.goto(pathToFileURL("docs/cerulean-api-explorer.html").href + "?env=test")
-  assert.equal(await page.inputValue("#environment"), "test")
+    new URL(route.request().url()).origin === origins[env] ? route.continue() : route.abort())
+  await page.goto(pathToFileURL("docs/cerulean-api-explorer.html").href + "?env=" + env)
+  assert.equal(await page.inputValue("#environment"), env)
   await page.click("#retired summary")
   await page.click("#enable")
   const failures = []
@@ -46,10 +92,14 @@ async function checkSnapshot(browser) {
         const count = key === "dark" ? data.reduce((sum, group) => sum + group.count, 0)
           : key === "notebook" ? data.scored + data.provisional
           : data.features?.length ?? data.length ?? data.total ?? data.selected ?? data.scenes_sampled_inside
-        assert(count > 0, "No matching records")
+        // The PROD sample week has no DARK matches, so its v1 groups are all empty.
+        if (key !== "dark" || env === "test") assert(count > 0, "No matching records")
         if (key === "scene" || key === "batch") assert(count >= 2)
         if (key === "empty") assert(data.features.every(f => f.properties.raw_detection_count === 0))
-        if (key === "raw") assert.equal(data.features[0].properties.is_curated, false)
+        if (key === "raw") {
+          assert.equal(data.features[0].properties.is_curated, false)
+          assert(data.features[0].properties.curation_exclusion_reason)
+        }
         console.log(key, count)
       } catch (err) {
         failures.push(key + " — " + err.message)
@@ -58,7 +108,7 @@ async function checkSnapshot(browser) {
   }
   assert.equal(checked.size, 40)
   assert.deepEqual(failures, [])
-  console.log("All " + checked.size + " examples returned results on TEST.")
+  console.log("All " + checked.size + " examples returned results on " + env.toUpperCase() + ".")
 }
 
 async function check(browser) {
@@ -117,7 +167,7 @@ async function check(browser) {
     const v2 = html.replace(/<!-- BEGIN ARCHIVABLE V1 -->[\s\S]*?<!-- END ARCHIVABLE V1 -->/, "")
     return route.fulfill({
       contentType: "text/html",
-      body: route.request().url().endsWith("/v2") ? v2 : html,
+      body: new URL(route.request().url()).pathname === "/v2" ? v2 : html,
     })
   })
   const ui = (lab, name) => lab.locator(`[data-ui="${name}"]`)
@@ -170,24 +220,29 @@ async function check(browser) {
     if (key === "inventory") return // Exercised with user-supplied files below.
     if (key === "byArea" || key === "structure") {
       const before = requests.length
+      await lab.locator(".example-input input").fill("")
       await ui(lab, "send").click()
       assert.equal(requests.length, before)
       await lab.locator(".example-input input").fill(key === "byArea" ? "7,8" : "site-9")
     }
     if (key === "linked") {
       const editor = ui(lab, "code")
-      await editor.fill((await editor.inputValue()).replace('// area_id: "101,102"', 'area_id: "7,8"'))
+      await editor.fill((await editor.inputValue()).replace('// area_id: "326"', 'area_id: "7,8"'))
       await lab.getByLabel("Vessel MMSI").fill("000000013")
     }
     if (key === "origins" || key === "support") replies.push(reviewed, evidence)
     if (key === "byArea" || key === "export") replies.push(page100, collection([
       { ...slicks[0], id: 101, properties: { ...slicks[0].properties, id: 101 } },
     ], 101))
-    if (key === "scene") replies.push(collection([slicks[0]]))
+    if (["scene", "allTypes", "dark"].includes(key)) replies.push(collection([slicks[0]]))
     if (key === "recent") replies.push(collection([
       { ...slicks[0], properties: { classification: "ANTHRO", max_source_score: -0.723 } },
       { ...slicks[1], properties: { classification: "AMBIGUOUS", max_source_score: 0.104 } },
-      { ...slicks[2], properties: { classification: null, max_source_score: null } },
+      { ...slicks[2], properties: { classification: null, max_source_score: null, geometric_slick_potential: 0.9 } },
+      // Verified matches qualify these two, with a low score and with none.
+      { ...slicks[0], id: 45, properties: { classification: null, max_source_score: -0.5, geometric_slick_potential: 0.9 } },
+      { ...slicks[0], id: 46, properties: { classification: null, max_source_score: null, geometric_slick_potential: 0.2,
+        vessel_analysis: "not_recorded" } },
     ]))
     if (key === "raw" || key === "screen") replies.push(one({ is_curated: false, curation_exclusion_reason: "inactive" }))
     if (key === "count" || key === "size") replies.push(collection([slicks[0]], 17))
@@ -206,6 +261,8 @@ async function check(browser) {
     await waitForRun(lab)
     assert.equal(replies.length, 0, key)
     assert(requests.length > start, key)
+    checkFields(key, requests.slice(start),
+      await ui(lab, "code").inputValue() + await ui(lab, "helperCode").inputValue())
     const first = requests[start]
     if (key === "search") {
       assert.equal(first.pathname, "/collections/api.curated_slicks/search")
@@ -243,12 +300,15 @@ async function check(browser) {
     await replay(lab, key, output)
     if (key === "origins") {
       assert.equal(output[0].possible_origin, "Uncertain")
+      // Servers that predate vessel_analysis leave the field out.
+      assert.equal(output[0].vessels, "unknown, vessel_analysis not returned")
       assert.deepEqual(output[0].positive_public_types, ["DARK"])
       assert.deepEqual(output[0].verified_matches, [
         {id: 51, source_type: "INFRA", source_ext_id: "77", source_score: -1},
       ])
     }
-    if (key === "support") assert.deepEqual(output, [{types: "DARK", count: 1, ids: [42]}])
+    if (key === "support") assert.deepEqual(output,
+      [{types: "DARK", vessels: "unknown, vessel_analysis not returned", count: 1, ids: [42]}])
     if (key === "byArea" || key === "export") {
       assert.equal(first.searchParams.get("limit"), "100")
       assert.equal(requests.length - start, 2)
@@ -265,11 +325,14 @@ async function check(browser) {
       assert.equal(fs.readFileSync(await file.path(), "utf8").split("\r\n").length, 102)
     }
     if (key === "size") {
-      assert.deepEqual(output, { all: 17, above_km2: 5, selected: 4 })
+      assert.deepEqual(output, { all: 17, above_km2: 3, selected: 4 })
       assert.equal(await ui(lab, "paint").locator("[data-key=filter]").getAttribute("data-group"), "filters")
     }
     if (key === "count") assert.deepEqual(output, { total: 17, received: 1 })
-    if (key === "recent") assert.deepEqual(output.map(r => r.basis), ["human review", "match", "shape"])
+    if (key === "recent") {
+      assert.deepEqual(output.map(r => r.basis), ["human review", "match", "shape", "match", "match"])
+      assert.equal(output[4].vessel_analysis, "not_recorded")
+    }
     if (key === "screen") assert.equal(output.features[0].properties.curation_exclusion_reason, "inactive")
     if (["observations", "polygon", "search"].includes(key)) {
       assert.deepEqual(output.features.map(f => f.id), key === "polygon" ? [42, 43, 44] : [42, 43])
@@ -316,6 +379,15 @@ async function check(browser) {
   assert(await page.locator(".skip").evaluate(el => document.activeElement === el))
   await page.keyboard.press("Enter")
   assert(await page.locator("#overview").evaluate(el => document.activeElement === el))
+  // The public page never mentions the other servers. A link with ?env= shows the selector.
+  assert(await page.locator("#environment").isHidden())
+  assert.doesNotMatch(await page.evaluate(() => {
+    const copy = document.body.cloneNode(true)
+    copy.querySelectorAll("script, template, #environment").forEach(el => el.remove())
+    return copy.textContent + JSON.stringify([examples, fields, lineNotes])
+  }), /\bTEST\b|\bSTAGING\b/)
+  await page.goto("https://explorer.test/v2?env=production")
+  assert(await page.locator("#quickstart [data-review]").isVisible())
   await page.selectOption("#environment", "staging")
   await expectLive(quick, "STAGING")
   const stagingSnippet = await page.textContent("#snippet")
@@ -407,6 +479,22 @@ async function check(browser) {
     assert.equal(new Set(colors).size, 4)
     assert.deepEqual(await quick.locator(".request-url .group-name").evaluateAll(els =>
       els.map(el => getComputedStyle(el).color)), colors)
+    // Links need 4.5:1 on a panel. Flatten its translucent fill onto the page first.
+    const contrast = await page.locator("#interpretation aside").evaluate(el => {
+      const context = Object.assign(document.createElement("canvas"), {width: 1, height: 1}).getContext("2d")
+      const luminance = colors => {
+        for (const color of colors) {
+          context.fillStyle = color
+          context.fillRect(0, 0, 1, 1)
+        }
+        const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].map(v => ((v / 255 + 0.055) / 1.055) ** 2.4)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+      }
+      const panel = [document.body, el].map(node => getComputedStyle(node).backgroundColor)
+      const pair = [luminance(panel), luminance([getComputedStyle(el.querySelector("a")).color])]
+      return Math.max(...pair) / Math.min(...pair)
+    })
+    assert(contrast >= 4.5, `${colorScheme} link contrast ${contrast.toFixed(2)}`)
   }
   const hero = page.locator(".hero > svg")
   assert.equal(await page.locator(".use-bounds, .hero button, .hero circle").count(), 0)
@@ -564,6 +652,37 @@ console.log(data)`))
   assert.match(await ui(quick, "viewport").innerText(), /Unknown filter field/)
   await ui(quick, "reset").click()
   await expectLive(quick, "STAGING")
+  // A double-click or a held shortcut starts one run. A separate click stops it.
+  for (const start of [
+    () => ui(quick, "send").dblclick(),
+    async () => {
+      await editor.focus()
+      await page.keyboard.down("Control")
+      for (let i = 0; i < 2; i++) await page.keyboard.down("Enter")
+      await page.keyboard.up("Enter")
+      await page.keyboard.up("Control")
+    },
+  ]) {
+    const before = requests.length
+    replies.push(collection(slicks))
+    await start()
+    await waitForRun(quick)
+    assert.equal(requests.length, before + 1)
+  }
+  // Counts from the API are text, never markup.
+  replies.push({ ...collection(slicks), numberReturned: "<img src=x>", numberMatched: "<i>9</i>" })
+  await ui(quick, "send").click()
+  await waitForRun(quick)
+  await ui(quick, "views").selectOption("Requests")
+  assert.match(await quick.locator(".request b").innerText(), /<img src=x> of <i>9<\/i>/)
+  await editor.fill("while (true) {}")
+  await ui(quick, "send").click()
+  await waitForRun(quick, "running")
+  await ui(quick, "send").click()
+  await waitForRun(quick, "error")
+  assert.match(await ui(quick, "viewport").innerText(), /Run cancelled/)
+  await ui(quick, "reset").click()
+  await expectLive(quick, "STAGING")
   assert.equal(await page.locator("#retired").count(), 0)
   // The guide explains every follow-up before the reader opens its editor.
   const seen = new Set()
@@ -615,7 +734,8 @@ console.log(data)`))
   }
   // A specific human review wins, with the verified match still visible.
   const origins = example("origins")
-  replies.push(one({ classification: "VESSEL", classification_name: "Vessel", source_count: 1, updated_at: when }),
+  replies.push(one({ classification: "VESSEL", classification_name: "Vessel", source_count: 1, updated_at: when,
+    vessel_analysis: "skipped" }),
     collection([{ ...evidence.features[0], properties: {
       ...evidence.features[0].properties, source_type: "DARK", source_ext_id: "50",
     }}]))
@@ -625,9 +745,20 @@ console.log(data)`))
   const [lead] = JSON.parse(await ui(origins, "viewport").innerText())
   assert.equal(lead.possible_origin, "Vessel")
   assert.equal(lead.basis, "human review")
+  assert.equal(lead.vessels, "not compared, slick too compact")
   assert.deepEqual(lead.positive_public_types, [])
   assert.equal(lead.verified_matches[0].source_type, "DARK")
   assert.equal(lead.verified_matches[0].source_score, -1)
+  // An empty vessel list means none matched only after a finished comparison.
+  for (const [status, vessels] of [["complete", "compared"], ["not_recorded", "not compared yet, or not recorded"]]) {
+    const support = example("support")
+    replies.push(one({ source_count: 0, updated_at: when, vessel_analysis: status }), collection([]))
+    await ui(support, "send").click()
+    await waitForRun(support)
+    await ui(support, "views").selectOption("JSON")
+    assert.deepEqual(JSON.parse(await ui(support, "viewport").innerText()),
+      [{ types: "No positive public match", vessels, count: 1, ids: [42] }])
+  }
   // An association changed without affecting the count, possibly within one millisecond.
   for (const key of ["origins", "support"]) {
     const changed = structuredClone(evidence)
@@ -661,10 +792,8 @@ console.log(data)`))
     await waitForRun(lab)
     assert.equal(requests.at(-1).searchParams.get(parameter), value)
   }
-  const contract = JSON.parse(
-    fs.readFileSync("docs/agent-skills/cerulean-investigation-maintenance/expected_contract.json", "utf8"),
-  )
   for (const [collection, columns] of Object.entries(contract.queryables)) {
+    if (!collection.startsWith("api.")) continue
     await page.selectOption("#collection", collection.slice(4))
     assert.deepEqual(
       (await page.locator("#dictionary tr td:first-child code").allTextContents()).sort(),
@@ -804,12 +933,16 @@ console.log(data)`))
   await replay(filters, "edited helper", { count: 7 })
   await ui(filters, "reset").click()
   assert.equal(await helper.inputValue(), saved)
-  assert.match(await ui(filters, "code").inputValue(), /const km2 = 5/)
+  assert.match(await ui(filters, "code").inputValue(), /const km2 = 3/)
   await page.keyboard.press("Control+k")
   await page.fill("#query", "noSuchKeyword")
   assert.match(await page.innerText("#hitStatus"), /No results/)
   await page.fill("#query", "verified_source_count")
   assert.match(await page.innerText("#hitStatus"), /verified_source_count/)
+  // Search covers the note under an example.
+  await page.fill("#query", "no decision was recorded")
+  assert.match(await page.innerText("#hits"), /Compare a score with a review/)
+  await page.fill("#query", "verified_source_count")
   await page.press("#query", "Enter")
   await page.waitForURL(/#field-curated_slicks\.verified_source_count$/)
   await page.waitForFunction(() => document.querySelector("#search").value === "verified_source_count")
@@ -842,6 +975,7 @@ console.log(data)`))
   assert(await example("one").isVisible())
   if (await page.locator("#enable").count()) {
     await page.click("#retired summary")
+    assert.match(await page.innerText("#retired"), /deprecated on February 15, 2027/)
     await page.click("#enable")
     const legacy = page.locator("#retired .lab")
     await expectLive(legacy)
@@ -913,6 +1047,7 @@ console.log(data)`))
   assert.equal(testSnippet, `curl -fsS "${requests[0].href}"`)
   assert.equal(requests[0].searchParams.get("limit"), "10")
   assert.equal(requests[0].searchParams.get("filter"), "source_count > 0")
+  checkFields("TEST quickstart", requests)
   assert.equal(requests[0].searchParams.get("bbox-only"), "false")
   assert.match(await ui(quick, "status").innerText(), /TEST/)
   assert.equal(requests[0].searchParams.has("datetime"), false)
@@ -1027,7 +1162,8 @@ console.log(data)`))
     process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {},
   )
   try {
-    if (process.argv.includes("--live-test")) await checkSnapshot(browser)
+    const live = process.argv.find(arg => /^--live-test(=|$)/.test(arg))
+    if (live) await checkSnapshot(browser, live.split("=")[1] ?? "test")
     else await check(browser)
   } finally {
     await browser.close()

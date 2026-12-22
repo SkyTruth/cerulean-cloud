@@ -60,7 +60,7 @@ instance = gcp.sql.DatabaseInstance(
             ),
         ],
     ),
-    deletion_protection=pulumi.Config("db").require("deletion-protection"),
+    deletion_protection=pulumi.Config("db").require_bool("deletion-protection"),
 )
 
 

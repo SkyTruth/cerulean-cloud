@@ -28,10 +28,13 @@ ARCHIVE_URL = f"/skills/{SKILL_NAME}.tar.gz"
 INDEX_URL = "/.well-known/agent-skills/index.json"
 GUIDE_URL = "/guide"
 EXPLORER_URL = "https://skytruth.github.io/cerulean-cloud/"
+NOTEBOOK_URL = "https://colab.research.google.com/github/SkyTruth/cerulean-cloud/blob/main/notebooks/Cerulean%20API%20Guide.ipynb"
 V2_SEARCH_PARAMS = {
     "q": "Search api.area_catalog by name or exact provider ID.",
     "area_type": "Use one area type code on api.area_catalog or api.area_associations.",
     "area_id": "Use a current area ID on api.area_associations or a comma-separated list on api.curated_slicks.",
+    "source_type": "Use one source type code. On api.curated_slicks, send it together with source_ext_id.",
+    "source_ext_id": "Use the exact text ID of a vessel or structure, including leading zeros, together with source_type.",
     "classification": "Match human review codes and their subclasses, or list them on api.classification_catalog. Codes are case-insensitive and comma-separated. Use CQL2 equality for an exact code.",
     "slick_classification": "Match human slick reviews and their subclasses on api.source_associations. Accepts the same syntax as classification.",
     "count": "Use none (default) or exact to request the total number of matches.",
@@ -43,9 +46,12 @@ GUIDES = {
     "methodology.md": "Interpreting the data",
     "computer-use.md": "Using the map",
 }
+# Served in the browser guide but left out of the v2 task lists.
+LEGACY_GUIDE = "legacy-v1.md"
+GUIDE_TITLES = {**GUIDES, LEGACY_GUIDE: "Cerulean API v1"}
 GUIDE_PATHS = {
     filename: GUIDE_URL if filename == "api.md" else f"{GUIDE_URL}/{filename[:-3]}"
-    for filename in GUIDES
+    for filename in GUIDE_TITLES
 }
 
 
@@ -71,6 +77,8 @@ def publication() -> dict[str, Document]:
     skill = files["SKILL.md"].decode()
     metadata = yaml.safe_load(skill.split("---", 2)[1])
     evidence = skill.split("## Evidence rules\n\n", 1)[1].split("\n## ", 1)[0]
+    # The entry guide is served from the root, so relative links need the full path.
+    evidence = evidence.replace("](references/", f"](/skills/{SKILL_NAME}/references/")
     guide_links = "\n".join(
         f"- [{title}](/skills/{SKILL_NAME}/references/{filename})"
         for filename, title in GUIDES.items()
@@ -153,7 +161,7 @@ class GuideLinks(Treeprocessor):
 @router.api_route("/guide/{topic}", methods=["GET", "HEAD"], include_in_schema=False)
 def browser_guide(request: Request, topic: str = "api"):
     filename = f"{topic}.md"
-    if filename not in GUIDES:
+    if filename not in GUIDE_TITLES:
         raise HTTPException(status_code=404, detail="Guide topic not found")
     source_url = f"/skills/{SKILL_NAME}/references/{filename}"
     source = publication()[source_url].content.decode()
@@ -166,17 +174,20 @@ def browser_guide(request: Request, topic: str = "api"):
         name="guide.html",
         context={
             "template": {
-                "title": f"Cerulean API guide — {GUIDES[filename]}",
+                "title": f"Cerulean API guide — {GUIDE_TITLES[filename]}",
                 "api_root": str(request.base_url).rstrip("/"),
             },
-            "topic_title": GUIDES[filename],
+            "topic_title": GUIDE_TITLES[filename],
             "guide_content": Markup(content),
             "markdown_url": source_url,
             "guide_topics": [
                 {"title": title, "url": GUIDE_PATHS[name], "active": name == filename}
                 for name, title in GUIDES.items()
             ],
+            "legacy": filename == LEGACY_GUIDE,
+            "legacy_url": GUIDE_PATHS[LEGACY_GUIDE],
             "explorer_url": EXPLORER_URL,
+            "notebook_url": NOTEBOOK_URL,
         },
         headers={"Cache-Control": "no-cache"},
     )

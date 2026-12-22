@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Check the deployed public v2 skill contract without pinning mutable detections."""
+"""Check the deployed v1 and v2 API contract without pinning mutable detections."""
 
 import argparse
 import json
+import re
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -16,6 +18,13 @@ ENVIRONMENTS = {
 }
 EXPECTED = json.loads(Path(__file__).with_name("expected_contract.json").read_text())
 UTM = {"utm_medium": "agentic", "utm_source": "skytruth-contract-check"}
+# Small, so that the sampled TEST database still fills several pages.
+PAGE = 10
+# The screen documented for public.slick_plus in references/legacy-v1.md.
+V1_SCREEN = (
+    "max_source_collated_score > 0 OR "
+    "(max_source_collated_score IS NULL AND slick_confidence > 0.8)"
+)
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -23,15 +32,41 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def get(api, path="", **params):
-    url = api + path + "?" + urllib.parse.urlencode({**UTM, **params})
+def send(url, body=None):
+    """GET a URL, or POST a body. Return the status, the JSON and the next link."""
     request = urllib.request.Request(
-        url, headers={"User-Agent": "cerulean-investigation-contract-check"}
+        url,
+        data=None if body is None else json.dumps(body).encode(),
+        headers={
+            "User-Agent": "cerulean-investigation-contract-check",
+            "Content-Type": "application/json",
+        },
     )
-    with urllib.request.build_opener(NoRedirect).open(request, timeout=60) as response:
-        result = json.load(response)
-    time.sleep(1)
-    return result
+    time.sleep(0.2)
+    try:
+        with urllib.request.build_opener(NoRedirect).open(
+            request, timeout=60
+        ) as response:
+            links = ", ".join(response.headers.get_all("Link", []))
+            following = re.search(r'<([^>]*)>; rel="next"', links)
+            return response.status, json.load(response), following and following[1]
+    except urllib.error.HTTPError as error:
+        return error.code, {}, None
+
+
+def address(api, path, **params):
+    return api + path + "?" + urllib.parse.urlencode({**UTM, **params})
+
+
+def fetch(url, body=None):
+    status, data, following = send(url, body)
+    if status != 200:
+        raise ValueError(f"HTTP {status} from {url}")
+    return data, following
+
+
+def get(api, path="", **params):
+    return fetch(address(api, path, **params))[0]
 
 
 def check(label, actual, expected):
@@ -50,7 +85,7 @@ def items(api, collection, **params):
             f="geojson",
             count="exact",
             sortby="id",
-            limit=100,
+            limit=PAGE,
             offset=len(records),
             **params,
         )
@@ -70,6 +105,70 @@ def items(api, collection, **params):
     raise ValueError(f"{collection} exceeded 40 pages. Narrow the sample.")
 
 
+def check_v1(api, **scope):
+    """Run the documented v1 screen. Saved v1 queries depend on these fields."""
+    data = get(
+        api,
+        "/public.slick_plus/items",
+        filter=V1_SCREEN,
+        f="geojson",
+        sortby="id",
+        limit=PAGE,
+        **{"bbox-only": "true"},
+        **scope,
+    )
+    rows = [feature["properties"] for feature in data["features"]]
+    check("v1 total", isinstance(data["numberMatched"], int), True)
+    check("v1 screen returns detections", bool(rows), True)
+    scores = [(r["max_source_collated_score"], r["slick_confidence"]) for r in rows]
+    check(
+        "v1 screen",
+        all(s > 0 if s is not None else c > 0.8 for s, c in scores),
+        True,
+    )
+
+
+def check_requests(api, slick, parents):
+    """Exercise the paging, search and filter behavior that the guides describe."""
+    path = "/api.raw_detections/items"
+    query = {"f": "geojson", "sortby": "id", "limit": PAGE, "properties": "id"}
+    query["bbox-only"] = "true"
+    first, following = fetch(address(api, path, **query))
+    check("next link has a cursor", "cursor=" in (following or ""), True)
+    second = [f["id"] for f in fetch(following)[0]["features"]]
+    check(
+        "cursor repeats no IDs", {f["id"] for f in first["features"]} & {*second}, set()
+    )
+    skipped = get(api, path, **query, offset=PAGE)["features"]
+    check("cursor page equals offset page", second, [f["id"] for f in skipped])
+
+    # Every area type covers many areas, so this order depends on the ID tiebreaker.
+    query = {"f": "geojson", "sortby": "area_type", "limit": PAGE}
+    first, following = fetch(address(api, "/api.area_catalog/items", **query))
+    check("tied sort has an offset link", "offset=" in (following or ""), True)
+    rows = first["features"] + fetch(following)[0]["features"]
+    order = [(f["properties"]["area_type"], f["id"]) for f in rows]
+    check("tied pages repeat no IDs", order, sorted(set(order)))
+
+    instant = slick["properties"]["slick_timestamp"].replace("+00:00", "Z")
+    body = {"intersects": slick["geometry"], "datetime": instant, "limit": PAGE}
+    found, _ = fetch(address(api, "/api.curated_slicks/search"), body)
+    check("polygon search", slick["id"] in [f["id"] for f in found["features"]], True)
+
+    path = "/api.curated_slicks/items"
+    exact = {"ids": slick["id"], "filter": f"slick_timestamp = TIMESTAMP('{instant}')"}
+    found = get(api, path, f="geojson", **exact)["features"]
+    check("timestamp filter", [f["id"] for f in found], [slick["id"]])
+    status, _, _ = send(address(api, path, not_a_field="1", limit=1))
+    check("unknown parameter status", status, 422)
+    children = items(api, "classification_catalog", filter="parent_id IS NOT NULL")
+    check(
+        "null filter",
+        {row["id"] for row in children},
+        {code for code, parent in parents.items() if parent is not None},
+    )
+
+
 def main(environment):
     api = ENVIRONMENTS[environment] + "/collections"
     print(f"Checking {environment.upper()} at {api}")
@@ -86,11 +185,20 @@ def main(environment):
             raise ValueError(f"{name} shadows a pagination parameter")
         actual = get(api, f"/{name}/queryables")["properties"]
         check(name, sorted(actual), columns)
+        if name.startswith("api."):
+            path = f"/{name}/items"
+            found = get(api, path, f="geojson", limit=1)["features"]
+            check(f"{name} returns an item", len(found), 1)
+            key = found[0]["id"]
+            item = get(api, f"{path}/{urllib.parse.quote(str(key))}", f="geojson")
+            check(f"{name} item", item["id"], key)
+            fields = sorted({*columns} - {"geometry"})
+            check(f"{name} item fields", sorted(item["properties"]), fields)
 
     codes = {r["id"] for r in items(api, "source_type_catalog")}
     check("public types", codes, {"VESSEL", "NATURAL", "INFRA", "DARK"})
-    classes = {r["id"] for r in items(api, "classification_catalog")}
-    check("documented review codes", set(EXPECTED["review_codes"]) - classes, set())
+    parents = {r["id"]: r["parent_id"] for r in items(api, "classification_catalog")}
+    check("documented review codes", {*EXPECTED["review_codes"]} - {*parents}, set())
     anthro = {
         r["id"] for r in items(api, "classification_catalog", classification="ANTHRO")
     }
@@ -98,6 +206,7 @@ def main(environment):
     if environment != "test":
         scope = {"datetime": "2025-05-01T00:00:00Z/2025-05-08T00:00:00Z"}
         selection = {"bbox": "11,36,20,43", **scope}
+        check_v1(api, **selection)
     else:
         # Isolated TEST samples runs across dates.
         page = get(
@@ -124,12 +233,21 @@ def main(environment):
             )
         selection = {"ids": slick_id}
         scope = {"slick_id": slick_id}
+        check_v1(api)
     slicks = items(api, "curated_slicks", **selection, **{"bbox-only": "true"})
     if not slicks:
         raise ValueError("No sample detections to verify. Review the example window.")
-    first = get(api, "/api.curated_slicks/items", f="geojson", limit=1, **selection)
+    first = get(
+        api,
+        "/api.curated_slicks/items",
+        f="geojson",
+        limit=1,
+        **selection,
+        **{"bbox-only": "true"},
+    )
     check("default skips count", first["numberMatched"], None)
     check("same first curated ID", first["features"][0]["id"], slicks[0]["id"])
+    check_requests(api, first["features"][0], parents)
     versions = {t["id"]: t["area_version"] for t in items(api, "area_type_catalog")}
     check("private areas excluded", "USER" in versions, False)
     # The first curated slick may be in open water. Start with a recorded match.
@@ -148,20 +266,6 @@ def main(environment):
     check(
         "area summary", link["area_id"] in hits[0]["area_ids"][link["area_type"]], True
     )
-    for slick in slicks:
-        best = slick["max_source_score"]
-        passes_score = (
-            best > 0
-            if best is not None
-            else (slick["geometric_slick_potential"] or 0) > 0.8
-        )
-        review = slick["classification"]
-        check(
-            f"review or score qualifies {slick['id']}",
-            review in anthro or (review in (None, "AMBIGUOUS") and passes_score),
-            True,
-        )
-        check("public identifiers", set(slick["source_ids"]) <= codes, True)
     raw, pairs = [], []
     for start in range(0, len(slicks), 100):
         ids = ",".join(str(s["id"]) for s in slicks[start : start + 100])
@@ -190,8 +294,10 @@ def main(environment):
     check("detection update times", all(s["updated_at"] for s in raw), True)
 
     def summaries(records):
-        keys = ("updated_at", "source_count", "verified_source_count", "source_ids")
-        return {row["id"]: tuple(row[key] for key in keys) for row in records}
+        keys = (
+            "updated_at vessel_analysis source_count verified_source_count source_ids"
+        )
+        return {row["id"]: tuple(row[key] for key in keys.split()) for row in records}
 
     check("raw and curated summaries", summaries(raw), summaries(slicks))
     # Query one known scene without assuming the size of a full week's inventory.
@@ -266,6 +372,34 @@ def main(environment):
         print("SKIP  No DARK association available to verify its ID.")
     for slick in slicks:
         related = [m for m in pairs if m["slick_id"] == slick["id"]]
+        # Natural seeps are public matches, but the screen ignores them.
+        screened = [m for m in related if m["source_type"] != "NATURAL"]
+        best = slick["max_source_score"]
+        passes_score = any(m["source_verified"] for m in screened) or (
+            best > 0
+            if best is not None
+            else (slick["geometric_slick_potential"] or 0) > 0.8
+        )
+        review = slick["classification"]
+        check(
+            f"review, verified match or score qualifies {slick['id']}",
+            review in anthro or (review in (None, "AMBIGUOUS") and passes_score),
+            True,
+        )
+        positive = [m["source_score"] for m in screened if (m["source_score"] or 0) > 0]
+        check(
+            "best source score",
+            max(positive, default=None),
+            best if (best or 0) > 0 else None,
+        )
+        analysis = slick["vessel_analysis"]
+        check(
+            "vessel analysis",
+            analysis in ("complete", "not_recorded")
+            or (analysis == "skipped" and slick["aspect_ratio_factor"] <= 0.35),
+            True,
+        )
+        check("public identifiers", set(slick["source_ids"]) <= codes, True)
         check(f"public count {slick['id']}", len(related), slick["source_count"])
         check(
             "all public IDs",

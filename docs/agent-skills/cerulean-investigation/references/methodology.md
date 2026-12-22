@@ -6,14 +6,15 @@ Public sources: [methods](https://skytruth.org/cerulean/methods), [FAQ](https://
 
 Cerulean runs a model over Sentinel-1 radar images and outlines dark, smooth patches of sea. Oil smooths the surface; so do calm water, wind shadows, natural films, algae and internal waves. A missing detection can mean no image, unsuitable wind, a processing gap, a model miss or a filter.
 
-Source matching is a second model. It compares each detection with AIS vessel tracks from 8 hours before to 6 hours after the image, nearby infrastructure and radar detections without a confident AIS match (`DARK`). The collated score ranks candidates. It cannot establish a probability or a discharge. An unmatched radar detection cannot establish whether a vessel was broadcasting AIS.
+Source matching is a second model. It compares each detection with nearby infrastructure right away. Once vessel tracks arrive, it compares elongated detections with AIS tracks from 8 hours before to 6 hours after the image and with radar detections without a confident AIS match (`DARK`). [`vessel_analysis`](api.md#vessel-comparison) shows whether that second comparison has finished, or was skipped because the detection is too compact. The collated score ranks candidates. It cannot establish a probability or a discharge. An unmatched radar detection cannot establish whether a vessel was broadcasting AIS.
 
 ## Evidence ladder
 
 | Evidence | Supports | Does not support alone |
 |---|---|---|
 | Radar image and polygon | A dark surface pattern at a place and time | Oil, volume, source, one distinct event |
-| Geometric score | Screening ambiguous or unreviewed detections when the maximum source score is null | Oil, source, probability |
+| Geometric score | Screening ambiguous or unreviewed detections without a scored vessel, infrastructure or dark-vessel match | Oil, source, probability |
+| Curated membership | Passing the automatic [screen](api.md#quality-screen) | Selection or checking by a person |
 | Collated source score | Ranking candidate sources for review | Responsibility, probability |
 | Latest human class | "Human-classified apparent oil", ambiguous, or not oil | Independent confirmation; the reviewer saw the same imagery |
 | Reviewer-verified source | "Association judged likely by a reviewer" | Responsibility, intent, legality |
@@ -23,7 +24,7 @@ For a [possible origin](origin.md), start with a specific human origin. Otherwis
 
 ## Recent data
 
-The FAQ describes imagery arriving 6–12 hours after acquisition and vessel data up to about 72 hours later. Treat the last seven days as provisional, including matches already present. Record image and retrieval times. Recheck the window as new matching and human reviews arrive. Older windows may also change. The age of a detection alone cannot establish matching status.
+Vessel tracks usually arrive about three days after the image. Until then a detection has no new vessel or dark-vessel matches. Read `vessel_analysis` on each detection instead of judging by its age, and treat `not_recorded` as provisional, including matches already present. Record image and retrieval times. Recheck as new matching and human reviews arrive. Older detections can also change.
 
 ## Coverage context
 

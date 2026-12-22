@@ -49,7 +49,7 @@ curl -fsS --get "$API/api.curated_slicks/items" --dump-header slicks.headers \
   --data-urlencode "utm_source=$CERULEAN_UTM_SOURCE" \
   --data-urlencode 'bbox=11,36,20,43' --data-urlencode 'bbox-only=true' \
   --data-urlencode 'datetime=2025-05-01T00:00:00Z/2025-05-08T00:00:00Z' \
-  --data-urlencode 'properties=id,slick_timestamp,area_m2,classification,source_ids,slick_url' \
+  --data-urlencode 'properties=id,slick_timestamp,area_m2,classification,vessel_analysis,source_ids,slick_url' \
   --data-urlencode 'f=geojson' --data-urlencode 'sortby=id' --data-urlencode 'limit=100' \
   -o slicks.geojson -w 'HTTP %{http_code} %{url_effective}\n'
 ```
@@ -61,11 +61,12 @@ The [quality screen](references/api.md#quality-screen) is automatic on `api.cura
 **SkyTruth's Cerulean maintainers warn that the vast majority of unfiltered detections are false positives.** Treat this as a reason to filter and investigate, not as a measured error rate. Never subtract 99%, multiply counts by 0.01, or invent a precision for filtered results.
 
 - Use `api.curated_slicks` for ordinary investigations. Use [raw detections](references/api.md#recover-a-missing-id) to recover an ID or audit exclusions. Keep inactive records and false positives out of curated totals. Never attribute a source to an excluded record.
-- Each curated record is an active detection of **possible human-caused oil pollution**. It does not establish oil, volume, source, responsibility or a distinct event.
+- Each curated record is an active detection of **possible human-caused oil pollution** that passed an automatic screen. Curated does not mean that a person selected it. A record does not establish oil, volume, source, responsibility or a distinct event.
 - `classification` and `classification_name` describe the latest human review. On associations use `slick_classification` and `slick_classification_name`. A null class means unreviewed. Separate ambiguous reviews from human-classified apparent oil. Review interprets the same imagery and cannot independently confirm oil.
 - For active detections, a human `ANTHRO` classification or subclass qualifies regardless of score. Human `NATURAL` and `NOT_OIL` reviews and their subclasses exclude the detection. Automatic land and sea ice masks exclude detections without a human classification.
-- For ambiguous and remaining unreviewed detections, `max_source_score` must exceed 0. Only a missing maximum allows `geometric_slick_potential > 0.8` to qualify a detection. Scores are not probabilities.
+- An ambiguous or remaining unreviewed detection qualifies when a person verified one of its vessel, infrastructure or dark-vessel matches, or when `max_source_score` exceeds 0. Only a missing maximum allows `geometric_slick_potential > 0.8` to qualify it. Natural seep matches never count. Scores are not probabilities.
 - `source_score` describes one candidate. `source_verified=true` records a human judgment about that pair. An undecided match has a null flag. Verification can retain a nonpositive match and does not establish attribution.
+- Read a missing vessel together with `vessel_analysis`. With `complete`, Cerulean compared the slick with vessel tracks and none matched. With `skipped`, vessels were not compared. With `not_recorded`, a missing vessel is unknown.
 - A candidate source is an investigation lead. Missing AIS does not show concealment, and no candidate does not show no source. **Intent cannot be determined from space; make no claims of legality or illegality.**
 - Detection counts are not spill counts, polygon area is not oil volume, and overlapping polygons cannot be summed as unique area. No detections does not show a clean area. Source rankings are not rankings of polluters.
 
@@ -73,15 +74,15 @@ These rules apply to titles, table headers, legends, filenames, summaries and ex
 
 ## Possible origin and source-type questions
 
-See [possible origins](references/origin.md) for a runnable analysis. Check each slick’s match count and full update timestamps. Apply specific human origins first. Otherwise, compare distinct types across all ranks with `source_score > 0` or `source_verified=true`. Keep verified matches and positive types separately visible. Count unique `slick_id` values, separating one visible type from several. Never restrict the candidate query to the type of interest before checking competition.
+See [possible origins](references/origin.md) for a runnable analysis. Check each slick’s match count and full update timestamps. Apply specific human origins first. Otherwise, compare distinct types across all ranks with `source_score > 0` or `source_verified=true`. Without a vessel match, name an infrastructure, dark-vessel or seep origin only when `vessel_analysis` is `complete`. Keep verified matches and positive types separately visible. Count unique `slick_id` values, separating one visible type from several. Never restrict the candidate query to the type of interest before checking competition.
 
 Use `source_type=DARK` on associations to find radar detections without a confident AIS match. Their IDs appear in `source_ids` and count toward `source_count`. DARK IDs encode estimated length and can repeat. Avoid filtering by them or using them to track a vessel. For counts of positive support only, compare positive-scoring types per detection to distinguish DARK-only from mixed support. A verified match of another type can still change the possible origin.
 
 ## Workflow
 
 1. **Scope.** Area or identifier, period in UTC (default: the last 12 months), intended use. Ask only for missing scope that changes the result.
-2. **Retrieve** through one route, keeping the API quality screen or the map's default filters. A deliberate change needs a stated purpose and before/after counts, and its results stay separate from the default results. Never loosen filters just to get more results. When the period ends within the last 7 days, report the detections imaged in those 7 days separately as provisional: source matching [takes days](references/methodology.md#recent-data), and a detection still waiting for it passes the screen only on its geometric score.
-3. **Check completeness.** Follow [next links](references/api.md#query-rules) to the end and check for duplicate IDs. For reported totals, reconcile unique IDs with a scoped `count=exact` query. A failed or capped request makes the result partial. Use association `id` for paging and `slick_id` for distinct detections.
+2. **Retrieve** through one route, keeping the API quality screen or the map's default filters. A deliberate change needs a stated purpose and before/after counts, and its results stay separate from the default results. Never loosen filters just to get more results. Report detections with `vessel_analysis=not_recorded` separately as provisional: vessel matching [takes days](references/methodology.md#recent-data) and can still add or remove detections.
+3. **Check completeness.** Follow [next links](references/api.md#download-every-page) to the end and check for duplicate IDs. For reported totals, reconcile unique IDs with a scoped `count=exact` query. A failed or capped request makes the result partial. Use association `id` for paging and `slick_id` for distinct detections.
 4. **Report coverage** for small areas, periods under one year and time comparisons. V2 detections alone cannot establish scene coverage. Check [`api.scene_inventory`](references/api.md#coverage-context) for successful runs including zero detections, or disclose missing coverage. Never interpret an empty bin as confirmed absence of oil.
 5. **Inspect** consequential detections on the map: imagery, wind, candidate tracks.
 6. **Deliver** data, method, interpretation and next steps separately. Read [methodology.md](references/methodology.md) before comparing areas, periods, vessels or companies.
@@ -113,4 +114,4 @@ Cerulean is free and open to the public, and SkyTruth, a 501(c)(3) nonprofit, pa
 
 ## Older integrations
 
-Only for explicit historical reproduction or a capability missing from v2, consult the [retiring v1 reference](references/legacy-v1.md). Confirm availability and identify the separate dataset before using it.
+API v1, the `public.*` collections, is deprecated on **February 15, 2027**. Its endpoints stay available after that date, and no removal date is set. To move a saved v1 query, reproduce an old result or use a capability missing from v2, read the [v1 reference](references/legacy-v1.md). Identify v1 as a separate dataset in your results.

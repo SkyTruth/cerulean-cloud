@@ -6,6 +6,7 @@ on:
     paths:
       - docs/cerulean-api-explorer.html
       - docs/cerulean-api-preview.png
+      - docs/agent-skills/cerulean-investigation-maintenance/expected_contract.json
       - test/cerulean-api-explorer.cjs
       - .github/workflows/api-guide.yml
   workflow_dispatch:

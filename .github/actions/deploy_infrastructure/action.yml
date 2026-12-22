@@ -123,6 +123,49 @@ runs:
         TEST_BRANCH_PASSWORD: ${{ steps.branch-login.outputs.password }}
       run: python -m scripts.branch_db.deploy promote
 
+    # A failed migration must stop the deployment before any service changes.
+    # The deployed code keeps running on the new schema until Pulumi replaces it.
+    - name: Find the deployed database
+      if: inputs.environment != 'test'
+      id: database
+      shell: bash
+      env:
+        PULUMI_CONFIG_PASSPHRASE: ${{ inputs.pulumi-stack-passphrase }}
+        STACK: ${{ inputs.environment }}
+      run: |
+        set -euo pipefail
+        instance=$(pulumi stack output database_instance_name --stack "$STACK")
+        echo "instance=$instance" >> "$GITHUB_OUTPUT"
+
+    - name: Start Google Cloud SQL Proxy
+      if: inputs.environment != 'test'
+      uses: wagnerpereira/gce-cloudsql-proxy-action@v2
+      with:
+        instance: ${{ steps.database.outputs.instance }}
+
+    - name: Run database migrations
+      if: inputs.environment != 'test'
+      shell: bash
+      env:
+        PULUMI_CONFIG_PASSPHRASE: ${{ inputs.pulumi-stack-passphrase }}
+        STACK: ${{ inputs.environment }}
+      run: |
+        set -euo pipefail
+        DB_URL=$(pulumi stack output database_url_alembic --show-secrets --stack "$STACK")
+        echo "::add-mask::$DB_URL"
+        export DB_URL
+        pip install -r requirements.txt
+        # A migration gives up its place in a lock queue after a few seconds, so
+        # reads and ingestion keep moving. Try again until the table is free.
+        log="$RUNNER_TEMP/alembic.log"
+        for attempt in {1..10}; do
+          if alembic upgrade head 2>&1 | tee "$log"; then exit 0; fi
+          grep -q 'lock timeout' "$log" || exit 1
+          echo "Attempt $attempt timed out waiting for a lock"
+          sleep 30
+        done
+        exit 1
+
     - name: Deploy Infrastructure
       uses: pulumi/actions@v5
       id: pulumi
@@ -138,19 +181,19 @@ runs:
         diff: true
         comment-on-summary: true
 
-    - name: Start Google Cloud SQL Proxy
-      if: inputs.environment != 'test'
-      uses: wagnerpereira/gce-cloudsql-proxy-action@v2
-      with:
-        instance: ${{ steps.pulumi.outputs.database_instance_name }}
-
-    - name: Run database migrations
-      if: inputs.environment != 'test'
+    # Pulumi removes the GPU. Restore it before any check can stop the job.
+    - name: Enable L4 inference
+      if: inputs.infer-gpus != '0'
       shell: bash
       env:
-        DB_URL: ${{ steps.pulumi.outputs.database_url_alembic }}
+        CERULEAN_ENV: ${{ inputs.environment }}
+        INFER_GPUS: ${{ inputs.infer-gpus }}
       run: |
-        pip install -r requirements.txt && alembic upgrade head
+        gcloud run services update "cerulean-cloud-${CERULEAN_ENV}-cr-infer" \
+          --project cerulean-338116 --region europe-west1 --quiet \
+          --gpu 1 --gpu-type nvidia-l4 --no-gpu-zonal-redundancy --no-cpu-throttling \
+          --cpu 4 --memory 16Gi --concurrency 1000 --max-instances "${INFER_GPUS}" \
+          --update-env-vars WEB_CONCURRENCY=4,PREDICT_SLOTS=2,OMP_NUM_THREADS=1
 
     - name: Route and verify the TEST UI
       if: inputs.environment == 'test'
@@ -175,19 +218,6 @@ runs:
           jq -se --arg rev "${revision:?}" --arg db "$DATABASE" \
             '.[0] | (.status == "ok" and .revision == $rev and .database == $db) or error("TEST UI routing mismatch")'
 
-    - name: Enable L4 inference
-      if: inputs.infer-gpus != '0'
-      shell: bash
-      env:
-        CERULEAN_ENV: ${{ inputs.environment }}
-        INFER_GPUS: ${{ inputs.infer-gpus }}
-      run: |
-        gcloud run services update "cerulean-cloud-${CERULEAN_ENV}-cr-infer" \
-          --project cerulean-338116 --region europe-west1 --quiet \
-          --gpu 1 --gpu-type nvidia-l4 --no-gpu-zonal-redundancy --no-cpu-throttling \
-          --cpu 4 --memory 16Gi --concurrency 1000 --max-instances "${INFER_GPUS}" \
-          --update-env-vars WEB_CONCURRENCY=4,PREDICT_SLOTS=2,OMP_NUM_THREADS=1
-
     - name: Verify the deployed public TiPG collections and guidance
       shell: bash
       env:
@@ -195,8 +225,8 @@ runs:
       run: |
         set -euo pipefail
         DOC_CHECK_DIR="$(mktemp -d)"
-        # Instances can start before Alembic finishes. /register only refreshes
-        # the instance it hits, so allow for the five-minute catalog TTL.
+        # /register only refreshes the instance it hits, so allow for the
+        # five-minute catalog TTL.
         deadline=$((SECONDS + 360))
         until curl -fsS --max-time 20 "${TIPG_URL}/register?utm_medium=agentic&utm_source=skytruth-deploy-check" > /dev/null &&
           curl -fsS --max-time 20 "${TIPG_URL}/collections?f=json&limit=100&utm_medium=agentic&utm_source=skytruth-deploy-check" |
@@ -208,6 +238,15 @@ runs:
             exit 1
           fi
           sleep 10
+        done
+        # A listed collection can still fail when its view runs.
+        jq -r '.collections[] | select(startswith("api."))' \
+          docs/agent-skills/cerulean-investigation-maintenance/expected_contract.json |
+        while read -r collection; do
+          curl -fsS --retry 3 --retry-delay 5 --max-time 20 \
+            "${TIPG_URL}/collections/${collection}/items?f=geojson&limit=1&utm_medium=agentic&utm_source=skytruth-deploy-check" |
+            jq -e '.features | type == "array"' > /dev/null ||
+            { echo "::error::${collection} failed to return an item"; exit 1; }
         done
         curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 3 --max-time 20 \
           --get "${TIPG_URL}/guide" \

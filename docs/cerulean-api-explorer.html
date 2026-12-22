@@ -179,7 +179,7 @@
           --muted: #b8c4c7;
           --primary: var(--st-primary-dark);
           --soft: var(--st-darker);
-          --link: var(--st-teal);
+          --link: #00acb7;
           --error: #ffab9d;
           --slick: #ffa300;
           --ocean: #1d272b;
@@ -2132,7 +2132,7 @@
         <button id="find" aria-label="Search documentation">
           <svg class="icon"><use href="#i-search" /></svg><span>Search docs</span><kbd>⌘ K</kbd>
         </button>
-        <select id="environment" aria-label="API environment" title="API environment for all examples" autocomplete="off">
+        <select id="environment" hidden aria-label="API environment" title="API environment for all examples" autocomplete="off">
           <option value="production">PROD</option>
           <option value="staging">STAGING</option>
           <option value="test">TEST</option>
@@ -2260,13 +2260,16 @@
           <section id="quickstart">
             <h2>Find slicks</h2>
             <p>
-              Press <strong>Send</strong> to search near Sicily in the first week of May 2025 on PROD or STAGING.
-              If you select TEST in the header, the example finds up to ten recent detections worldwide.
-              The weekly examples use the Persian Gulf from 14–20 August 2026 on TEST.
+              Press <strong>Send</strong> to search near Sicily in the first week of May 2025.
+            </p>
+            <p data-review hidden>
+              STAGING uses the same examples as PROD. On TEST, this example finds up to ten recent detections
+              worldwide and the weekly examples use the Persian Gulf from 14–20 August 2026.
               TEST data can include real locations and identifiers. Use PROD for investigations.
+              Switching servers clears results and keeps edits separately for each server in this tab.
             </p>
             <p>
-              Set <strong>End date</strong> to May 5 and send again to stop at midnight as May 5 begins.
+              Set <strong>End date</strong> to May 7 and send again to stop at midnight as May 7 begins.
               Select a line of code to see how it fits into
               <a href="#requests">the four parts of a request</a>.
             </p>
@@ -2295,11 +2298,10 @@
               <summary>When does the guide contact the server?</summary>
               <p>
                 Reading and editing make no API requests. <strong>Send</strong> runs the code
-                against the selected server. Some examples request several pages.
+                on the Cerulean API server. Some examples request several pages.
               </p>
               <p>
-                Switching servers clears results and keeps edits separately for each server in this tab.
-                Sharing the page link shares the section and environment only.
+                Edits stay in this tab. Sharing the page link shares the section without your edits.
               </p>
             </details>
           </section>
@@ -2307,11 +2309,11 @@
             <h2>Build a request</h2>
             <p>
               A <code>GET</code> request asks Cerulean to read records. The web address (URL)
-              tells the selected server what you want.
+              tells the server what you want.
             </p>
             <h3>Where does the URL come from?</h3>
             <p>
-              The environment in the header selects the server. The rest of the address describes
+              The address starts with the API server. The rest describes
               the request. Here’s how a project called Coast Watch would look up a detection by ID.
             </p>
             <div class="endpoint">
@@ -2330,7 +2332,7 @@
                 <strong>Which records match?</strong> Use <code>ids</code> for a known detection.
                 To explore a coast, replace it with <code>bbox</code> for the map area and
                 <code>datetime</code> for the dates. Add <code>filter</code> to
-                <a href="#example-size">find slicks larger than 5 km²</a>.
+                <a href="#example-size">find slicks larger than 3 km²</a>.
               </dd>
               <dt data-group="results">Result options</dt>
               <dd>
@@ -2364,7 +2366,7 @@
             </p>
             <p>
               Prefer Python or a terminal? These examples retrieve one page from the
-              <a href="#quickstart">quickstart</a> on the selected server. After editing the
+              <a href="#quickstart">quickstart</a>. After editing the
               quickstart, press <strong>Send</strong> to update them with the first URL requested.
             </p>
             <div class="snippet">
@@ -2465,7 +2467,8 @@
             <div class="lesson" data-examples="areaTypes"></div>
             <p>
               Save the <code>area_version</code> with your results. If it changes, repeat the area search
-              and refresh saved matches even when the slicks themselves haven’t changed. For a specific
+              and refresh saved matches even when the slicks themselves haven’t changed. New public areas
+              appear in the catalog when they are added. For a specific
               boundary edition or to measure satellite coverage, <a href="#boundaries">use your own outline</a>.
             </p>
           </section>
@@ -2485,7 +2488,8 @@
             <p>
               Pair the ID with <code>VESSEL</code> or <code>INFRA</code> because different providers can
               use the same number. A match gives you a lead to check against the image, timing and
-              other evidence. It cannot establish who caused a spill.
+              other evidence. It cannot establish who caused a spill. If a slick has no vessel match,
+              check <a href="#origins">whether vessels were compared</a>.
             </p>
             <div class="lesson" data-examples="structure"></div>
             <div class="lesson" data-examples="linked"></div>
@@ -2500,8 +2504,8 @@
             <p>
               The image time is <code>slick_timestamp</code>. A shared scene tells you when the detections
               were observed. They may represent several events, and one event may produce multiple fragments.
-              Open <code>slick_url</code> from a PROD record to inspect imagery, wind and nearby tracks.
-              This URL always points to the production map, even in a TEST export.
+              Open <code>slick_url</code> to inspect imagery, wind and nearby tracks.
+              <span data-review hidden>This URL always points to the production map, even in a TEST export.</span>
             </p>
             <p>
               Reprocessing can replace IDs. If an older ID disappears, <a href="#raw">look it up in raw
@@ -2515,7 +2519,7 @@
             <p>
               A slick in last month’s spreadsheet is missing from today’s map. Look up its ID in
               <code>api.raw_detections</code> and check <code>curation_exclusion_reason</code>.
-              Use an ID from the same server as your spreadsheet.
+              <span data-review hidden>Use an ID from the same server as your spreadsheet.</span>
             </p>
             <div class="lab" data-examples="raw"></div>
             <p>
@@ -2526,6 +2530,8 @@
               <p>
                 <code>is_curated</code> tells you whether the record qualifies today.
                 <code>curation_exclusion_reason</code> reports the first check it failed, in this order.
+                An eligible match is a vessel, infrastructure or dark-vessel match that no reviewer has rejected.
+                Natural seep matches never count.
               </p>
               <dl class="helpers">
                 <dt><code>inactive</code></dt>
@@ -2534,9 +2540,9 @@
                 <dt><code>reviewed_natural</code></dt><dd>The reviewer identified a natural origin, such as an oil seep.</dd>
                 <dt><code>land_mask</code> or <code>sea_ice_mask</code></dt>
                 <dd>Without a human classification, the land or sea ice mask excludes the detection.</dd>
-                <dt><code>low_source_score</code></dt><dd>The best eligible score is at or below the current threshold of 0.</dd>
-                <dt><code>missing_geometric_slick_potential</code></dt><dd>No eligible score or geometric potential is available.</dd>
-                <dt><code>low_geometric_slick_potential</code></dt><dd>No eligible score is available and geometric potential is at most 0.8.</dd>
+                <dt><code>low_source_score</code></dt><dd>No eligible match is verified, and the best eligible score is 0 or less.</dd>
+                <dt><code>missing_geometric_slick_potential</code></dt><dd>No eligible match is verified or scored, and geometric potential is missing.</dd>
+                <dt><code>low_geometric_slick_potential</code></dt><dd>No eligible match is verified or scored, and geometric potential is at most 0.8.</dd>
               </dl>
               <p>
                 Records that fail these checks have blank public source summaries. An inactive ID does not imply a
@@ -2573,9 +2579,9 @@
             <h2>Monitor recent activity</h2>
             <p>
               For a morning watch list, search the past 72 hours and save the image times and IDs.
-              TEST uses a fixed 72-hour window ending on 21 August 2026 at 00:00 UTC.
-              A recent detection can appear before Cerulean finishes looking for possible sources.
-              Revisit the same dates later to see what changed.
+              <span data-review hidden>TEST uses a fixed 72-hour window ending on 21 August 2026 at 00:00 UTC.</span>
+              Vessel tracks usually arrive about three days after the image. Until <code>vessel_analysis</code>
+              is <code>complete</code>, treat a missing vessel as unknown. Revisit the same dates later to see what changed.
             </p>
             <div class="lab" data-examples="recent"></div>
             <p>
@@ -2607,10 +2613,11 @@
             </p>
             <p>
               Without a human classification, the <code>LAND</code> and <code>SEA_ICE</code> masks exclude detections.
-              For the remaining unreviewed detections and for <code>AMBIGUOUS</code> reviews,
-              <code>max_source_score</code> must exceed the current threshold of 0.
-              Only when no eligible score exists can <code>geometric_slick_potential</code>
-              above 0.8 qualify a detection.
+              For the remaining unreviewed detections and for <code>AMBIGUOUS</code> reviews, a vessel,
+              infrastructure or dark-vessel match that a person verified qualifies the detection at any score.
+              Without one, <code>max_source_score</code>, the highest score among those three types, must be above 0.
+              Only when none of them has a score can <code>geometric_slick_potential</code>
+              above 0.8 qualify a detection. Natural seep matches never qualify a detection.
             </p>
             <div class="lesson" data-examples="screen"></div>
           </section>
@@ -2640,7 +2647,26 @@
                 type as a lead, <strong>Uncertain</strong> for competing types, or <strong>Unknown</strong>
                 for no leads. Multiple vessels count as one type. Verification of a match cannot establish cause.
               </li>
+              <li>
+                Unless <code>vessel_analysis</code> is <code>complete</code>, say beside the origin that vessels
+                were not compared.
+              </li>
             </ol>
+            <h3>Were vessels compared?</h3>
+            <p>
+              Infrastructure and seep matching run right after detection. Vessels and dark vessels wait for
+              vessel tracks. Each slick’s <code>vessel_analysis</code> tells you whether that comparison finished.
+            </p>
+            <dl class="helpers">
+              <dt><code>complete</code></dt>
+              <dd>Cerulean compared the slick with vessel tracks. An empty vessel list means none matched.</dd>
+              <dt><code>skipped</code></dt>
+              <dd>The slick is too compact to compare, with an <code>aspect_ratio_factor</code> of 0.35 or less.
+                Older vessel matches can still appear.</dd>
+              <dt><code>not_recorded</code></dt>
+              <dd>No finished comparison is on record. Vessel tracks usually arrive about three days after the image.
+                Treat a missing vessel as unknown.</dd>
+            </dl>
             <aside>
               <svg class="icon"><use href="#i-info" /></svg>
               <div>
@@ -2666,7 +2692,7 @@
             <h3>Search with a GeoJSON polygon</h3>
             <p>
               Start with the sample triangle or choose a GeoJSON file. <strong>Send</strong> shares
-              the full outline with the selected server via POST. To keep the outline on your
+              the full outline with the API server via POST. To keep the outline on your
               device, use the <a href="#example-boundary">local boundary check</a>.
             </p>
             <div class="lab" data-examples="search">
@@ -2696,12 +2722,12 @@
               <summary>Why aim for 8,000 bytes?</summary>
               <p>
                 <a href="https://www.rfc-editor.org/rfc/rfc9110.html#section-4.1">HTTP recommends support
-                for at least 8,000 bytes</a>. Longer URLs can work, but an 8,241-byte request on TEST
+                for at least 8,000 bytes</a>. Longer URLs can work, but an 8,241-byte request
                 returned results without the next-page header. Check the GeoJSON <code>links</code>
                 array for <code>rel="next"</code> before you stop.
               </p>
               <p>
-                On TEST, a 65,221-byte CQL2 text URL with 2,950 vertices worked. A 65,661-byte URL
+                In our tests, a 65,221-byte CQL2 text URL with 2,950 vertices worked. A 65,661-byte URL
                 with 2,970 returned HTTP 413. Limits vary by client and server. Our estimates use one
                 ring with positive, two-digit coordinates at six decimal places. We count the closing
                 vertex once. Negative signs, more digits and extra rings take more space.
@@ -2810,7 +2836,7 @@
               <strong>For GET reports</strong>, a new review or vessel match can change an old slick.
               Search <code>api.raw_detections</code>
               by <code>updated_at</code> to find changes in the last hour, including IDs that left the map.
-              TEST replays 17:00–18:00 UTC on 19 August 2026.
+              <span data-review hidden>TEST replays 17:00–18:00 UTC on 19 August 2026.</span>
             </p>
             <div class="lab" data-examples="refresh"></div>
             <p>
@@ -2853,7 +2879,8 @@
                 Footprint size alone cannot establish a volume of oil.</dd>
               <dt>Possible sources</dt>
               <dd>A high score prioritizes review. A verified association means a reviewer judged the
-                match likely. Neither establishes responsibility, intent or legality. Check all matches for DARK alongside other types.</dd>
+                match likely. Neither establishes responsibility, intent or legality. Check all matches for DARK alongside other types.
+                Check <code>vessel_analysis</code> before reporting that no vessel matched.</dd>
               <dt>Comparisons</dt>
               <dd>Check imagery dates, gaps, weather and observation opportunities. An empty search cannot
                 establish clean water. Keep the most recent seven days separate as provisional.</dd>
@@ -2967,8 +2994,6 @@
                       5 km². Combine conditions in the CQL2 filter language with
                       <code>AND</code> or <code>OR</code>. Use single quotes for string values.
                       Use <a href="#example-polygon"><code>S_INTERSECTS</code></a> to search by polygon.
-                      Older deployments can return the same rows for <code>IS NOT NULL</code> and
-                      <code>IS NULL</code>. Until verified, check nulls locally on a complete, scoped result.
                     </td>
                   </tr>
                   <tr>
@@ -3001,8 +3026,8 @@
                   <tr>
                     <td><code>sortby</code></td>
                     <td>
-                      Prefix a field with <code>-</code> for descending order. Use
-                      <code>-slick_timestamp,-id</code> to break ties within a scene.
+                      Prefix a field with <code>-</code> for descending order. The API adds <code>id</code>
+                      to break ties. Descending number sorts put blank values last.
                     </td>
                   </tr>
                   <tr>
@@ -3083,8 +3108,7 @@
             <p>
               The API returns 10 rows by default and accepts up to 50,000 per page. Each v2 database
               statement has a 10-second timeout. Narrow the date range or bounding box if a query times out.
-              The editor supports GeoJSON GET requests and <a href="#example-search">POST polygon searches</a>
-              on the selected server. It runs
+              The editor supports GeoJSON GET requests and <a href="#example-search">POST polygon searches</a>. It runs
               your code in isolation and allows up to 40 requests, 1,000 rows per page and 60 seconds per run.
             </p>
             <div class="tablewrap">
@@ -3121,7 +3145,7 @@
                   <tr>
                     <td><code>404</code></td>
                     <td>
-                      Check the deployment’s collection list and field names. A historical ID can disappear after review or
+                      Check the collection list and field names. A historical ID can disappear after review or
                       reprocessing.
                     </td>
                   </tr>
@@ -3288,6 +3312,13 @@
         return Object.hasOwn(environments, target) ? target : "production"
       }
       environment.value = linkedEnvironment()
+      // Visitors see PROD only. Reviewers add ?env= to compare servers.
+      const reviewing = new URLSearchParams(location.search).has("env")
+      environment.hidden = !reviewing
+      for (const el of document.querySelectorAll("[data-review]")) {
+        if (reviewing) el.hidden = false
+        else el.remove()
+      }
       function updateEnvironment() {
         const base = environments[environment.value]
         $("baseUrl").textContent = base
@@ -3354,17 +3385,18 @@
         },
         curated_slicks: {
           id: "Slick ID. Reprocessing can replace this ID.",
-          updated_at: "Latest tracked write in UTC. Historical rows use the latest recorded creation or review of the detection or its matches.",
+          updated_at: "Latest tracked change in UTC, including vessel_analysis. Historical rows use the latest recorded creation or review of the detection or its matches.",
           created_at: "Slick record creation time in UTC.",
           processing_git_tag: "Detection software release, if recorded.",
           sea_ice_date: "Sea ice mask date, if recorded.",
+          vessel_analysis: "Comparison with vessel tracks: complete, skipped (slick too compact) or not_recorded. An empty vessel list means none matched only when complete.",
           length_m: "Long side of the oriented envelope in metres.",
           perimeter_m: "Slick perimeter in metres.",
           polsby_popper: "Compactness, 4 pi times area divided by squared perimeter.",
           fill_factor: "Fraction of the oriented envelope covered by the slick.",
-          aspect_ratio_factor: "Unitless elongation factor, if recorded.",
+          aspect_ratio_factor: "Unitless elongation factor, if recorded. Vessels are compared only above 0.35.",
           max_source_score:
-            "Maximum active, non-rejected collated score across all types. Null if none scored.",
+            "Highest score among active, unrejected vessel, infrastructure and dark-vessel matches. Natural seeps do not count. Null if none scored.",
           source_count: "Total entries across all source_ids arrays, including DARK. Zero if none.",
           verified_source_count: "Null until the slick is reviewed. After review, zero means no public matches are verified.",
           source_ids: "One ID per public match, grouped by type. DARK IDs encode estimated length and can repeat.",
@@ -3673,16 +3705,17 @@ ${output}`)
       const rawView = "api.raw_detections"
       // TEST is a sparse snapshot. Keep its related examples on the same two slicks
       // from one scene, and use a separate successful scene for the zero-count lesson.
+      // On PROD, reviewers marked rawId as not oil and sceneSlickId shares its scene with other slicks.
       const standardSample = {
         bounds: sicily, datetime: "2025-05-01T00:00:00Z/2025-05-08T00:00:00Z",
-        firstId: "4111397", secondId: "4112995", rawId: "4111397",
-        place: "mediterranean", areaId: "", mrgid: 5682, mmsi: "215371000", structureId: "",
-        watchBox: "11,35,20,43",
+        firstId: "4111397", secondId: "4112995", rawId: "3931628", sceneSlickId: "4111776",
+        place: "mediterranean", areaId: "326", mrgid: 5682, mmsi: "215371000", structureId: "362216",
+        watchBox: "-6,30,36.5,46",
       }
       const testSample = {
         bounds: [53, 24, 56.5, 27.5], datetime: "2026-08-14T00:00:00Z/2026-08-21T00:00:00Z",
         emptyWeek: "2021-08-01T00:00:00Z/2021-08-08T00:00:00Z",
-        firstId: "5165418", secondId: "5165430", rawId: "5165413",
+        firstId: "5165418", secondId: "5165430", rawId: "5165413", sceneSlickId: "5165418",
         place: "United Arab Emirates", areaId: "158", mrgid: 8360, mmsi: "756900000", structureId: "267238",
         refreshEnd: "2026-08-19T18:00:00Z",
       }
@@ -3732,8 +3765,7 @@ ${output}`)
 
       example("area", "Slick outlines", "", pageCode(slicks, "{{quickstart}}"), "")
       example(
-        "observations", "Look for satellite images",
-        "Find the dates in start_time. Switch to Map to see how much of the coast each image covers.",
+        "observations", "Look for satellite images", "",
         allPages("api.scene_inventory", `${area},
   sortby: "start_time,id",
   limit: 100`),
@@ -3749,7 +3781,7 @@ ${output}`)
         "A failed run has a blank count. The zero here comes from a successful run.",
       )
       example(
-        "places", "Search public areas", "Try a name or provider ID and press Send.",
+        "places", "Search public areas", "",
         pageCode("api.area_catalog", 'q: "{{place}}",\n  limit: 20'),
         "Text matches part of an area or EEZ sovereign name in any case. Digits alone match a provider ID exactly, including leading zeros.",
         1,
@@ -3770,8 +3802,7 @@ ${output}`)
         1,
       )
       example(
-        "vessel", "Check a vessel’s MMSI",
-        "Enter the full nine-digit identifier, including any leading zeros.",
+        "vessel", "Check a vessel’s MMSI", "",
         allPages(matches, `${vessel},
   "geom-column": "none",
   limit: 100`),
@@ -3789,9 +3820,9 @@ ${output}`)
       )
       example(
         "linked", "Map each linked slick once",
-        "To narrow the search, replace the example area IDs with your choices from the area catalog and remove the // before area_id.",
+        "To narrow the search, replace the example area ID with your choices from the area catalog and remove the // before area_id.",
         allPages(slicks, `${vessel},
-  // area_id: "101,102",
+  // area_id: "{{areaId}}",
   limit: 100`),
         "A slick touching several selected areas appears once. Its area_ids and source_ids still list all public identifiers.",
       )
@@ -3836,7 +3867,7 @@ console.log(await readPages(url))`),
         ],
         [
           "classes", "classification_catalog", "Read a review label",
-          "Follow parent_id from COIN_VESSEL to REC_VESSEL, VESSEL and ANTHRO. Add classification: \"anthro\" to the query to list just that group.",
+          "",
           "Use this list as a dictionary. A detection’s classification field records the actual human review.",
         ],
         [
@@ -3848,15 +3879,14 @@ console.log(await readPages(url))`),
         pageCode("api." + name, 'sortby: "id",\n  limit: 100'),
         note, 1)
       example(
-        "one", "Open a single detection",
-        "Enter an ID from your first search and press Send.",
+        "one", "Open a single detection", "",
         pageCode(slicks, 'ids: "{{firstId}}"'),
         "If an ID is missing, check raw detections for a reason.",
       )
       example(
         "scene", "What else did the satellite see?",
         "Use the scene ID from a detection to find other slicks in that image. The outlines share an observation time, even if they came from different events.",
-        paged(pageCode(slicks, 'ids: "{{firstId}}",\n  properties: "id,scene_id"', `const scene = data.features[0]?.properties.scene_id
+        paged(pageCode(slicks, 'ids: "{{sceneSlickId}}",\n  properties: "id,scene_id"', `const scene = data.features[0]?.properties.scene_id
 if (!scene) throw Error("Choose a detection with a scene ID.")
 url.searchParams.delete("ids")
 url.searchParams.delete("properties")
@@ -3881,17 +3911,16 @@ console.log(await readPages(url))`)),
   "bbox-only": true,
   properties: "id"`
       example(
-        "count", "Count detections",
-        "Ask for the total while downloading just one small record.",
+        "count", "Count detections", "",
         pageCode(slicks, countParams, "console.log({total: data.numberMatched, received: data.numberReturned})"),
         "The service counts every match even if you request a single row.",
         1,
       )
       example(
         "size", "Compare large slicks with the total",
-        "Keep the search area the same and lower the size threshold from 5 to 1 km². How does the count change?",
+        "Keep the search area the same and lower the size threshold from 3 to 1 km². How does the count change?",
         {
-          code: `const km2 = 5
+          code: `const km2 = 3
 ${address(slicks, countParams)}
 const all = await countMatches(url)
 url.searchParams.set("filter", "area_m2 > " + km2 * 1000000)
@@ -3916,8 +3945,7 @@ console.log({all, above_km2: km2, selected})`,
 const start = new Date(end.getTime() - 72 * 3600000)
 const period = start.toISOString() + "/" + end.toISOString()`
       example(
-        "recent", "Review a 72-hour window",
-        "TEST uses a fixed 72-hour window from the sample week.",
+        "recent", "Review a 72-hour window", "",
         paged(`${rolling}
 ${address(slicks, `datetime: period,
   bbox: "{{watchBox}}",
@@ -3925,18 +3953,18 @@ ${address(slicks, `datetime: period,
   limit: 100`)}
 const data = await readPages(url)
 console.log(data.features.map(({id, properties: p}) => ({
-  id, utc: p.slick_timestamp,
-  basis: screeningBasis(p), updated_at: p.updated_at
+  id, utc: p.slick_timestamp, basis: screeningBasis(p),
+  vessel_analysis: p.vessel_analysis, updated_at: p.updated_at
 })))`, `function screeningBasis(p) {
   if (p.classification && p.classification !== "AMBIGUOUS") return "human review"
-  return p.max_source_score == null ? "shape" : "match"
+  // A verified match qualifies at any score, even without one.
+  return p.max_source_score == null && p.geometric_slick_potential > 0.8 ? "shape" : "match"
 }`),
-        "Check whether a human review, a match score or the shape qualified each detection.",
+        "The basis shows whether a human review, a scored or verified match, or the shape qualified each detection.",
         1,
       )
       example(
-        "review", "Find human-reviewed detections",
-        "Start with anthropogenic reviews. Enter vessel to narrow the search to vessels and their subclasses.",
+        "review", "Find human-reviewed detections", "",
         allPages(slicks, `${area},
   classification: "ANTHRO",
   properties: "id,classification,classification_name,reviewed_at",
@@ -3950,12 +3978,11 @@ console.log(data.features.map(({id, properties: p}) => ({
         allPages(rawView, `${area},
   properties: "id,is_curated,curation_exclusion_reason,active,classification,max_source_score,geometric_slick_potential",
   limit: 100`),
-        "The server reports the first failed check. A blank exclusion reason means the detection passed.",
+        "The server reports the first failed check. A blank exclusion reason means the detection passed. A verified match passes at any score.",
         1,
       )
       example(
-        "matches", "Compare a score with a review",
-        "Use IDs from your first search. Compare source_verified with the sign of each score.",
+        "matches", "Compare a score with a review", "",
         allPages(matches, `filter: "slick_id IN ({{firstId}},{{secondId}})",
   sortby: "slick_id,source_rank,id",
   "geom-column": "none",
@@ -3993,7 +4020,11 @@ return records.features.map(({id, properties}) => {
     id: m.id, source_type: m.source_type, source_ext_id: m.source_ext_id, source_score: m.source_score
   }))
   return {id, properties, types: [...new Set(positive)].sort(), verified}
-})`)
+})`) + `\n\nfunction vesselCheck({vessel_analysis: status}) {
+  if (status === "complete") return "compared"
+  if (status === "skipped") return "not compared, slick too compact"
+  return status ? "not compared yet, or not recorded" : "unknown, vessel_analysis not returned"
+}`
       example(
         "origins", "Compare possible origins",
         "Group the matches by detection to see how each conclusion was reached.",
@@ -4005,9 +4036,10 @@ console.log(leads.map(({id, properties: p, types, verified}) => {
     positive_public_types: types, verified_matches: verified,
     possible_origin: human ? p.classification_name :
       evidence.size > 1 ? "Uncertain" : [...evidence][0] || "Unknown",
+    vessels: vesselCheck(p),
     basis: human ? "human review" : "public matches"}
 }))`, compareCandidates),
-        "Use these labels to plan follow-up. Multiple candidates can share a type.",
+        "Use these labels to plan follow-up. Multiple candidates can share a type. If vessels were not compared, a vessel remains possible.",
         1,
       )
       example(
@@ -4015,13 +4047,13 @@ console.log(leads.map(({id, properties: p, types, verified}) => {
         "A slick with two vessel matches belongs in the vessel group just once.",
         paged(`${compare}
 const groups = {}
-for (const {id, types} of leads) {
-  const label = types.join(" + ") || "No positive public match"
-  groups[label] ??= []
-  groups[label].push(id)
+for (const {id, properties, types: found} of leads) {
+  const types = found.join(" + ") || "No positive public match"
+  const vessels = vesselCheck(properties)
+  const group = groups[types + vessels] ??= {types, vessels, count: 0, ids: []}
+  group.count = group.ids.push(id)
 }
-console.log(Object.entries(groups).map(([types, ids]) =>
-  ({types, count: ids.length, ids})))`, compareCandidates),
+console.log(Object.values(groups))`, compareCandidates),
         "These groups count positive scores only. Use Compare possible origins to see verified matches at any score.",
         1,
       )
@@ -4089,8 +4121,7 @@ console.log({scope: "Uploaded scene footprints within the selected period",
         2,
       )
       example(
-        "first", "Preview the first page",
-        "Ask for two records. Open JSON and find the next link to see whether more are available.",
+        "first", "Preview the first page", "",
         pageCode(slicks, `${area},
   limit: 2`),
         "numberReturned counts this page. A blank numberMatched means you did not ask for a total.",
@@ -4114,9 +4145,10 @@ console.log(data)`),
     </script>
     <!-- BEGIN ARCHIVABLE V1 -->
     <details id="retired">
-      <summary>Older integrations</summary>
+      <summary>Older integrations (API v1)</summary>
       <p>
-        API v1 is being retired. These historical examples use a different population and evidence rules.
+        API v1 is deprecated on February 15, 2027. Its endpoints stay available after that date, and no
+        removal date is set. These historical examples use a different population and evidence rules.
         Keep their totals separate. For current work use the <a href="#boundaries">boundary and coverage
         examples</a> or <a href="#example-support">counts by public type</a>.
       </p>
@@ -4534,7 +4566,7 @@ console.log(data)`,
         [...document.querySelectorAll("#requestGroups dt")].map(el => [el.dataset.group, el.textContent])
       )
       const lineNotes = {
-        server: ["", "Server", "The selected server answers the request. Change it in the header."],
+        server: ["", "Server", "The Cerulean API server answers the request."],
         path: ["collection", "Collection", "The collection chooses the dataset. /items asks for its records."],
         search: ["", "Options", "URLSearchParams joins these options with & and encodes the values."],
         bbox: ["filters", "Map area", "West, south, east, north in degrees. Include shapes that touch this box."],
@@ -4771,7 +4803,7 @@ console.log(data)`,
           const collection = url.pathname.split("/")[2]
           if (url.origin !== environments[run.environment] || url.username || url.password || url.hash ||
               url.pathname !== "/collections/" + collection + (post ? "/search" : "/items") || !collections.has(collection))
-            throw Error("Use a collection URL on the server selected in the header.")
+            throw Error("Use a collection URL on " + environments[run.environment] + ".")
           if (!post && options !== undefined) throw Error("Use fetch(url) for GET requests.")
           if (post) {
             if (!collection.startsWith("api.") || options?.method !== "POST" || typeof options.body !== "string" ||
@@ -5079,7 +5111,7 @@ ${run.code}
             panel.innerHTML = run.requests
               .map(
                 (r, i) =>
-                  `<div class="request"><div class="row spread"><b>${i + 1} · ${r.method} ${escapeHtml(r.status)} ${r.ms != null ? "· " + r.ms + " ms" : ""}${r.returned != null ? " · " + r.returned + (r.matched == null ? " returned" : " of " + r.matched) : ""}</b><button data-url="${i}" ${r.body ? "hidden" : ""}>Copy URL</button><button data-curl="${i}">Copy curl</button></div><code>${coloredUrl(r.url)}</code>${r.utc}</div>`,
+                  `<div class="request"><div class="row spread"><b>${i + 1} · ${r.method} ${escapeHtml(r.status)} ${r.ms != null ? "· " + r.ms + " ms" : ""}${r.returned != null ? escapeHtml(" · " + r.returned + (r.matched == null ? " returned" : " of " + r.matched)) : ""}</b><button data-url="${i}" ${r.body ? "hidden" : ""}>Copy URL</button><button data-curl="${i}">Copy curl</button></div><code>${coloredUrl(r.url)}</code>${r.utc}</div>`,
               )
               .join("")
             panel.querySelectorAll("[data-url]").forEach((btn) =>
@@ -5302,7 +5334,10 @@ ${run.code}
           $("code").focus({preventScroll: true})
         }
         $("copy").onclick = () => copy($("copy"), fullCode())
-        $("send").onclick = send
+        // The button becomes Stop at once. Ignore the second click of a double-click.
+        $("send").onclick = (e) => {
+          if (e.detail < 2) send()
+        }
         $("code").oninput = $("helperCode").oninput = (e) => {
           if (e.target === $("code")) paint()
           drafts.set(draftKey(active.key), draft())
@@ -5313,7 +5348,7 @@ ${run.code}
         $("code").onkeydown = $("helperCode").onkeydown = (e) => {
           if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
             e.preventDefault()
-            send()
+            if (!e.repeat) send()
           }
         }
         new ResizeObserver(() => {
@@ -5510,8 +5545,8 @@ ${run.code}
           .map((n) => n.textContent)
           .join(" "),
       }))
-      for (const { key, title, intro } of examples)
-        topics.push({ label: title, kind: "Example", href: "#example-" + key, text: intro })
+      for (const { key, title, intro, note } of examples)
+        topics.push({ label: title, kind: "Example", href: "#example-" + key, text: intro + " " + note })
       for (const [collection, columns] of Object.entries(fields))
         for (const [name, meaning] of Object.entries(columns)) {
           topics.push({

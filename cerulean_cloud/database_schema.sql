@@ -43,6 +43,31 @@ COMMENT ON EXTENSION postgis IS 'PostGIS geometry, geography, and raster spatial
 
 
 --
+-- Name: publish_new_areas(); Type: FUNCTION; Schema: api_private; Owner: -
+--
+
+CREATE FUNCTION api_private.publish_new_areas() RETURNS bigint
+    LANGUAGE sql
+    AS $$
+            WITH added AS (
+                INSERT INTO api_private.area_identity
+                SELECT id, area_type, id FROM api_private.unpublished_areas
+                RETURNING id, area_type
+            ), matched AS (
+                INSERT INTO public.slick_to_aoi (slick, aoi)
+                SELECT DISTINCT s.id, c.id FROM added
+                JOIN public.aoi_chunks c ON c.id = added.id
+                JOIN public.slick s ON ST_Intersects(s.geometry::geometry, c.geometry)
+                ON CONFLICT DO NOTHING
+            ), versioned AS (
+                UPDATE api_private.area_publication SET area_version = area_version::bigint + 1
+                WHERE area_type IN (SELECT area_type FROM added)
+            )
+            SELECT count(*) FROM added
+        $$;
+
+
+--
 -- Name: touch_detection(); Type: FUNCTION; Schema: api_private; Owner: -
 --
 
@@ -64,11 +89,13 @@ CREATE FUNCTION api_private.touch_detection() RETURNS trigger
             ELSE
                 ids := ARRAY[OLD.slick, NEW.slick];
             END IF;
-            INSERT INTO api_private.detection_version AS v (slick_id, updated_at, revision)
-            SELECT id, clock_timestamp(), 1
-            FROM (SELECT DISTINCT id FROM unnest(ids) id WHERE id IS NOT NULL ORDER BY id) changed
-            ON CONFLICT (slick_id) DO UPDATE SET
-                updated_at = clock_timestamp(), revision = v.revision + 1;
+            -- Joining slick skips detections deleted in the same transaction.
+            INSERT INTO api_private.detection_version AS v (slick_id, updated_at)
+            SELECT id, clock_timestamp() FROM public.slick WHERE id = ANY(ids) ORDER BY id
+            ON CONFLICT (slick_id) DO UPDATE SET updated_at = clock_timestamp()
+            -- Write once per transaction. PostgreSQL rechecks the foreign key when
+            -- a transaction updates its own row, and that waits for ASA's slick lock.
+            WHERE v.xmin <> pg_current_xact_id()::xid;
             RETURN NULL;
         END $$;
 
@@ -89,9 +116,8 @@ CREATE FUNCTION public.apply_exc_state_to_slick_to_source() RETURNS trigger
             IF v_source_ext_id IS NULL THEN
                 RETURN NEW;
             END IF;
-            
-            -- ON CONFLICT also fires BEFORE INSERT for existing pairs. ASA
-            -- already holds their parent, so never wait on the source there.
+            -- ON CONFLICT also fires BEFORE INSERT for existing pairs. Their
+            -- row lock already serializes them with an exclusion.
             IF (TG_OP = 'INSERT' OR NEW.source IS DISTINCT FROM OLD.source)
                AND NOT EXISTS (
                    SELECT 1 FROM public.slick_to_source
@@ -101,7 +127,6 @@ CREATE FUNCTION public.apply_exc_state_to_slick_to_source() RETURNS trigger
                     hashtextextended(v_source_ext_id, v_source_type)
                 );
             END IF;
-    
             IF public.source_has_exc_tag(v_source_ext_id, v_source_type) THEN
                 NEW.active := FALSE;
             END IF;
@@ -397,6 +422,26 @@ CREATE FUNCTION public.source_has_exc_tag(p_source_ext_id text, p_source_type bi
 
 
 --
+-- Name: split_slick_at_date_line(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.split_slick_at_date_line() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+        BEGIN
+            -- ST_WrapX nests a split MultiPolygon in a GeometryCollection.
+            NEW.geometry := ST_Multi(ST_CollectionExtract(
+                ST_WrapX(ST_ShiftLongitude(NEW.geometry::geometry), 180, -360), 3
+            ));
+            DELETE FROM public.slick_to_aoi WHERE slick = NEW.id;
+            INSERT INTO public.slick_to_aoi (slick, aoi)
+            SELECT DISTINCT NEW.id, c.id FROM public.aoi_chunks c
+            WHERE ST_Intersects(NEW.geometry::geometry, c.geometry);
+            RETURN NEW;
+        END $$;
+
+
+--
 -- Name: sync_exc_tag_to_slick_to_source(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -472,35 +517,25 @@ CREATE FUNCTION public.sync_slick_to_source_active_for_source(p_source_ext_id te
                 RETURN;
             END IF;
 
-            -- Wait for first matches to commit before deciding which parents
-            -- to lock. New pairs cannot appear while this source lock is held.
+            -- Wait for first matches to commit. New pairs cannot appear while
+            -- this source lock is held.
             PERFORM pg_advisory_xact_lock(
                 hashtextextended(p_source_ext_id, p_source_type)
             );
-
-            -- ASA locks a parent before touching its matches and version.
-            -- NO KEY UPDATE permits the version foreign key's KEY SHARE.
-            PERFORM 1 FROM public.slick parent
-            JOIN public.slick_to_source link ON link.slick = parent.id
-            JOIN public.source src ON src.id = link.source
-            WHERE src.ext_id = p_source_ext_id AND src.type = p_source_type
-            ORDER BY parent.id FOR NO KEY UPDATE OF parent;
-
             v_should_be_active := NOT public.source_has_exc_tag(
                 p_source_ext_id, p_source_type
             );
 
-            -- Each update touches detection_version. Match the order used
-            -- by a processing-run update, irrespective of match insertion order.
+            -- Lock each match before comparing it, so a concurrent ASA write to
+            -- the same pair is seen. Slick order also orders the version rows.
             FOR v_match_id IN
                 SELECT link.id FROM public.slick_to_source link
                 JOIN public.source src ON src.id = link.source
                 WHERE src.ext_id = p_source_ext_id AND src.type = p_source_type
-                  AND link.active IS DISTINCT FROM v_should_be_active
-                ORDER BY link.slick
+                ORDER BY link.slick FOR UPDATE OF link
             LOOP
                 UPDATE public.slick_to_source SET active = v_should_be_active
-                WHERE id = v_match_id;
+                WHERE id = v_match_id AND active IS DISTINCT FROM v_should_be_active;
             END LOOP;
         END;
         $$;
@@ -581,8 +616,7 @@ CREATE VIEW api_private.candidates AS
 
 CREATE TABLE api_private.detection_version (
     slick_id bigint NOT NULL,
-    updated_at timestamp with time zone NOT NULL,
-    revision bigint NOT NULL
+    updated_at timestamp with time zone NOT NULL
 );
 
 
@@ -696,6 +730,7 @@ CREATE VIEW api_private.screened_detections AS
                FROM family)) THEN NULL::text
             WHEN ((review.cls IS NULL) AND (automatic.short_name = 'LAND'::text)) THEN 'land_mask'::text
             WHEN ((review.cls IS NULL) AND (automatic.short_name = 'SEA_ICE'::text)) THEN 'sea_ice_mask'::text
+            WHEN score.verified THEN NULL::text
             WHEN (score.max_source_score <= (0)::double precision) THEN 'low_source_score'::text
             WHEN ((score.max_source_score IS NULL) AND (s.geometric_slick_potential IS NULL)) THEN 'missing_geometric_slick_potential'::text
             WHEN ((score.max_source_score IS NULL) AND (s.geometric_slick_potential <= (0.8)::double precision)) THEN 'low_geometric_slick_potential'::text
@@ -710,11 +745,14 @@ CREATE VIEW api_private.screened_detections AS
           ORDER BY h.update_time DESC, h.id DESC
          LIMIT 1) review ON (true))
      LEFT JOIN public.cls c ON ((c.id = review.cls)))
-     LEFT JOIN LATERAL ( SELECT a.collated_score AS max_source_score
+     LEFT JOIN LATERAL ( SELECT max(a.collated_score) AS max_source_score,
+            bool_or(a.hitl_verification) AS verified
            FROM public.slick_to_source a
-          WHERE ((a.slick = s.id) AND a.active AND (a.hitl_verification IS NOT FALSE) AND (a.collated_score IS NOT NULL))
-          ORDER BY a.collated_score DESC
-         LIMIT 1) score ON (true))
+          WHERE ((a.slick = s.id) AND a.active AND (a.hitl_verification IS NOT FALSE) AND (NOT (a.source IN ( SELECT source.id
+                   FROM public.source
+                  WHERE (source.type = ( SELECT source_type.id
+                           FROM public.source_type
+                          WHERE (source_type.short_name = 'NATURAL'::text)))))))) score ON (true))
      LEFT JOIN api_private.detection_version v ON ((v.slick_id = s.id)));
 
 
@@ -777,6 +815,11 @@ CREATE VIEW api.raw_detections AS
     scene.scene_id,
     r.git_tag AS processing_git_tag,
     r.sea_ice_date,
+        CASE
+            WHEN (r.asa_vessel_time IS NULL) THEN 'not_recorded'::text
+            WHEN (s.aspect_ratio_factor <= (0.35)::double precision) THEN 'skipped'::text
+            ELSE 'complete'::text
+        END AS vessel_analysis,
     s.area_m2,
     s.length_m,
     s.perimeter_m,
@@ -970,6 +1013,7 @@ CREATE VIEW api.curated_slicks AS
     scene_id,
     processing_git_tag,
     sea_ice_date,
+    vessel_analysis,
     area_m2,
     length_m,
     perimeter_m,
@@ -1163,6 +1207,24 @@ CREATE VIEW api_private.area_search_terms AS
    FROM (api_private.areas a
      JOIN public.aoi_eez e ON ((e.aoi_id = a.legacy_id)))
   WHERE (a.area_type = 'EEZ'::text);
+
+
+--
+-- Name: unpublished_areas; Type: VIEW; Schema: api_private; Owner: -
+--
+
+CREATE VIEW api_private.unpublished_areas AS
+ SELECT a.id,
+    p.area_type,
+    a.name
+   FROM ((public.aoi a
+     JOIN public.aoi_type t ON ((t.id = a.type)))
+     JOIN api_private.area_publication p ON ((p.area_type = t.short_name)))
+  WHERE ((NOT (EXISTS ( SELECT
+           FROM public.aoi_user
+          WHERE (aoi_user.aoi_id = a.id)))) AND (NOT (EXISTS ( SELECT
+           FROM api_private.area_identity i
+          WHERE ((i.id = a.id) OR (i.legacy_id = a.id))))));
 
 
 --
@@ -2951,10 +3013,10 @@ CREATE UNIQUE INDEX idx_api_area_type ON public.aoi_type USING btree (short_name
 
 
 --
--- Name: idx_api_raw_time; Type: INDEX; Schema: public; Owner: -
+-- Name: idx_api_match; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX idx_api_raw_time ON public.slick USING btree (slick_timestamp, id);
+CREATE INDEX idx_api_match ON public.slick_to_source USING btree (id) INCLUDE (slick, source) WHERE (active AND (hitl_verification IS NOT FALSE) AND ((collated_score > (0)::double precision) OR (hitl_verification IS TRUE)));
 
 
 --
@@ -2986,7 +3048,14 @@ CREATE INDEX idx_api_scene_time ON public.sentinel1_grd USING btree (timezone('U
 -- Name: idx_api_score; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX idx_api_score ON public.slick_to_source USING btree (slick, collated_score DESC) WHERE (active AND (hitl_verification IS NOT FALSE) AND (collated_score IS NOT NULL));
+CREATE INDEX idx_api_score ON public.slick_to_source USING btree (slick) INCLUDE (source, collated_score, hitl_verification) WHERE (active AND (hitl_verification IS NOT FALSE));
+
+
+--
+-- Name: idx_api_source; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_api_source ON public.slick_to_source USING btree (source, id) INCLUDE (slick) WHERE (active AND (hitl_verification IS NOT FALSE) AND ((collated_score > (0)::double precision) OR (hitl_verification IS TRUE)));
 
 
 --
@@ -3000,7 +3069,14 @@ CREATE UNIQUE INDEX idx_api_source_type ON public.source_type USING btree (short
 -- Name: idx_api_time; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX idx_api_time ON public.slick USING btree (slick_timestamp, id) WHERE active;
+CREATE INDEX idx_api_time ON public.slick USING btree (slick_timestamp, id);
+
+
+--
+-- Name: idx_api_type; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_api_type ON public.source USING btree (type, id);
 
 
 --
@@ -3350,42 +3426,42 @@ CREATE UNIQUE INDEX uq_supported_locale_sort_order ON public.supported_locale US
 -- Name: hitl_slick api_detection_version; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER api_detection_version AFTER INSERT OR DELETE OR UPDATE ON public.hitl_slick FOR EACH ROW EXECUTE FUNCTION api_private.touch_detection();
+CREATE CONSTRAINT TRIGGER api_detection_version AFTER INSERT OR DELETE OR UPDATE OF slick, cls, update_time ON public.hitl_slick DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION api_private.touch_detection();
 
 
 --
 -- Name: orchestrator_run api_detection_version; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER api_detection_version AFTER UPDATE OF git_tag, sentinel1_grd, sea_ice_date, asa_vessel_time, asa_infra_time ON public.orchestrator_run FOR EACH ROW EXECUTE FUNCTION api_private.touch_detection();
+CREATE CONSTRAINT TRIGGER api_detection_version AFTER UPDATE OF git_tag, sentinel1_grd, sea_ice_date, asa_vessel_time ON public.orchestrator_run DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN ((((old.git_tag)::text IS DISTINCT FROM (new.git_tag)::text) OR (old.sentinel1_grd IS DISTINCT FROM new.sentinel1_grd) OR (old.sea_ice_date IS DISTINCT FROM new.sea_ice_date) OR ((old.asa_vessel_time IS NULL) <> (new.asa_vessel_time IS NULL)))) EXECUTE FUNCTION api_private.touch_detection();
 
 
 --
 -- Name: sentinel1_grd api_detection_version; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER api_detection_version AFTER UPDATE OF scene_id ON public.sentinel1_grd FOR EACH ROW EXECUTE FUNCTION api_private.touch_detection();
+CREATE CONSTRAINT TRIGGER api_detection_version AFTER UPDATE OF scene_id ON public.sentinel1_grd DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION api_private.touch_detection();
 
 
 --
 -- Name: slick api_detection_version; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER api_detection_version AFTER INSERT OR UPDATE OF slick_timestamp, geometry, active, orchestrator_run, create_time, cls, precursor_slicks, area, length, perimeter, polsby_popper, fill_factor, aspect_ratio_factor, geometric_slick_potential ON public.slick FOR EACH ROW EXECUTE FUNCTION api_private.touch_detection();
+CREATE CONSTRAINT TRIGGER api_detection_version AFTER INSERT OR UPDATE OF slick_timestamp, geometry, active, orchestrator_run, create_time, cls, area, length, perimeter, polsby_popper, fill_factor, aspect_ratio_factor, geometric_slick_potential ON public.slick DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION api_private.touch_detection();
 
 
 --
 -- Name: slick_to_source api_detection_version; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER api_detection_version AFTER INSERT OR DELETE OR UPDATE OF slick, source, active, collated_score, hitl_verification, rank, hitl_time, hitl_confidence, create_time, git_hash, git_tag ON public.slick_to_source FOR EACH ROW EXECUTE FUNCTION api_private.touch_detection();
+CREATE CONSTRAINT TRIGGER api_detection_version AFTER INSERT OR DELETE OR UPDATE OF slick, source, active, collated_score, hitl_verification, rank, hitl_time ON public.slick_to_source DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION api_private.touch_detection();
 
 
 --
 -- Name: source api_detection_version; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER api_detection_version AFTER UPDATE OF type, ext_id ON public.source FOR EACH ROW EXECUTE FUNCTION api_private.touch_detection();
+CREATE CONSTRAINT TRIGGER api_detection_version AFTER UPDATE OF type, ext_id ON public.source DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION api_private.touch_detection();
 
 
 --
@@ -3393,6 +3469,13 @@ CREATE TRIGGER api_detection_version AFTER UPDATE OF type, ext_id ON public.sour
 --
 
 CREATE TRIGGER slick_before_trigger BEFORE INSERT ON public.slick FOR EACH ROW EXECUTE FUNCTION public.slick_before_trigger_func();
+
+
+--
+-- Name: slick slick_split_at_date_line; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER slick_split_at_date_line BEFORE INSERT OR UPDATE OF geometry ON public.slick FOR EACH ROW WHEN (((public.st_xmax(((new.geometry)::public.geometry)::public.box3d) - public.st_xmin(((new.geometry)::public.geometry)::public.box3d)) > (180)::double precision)) EXECUTE FUNCTION public.split_slick_at_date_line();
 
 
 --

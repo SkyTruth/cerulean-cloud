@@ -1,24 +1,65 @@
-# Retiring Cerulean API v1
+# Cerulean API v1
 
-Use only when the historical contract is needed and the service still lists the required collections. For current work start with the [v2 API](api.md). Keep results, counts and raw files separate. The [historical notebook](https://colab.research.google.com/github/SkyTruth/cerulean-cloud/blob/main/notebooks/Cerulean%20API%20Guide.ipynb) also uses this API. Its original machine threshold and non-strict score comparisons differ from the recommended screen below.
+**API v1 is deprecated on February 15, 2027.** V1 is every collection and function whose name starts with `public.`. Its endpoints stay available after that date, and no removal date is set.
+
+Use [API v2](api.md) for new work. This page maps saved v1 queries to v2 and documents v1 for integrations that still use it. The [v1 notebook](https://colab.research.google.com/github/SkyTruth/cerulean-cloud/blob/main/notebooks/Cerulean%20API%20Guide.ipynb) runs v1 queries in a browser. Its score filters differ from the [recommended screen](#quality-screen) below. Keep v1 and v2 results, counts and raw files separate.
 
 ## Migrating saved queries
 
+### Collections and functions
+
 | v1 | v2 |
 |---|---|
-| `public.slick_plus` | `api.curated_slicks` applies the screen automatically. `s1_scene_id`, `area` and `length` become `scene_id`, `area_m2` and `length_m`. |
+| `public.slick_plus` | `api.curated_slicks` applies the [v2 screen](api.md#quality-screen) automatically. |
+| `public.source_plus` | `api.source_associations` has one row for each public match of a curated slick: active, not rejected, and either `source_score > 0` or `source_verified=true`. |
+| `public.sentinel1_grd` | [`api.scene_inventory`](api.md#coverage-context) adds raw and curated counts for the latest attempt when successful. |
+| `public.aoi_eez`, `public.aoi_iho`, `public.aoi_mpa` | [`api.area_catalog`](api.md#named-areas), searched with `q` by name or provider ID. |
+| `public.aoi_type`, `public.source_type`, `public.cls` | `api.area_type_catalog`, `api.source_type_catalog`, `api.classification_catalog`. Text codes replace the numeric IDs. |
 | `public.get_slicks_by_aoi`, `public.get_slicks_by_source`, `public.get_slicks_by_aoi_or_source` | [Filter curated slicks](api.md#named-areas) by public `area_id`, by `source_type` and `source_ext_id`, or by both. Resolve IDs through the v2 catalogs. Public matches at any rank qualify. |
-| `public.get_slick_subclses` | Follow the `id` and `parent_id` codes in `api.classification_catalog` to collect descendants. |
-| `public.sentinel1_grd` | [`api.scene_inventory`](api.md#coverage-context) reports raw and curated counts for the latest attempt when successful. |
+| `public.get_slick_subclses` | Use `classification=CODE`, which includes subclasses, or follow `id` and `parent_id` in `api.classification_catalog`. |
 | `public.slick_history` | [`api.raw_detections`](api.md#recover-a-missing-id) includes retained inactive IDs. A shared scene cannot establish succession. |
-| `hitl_cls`, `hitl_cls_name` | `classification` is a text code in `api.classification_catalog`. `classification_name` is its label. Both are null without a review. |
-| `max_source_collated_score` | `max_source_score` excludes rejected matches. The [v2 screen](api.md#quality-screen) accepts active detections reviewed as anthropogenic regardless of score and excludes natural and non-oil reviews. Only ambiguous and unreviewed detections use the score thresholds. |
-| `public.source_plus` | `api.source_associations` includes each active, non-rejected match with `source_score > 0` or `source_verified=true` for a curated slick. Use `geometric_slick_potential` for shape and `slick_classification` for human review. Matches are candidates and do not establish responsibility. |
-| `mmsi_or_structure_id` | Pair `source_ext_id` with a code from `api.source_type_catalog` for vessels and structures. Keep MMSIs as text. Use `source_type=INFRA` for structures and `source_url` for their profiles. Filter DARK matches by type alone because their IDs encode estimated length and can repeat. |
+
+### Fields
+
+| v1 field | v2 field |
+|---|---|
+| `slick_plus.s1_scene_id` | `scene_id` |
+| `slick_plus.area`, `length`, `perimeter` | `area_m2`, `length_m`, `perimeter_m` |
+| `slick_plus.slick_confidence` | `geometric_slick_potential` |
+| `slick_plus.max_source_collated_score` | `max_source_score`. It leaves out rejected matches and natural seeps. |
+| `slick_plus.hitl_cls`, `hitl_cls_name` | `classification`, a text code from `api.classification_catalog`, and `classification_name`. Both are null without a review. |
+| `slick_plus.aoi_type_1_ids`, `aoi_type_2_ids`, `aoi_type_3_ids` | `area_ids`, one object with the keys `EEZ`, `IHO` and `MPA`. Filter with `area_id`. |
+| `slick_plus.source_type_1_ids`, `source_type_2_ids`, `source_type_3_ids` | `source_ids`, one object with the keys `VESSEL`, `INFRA`, `DARK` and `NATURAL`. It lists public matches only. |
+| `source_plus.mmsi_or_structure_id` | `source_ext_id`, always together with `source_type`. Keep MMSIs as text. DARK IDs encode estimated length and can repeat, so filter DARK matches by type alone. |
+| `source_plus.source_collated_score` | `source_score` |
+| `source_plus.source_type`, `source_rank`, `slick_id` | Same names. |
+| `slick_timestamp`, `slick_url`, `source_url`, `polsby_popper`, `fill_factor`, `aspect_ratio_factor` | Same names. |
+
+### No v2 equivalent
+
+- `slick_plus`: `machine_confidence`, the machine class `cls`, `centerlines`, `linearity`, `centroid` and `orchestrator_run`. For `s1_geometry`, look up `scene_id` in `api.scene_inventory`.
+- `source_plus`: `slick_confidence` (a machine score), `source_id`, `create_time` and `git_tag`. V2 associations share the slick's `updated_at`. `processing_git_tag` on a slick is the version that detected it.
+- `sentinel1_grd`: `absolute_orbit_number`, `polarization`, `scihub_ingestion_time` and `url`.
+- `public.aoi`: area outlines. Get boundaries from the provider named in `api.area_type_catalog`.
+- `public.layer` and `public.model`.
+
+### What behaves differently
+
+| | v1 | v2 |
+|---|---|---|
+| Screening | You add the [screen](#quality-screen) to each request. | `api.curated_slicks` applies it, together with human reviews. |
+| Total count | `numberMatched` is always a number. | `numberMatched` is null unless you send `count=exact`. |
+| Paging | Raise `offset` until you have `numberMatched` IDs. | Follow each [next link](api.md#download-every-page) until there is none. |
+| Unknown parameters | Ignored. The response holds the unfiltered rows. | HTTP 422. |
+| `IS NOT NULL` | Returns the null rows. | Returns the rows with a value. |
+| Dates without times | HTTP 500 | HTTP 422 |
+| A `bbox` with west greater than east | HTTP 200 for the rest of the latitude band. | HTTP 422 |
+| Timestamps | UTC without an offset. | UTC with an offset. |
+| Long queries | Unfiltered requests took 20–60 s or timed out. | HTTP 504 after 10 seconds. Narrow the time, area or IDs. |
 
 ## Historical queries
 
-Use the [agent attribution rules](../SKILL.md#identify-agentic-use-and-the-user) on all requests. Set `API=https://api.cerulean.skytruth.org/collections`, `CERULEAN_UTM_MEDIUM=agentic` and the correct `CERULEAN_UTM_SOURCE`. Use full UTC intervals with exclusive ends. For v1, follow each GeoJSON `links` entry with `rel="next"` using its offset. Verify that the final number of unique IDs equals `numberMatched`. Treat duplicates or changing totals as incomplete results.
+Use the [agent attribution rules](../SKILL.md#identify-agentic-use-and-the-user) on all requests. Set `API=https://api.cerulean.skytruth.org/collections`, `CERULEAN_UTM_MEDIUM=agentic` and the correct `CERULEAN_UTM_SOURCE`.
 
 ```sh
 curl -fsS --get "$API/public.slick_plus/items" \
@@ -27,9 +68,38 @@ curl -fsS --get "$API/public.slick_plus/items" \
   --data-urlencode 'bbox=11,36,20,43' \
   --data-urlencode 'datetime=2025-05-01T00:00:00Z/2025-05-08T00:00:00Z' \
   --data-urlencode 'filter=max_source_collated_score > 0 OR (max_source_collated_score IS NULL AND slick_confidence > 0.8)' \
-  --data-urlencode 'limit=10000' \
+  --data-urlencode 'sortby=id' --data-urlencode 'limit=10000' \
   -o slicks.geojson -w 'HTTP %{http_code}\n'
 ```
+
+### V1 collections
+
+| Collection | Contents |
+|---|---|
+| `public.slick_plus` | One row per detection: `id`, `slick_timestamp` (UTC, no `Z`), `s1_scene_id`, `area` (m²), `length` (m), `hitl_cls` and `hitl_cls_name` (latest human review), `machine_confidence`, `slick_confidence` (geometric score), `max_source_collated_score`, `source_type_1_ids`, `source_type_2_ids` and `source_type_3_ids` (vessel MMSIs, structure IDs, dark-vessel IDs), `aoi_type_1_ids`, `aoi_type_2_ids` and `aoi_type_3_ids` (EEZ, IHO and MPA `aoi_id`s), `slick_url`, geometry. It omits detections that the model or the latest reviewer labeled not oil. Ignore its `cls` column. |
+| `public.source_plus` | One row per detection–candidate pair: `slick_id`, `source_type`, `mmsi_or_structure_id`, `source_rank`, `source_collated_score`, `create_time` (when the match was computed, not the image time), `source_url`. Its `slick_confidence` is the machine score. It has no review field and no class filter, so its rows include associations a reviewer rejected and detections that `slick_plus` omits. |
+| `public.cls`, `public.source_type`, `public.aoi_type` | Vocabularies, listed below. |
+| `public.aoi_eez`, `public.aoi_iho`, `public.aoi_mpa` | Area IDs: `aoi_id` with Marine Regions `mrgid` (EEZ, IHO), `sovereigns` (EEZ) or WDPA `wdpaid` (MPA). No geometry. |
+| `public.aoi` | Area outlines: `id` (the `aoi_id`), `type` (AOI type), `name` and full geometry. Fetch one with `$API/public.aoi/items/{aoi_id}`. |
+| `public.sentinel1_grd` | Scene inventory with `scene_id`, acquisition `start_time` and `end_time`, `absolute_orbit_number` and footprint `geometry`. Use it for [coverage context](#coverage-context). A listed scene was not necessarily processed throughout its footprint. |
+| `public.get_slicks_by_*` functions | Avoid. They omit `slick_confidence`, fail without every argument, and took 36–39 s for one EEZ. |
+
+- **Human review classes (`hitl_cls`):** 2 Anthropogenic, 3 Natural, 4 Infrastructure, 5 Vessel, 6 Vessel old, 7 Vessel recent and 8 Vessel coincident are human-classified apparent oil. 9 is Ambiguous. 1 Not Oil, 10 Land, 11 Sea Ice and 12 Artefact are not oil and are absent from `slick_plus`.
+- **Source types:** 1 VESSEL (AIS), 2 INFRA, 3 DARK (vessel without AIS), 4 NATURAL.
+- **AOI types:** 1 EEZ, 2 IHO, 3 MPA.
+
+### V1 query rules
+
+- **Null filters:** `IS NULL` works. **`IS NOT NULL` returns the null rows** with HTTP 200. Use a comparison such as `>= -1000` instead.
+- **filter:** CQL2 text. `=`, `>=`, `IN`, `AND`, `OR`, `IS NULL` and `S_INTERSECTS(geometry, POLYGON((lon lat, ...)))` work. Array columns cannot be filtered. Filter the `*_ids` arrays after download.
+- **datetime:** `start/end` in UTC with times, applied to `slick_timestamp` on `slick_plus` and to acquisition `start_time` on `sentinel1_grd`. The start is included and the end is excluded. Dates without times return HTTP 500.
+- **bbox:** `west,south,east,north` in degrees. It selects polygons that intersect the box without clipping them. Longitude outside ±180 or latitude outside ±90 returns HTTP 422. A box whose west is greater than its east does not wrap across 180°. It returns HTTP 200 for the rest of the latitude band. Split a box that crosses 180° into two requests and merge the results by `id`.
+- **ids:** at most 900 IDs in `ids=`. 950 returned HTTP 500. For more, use `filter=id IN (...)`.
+- **limit:** default 10, maximum 50,000. If `numberReturned` is below `numberMatched`, page with `offset` and `sortby=id` until the unique IDs received equal `numberMatched`. Treat duplicates or changing totals as incomplete results. To page newest first, use `sortby=-slick_timestamp,-id`. Detections from one scene share a timestamp, and `id` keeps their order stable.
+- **Counts:** `limit=1` still returns `numberMatched`.
+- **Scope every request** by time, bbox or IDs. Unfiltered requests took 20–60 s or timed out.
+- **Unknown parameters are ignored.** A misspelled filter returns HTTP 200 with the unfiltered rows. Check field names against `/collections/{collection}/queryables`.
+- **Errors:** retry 429, 502, 503 and 504 a few times with growing waits. Correct a query that returns 400, 422 or 500 instead of repeating it. An error page, malformed JSON or a missing count is never zero detections.
 
 ## Quality screen
 
@@ -51,7 +121,7 @@ curl -fsS --get "$API/public.slick_plus/items" \
   --data-urlencode "utm_medium=$CERULEAN_UTM_MEDIUM" --data-urlencode "utm_source=$CERULEAN_UTM_SOURCE" \
   --data-urlencode 'ids=4111397,5318254' \
   --data-urlencode 'properties=id,slick_timestamp,hitl_cls,hitl_cls_name' \
-  --data-urlencode 'bbox-only=true' --data-urlencode 'limit=10000' \
+  --data-urlencode 'bbox-only=true' --data-urlencode 'sortby=id' --data-urlencode 'limit=10000' \
   --data-urlencode 'f=geojson' \
   -o origin-slicks.geojson -w 'HTTP %{http_code}\n'
 

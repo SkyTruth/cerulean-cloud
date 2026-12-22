@@ -1,6 +1,7 @@
 """Public and staff TiPG collections must be explicitly allowlisted."""
 
 import asyncio
+import csv
 import importlib
 import json
 from html import unescape
@@ -99,6 +100,10 @@ async def test_staff_catalog_with_shared_database_login(postgresql, monkeypatch)
             assert response.status_code == 404
 
 
+V2_SCHEMA = "5e1f7c90a2d4"
+AREAS_OF = "SELECT array_agg(aoi ORDER BY aoi) FROM slick_to_aoi WHERE slick=%s"
+
+
 @pytest.mark.asyncio
 async def test_curated_collections(postgresql, monkeypatch):
     """Exercise the real migration and both API generations on one pooled connection."""
@@ -163,37 +168,46 @@ async def test_curated_collections(postgresql, monkeypatch):
                          (17,3,1,false,1,NULL), (18,3,4,true,1,false),
                          (19,6,1,true,1,true)) v;
             UPDATE slick_to_source SET hitl_time='2025-05-08' WHERE id=14;
+            INSERT INTO aoi (id, type, name, geometry)
+            SELECT n, t.id, label, ST_Multi(ST_MakeEnvelope(0,0,6,6,4326))
+            FROM (VALUES (101,'EEZ','French EEZ'), (102,'IHO','Mediterranean Sea'),
+                         (103,'MPA','French reserve'), (104,'USER','Private'),
+                         (105,'EEZ','Owned'), (106,'EEZ','Shared zone 205677')) v(n,code,label)
+            JOIN aoi_type t ON t.short_name=code;
+            INSERT INTO aoi_eez (aoi_id,mrgid,sovereigns) VALUES
+                (101,5677,ARRAY['France']), (105,12,ARRAY['France']),
+                (106,14,ARRAY['Monaco','France']);
+            INSERT INTO aoi_iho (aoi_id,mrgid) VALUES (102,5677);
+            INSERT INTO aoi_mpa (aoi_id,wdpaid) VALUES (103,765);
+            INSERT INTO slick_to_aoi (slick,aoi) VALUES
+                (1,101),(1,102),(1,104),(1,105),(3,102),(6,101);
+            -- Before v2 a ring across the date line covered every longitude.
+            INSERT INTO aoi_chunks (id, geometry) VALUES
+                (103, ST_MakeEnvelope(10,60,20,63,4326)), (102, ST_MakeEnvelope(179,60,180,63,4326));
+            INSERT INTO slick (id, slick_timestamp, create_time, geometry, active,
+                               orchestrator_run, inference_idx, cls)
+            SELECT 9, slick_timestamp, create_time,
+                   'MULTIPOLYGON(((179.9 61,-179.9 61,-179.9 61.1,179.9 61.1,179.9 61)))',
+                   false, 15, 1, cls FROM slick WHERE id=2;
         """)
+    assert postgresql.execute(AREAS_OF, (9,)).fetchone() == ([102, 103],)
     postgresql.commit()
-    command.upgrade(config, "bc45a70eb891")
+    command.upgrade(config, V2_SCHEMA)
     postgresql.execute("""
         CREATE VIEW api.check_access AS SELECT current_user::text AS id,
             current_setting('transaction_read_only') AS read_only,
             current_setting('statement_timeout') AS timeout;
-        INSERT INTO aoi (id, type, name, geometry)
-        SELECT n, t.id, label, ST_Multi(ST_MakeEnvelope(0,0,6,6,4326))
-        FROM (VALUES (101,'EEZ','French EEZ'), (102,'IHO','Mediterranean Sea'),
-                     (103,'MPA','French reserve'), (104,'USER','Private'),
-                     (105,'EEZ','Owned'), (106,'EEZ','Shared zone 205677')) v(n,code,label)
-        JOIN aoi_type t ON t.short_name=code;
-        INSERT INTO aoi_eez (aoi_id,mrgid,sovereigns) VALUES
-            (101,5677,ARRAY['France']), (105,12,ARRAY['France']),
-            (106,14,ARRAY['Monaco','France']);
-        INSERT INTO aoi_iho (aoi_id,mrgid) VALUES (102,5677);
-        INSERT INTO aoi_mpa (aoi_id,wdpaid) VALUES (103,765);
-        INSERT INTO slick_to_aoi (slick,aoi) VALUES
-            (1,101),(1,102),(1,104),(1,105),(3,102),(6,101);
     """)
     postgresql.commit()
-    command.upgrade(config, "3a8e9d6f204b")
     await check_exclusion_locks(postgresql, url)
     # A live edit before the backfill must survive the migration and rollback.
     postgresql.execute("UPDATE slick SET area=10 WHERE id=4")
+    postgresql.commit()
     tracked = postgresql.execute(
         "SELECT updated_at FROM api_private.detection_version WHERE slick_id=4"
     ).fetchone()
     postgresql.commit()
-    command.upgrade(config, "c82137ea6d90")
+    command.upgrade(config, "head")
     assert (
         postgresql.execute(
             "SELECT updated_at FROM api_private.detection_version WHERE slick_id=4"
@@ -204,7 +218,7 @@ async def test_curated_collections(postgresql, monkeypatch):
     # without reviews (5), an inactive detection (6) and a slick review (7).
     assert postgresql.execute("""
         SELECT slick_id, (updated_at AT TIME ZONE 'UTC')::date::text
-        FROM api_private.detection_version WHERE revision=0 ORDER BY slick_id
+        FROM api_private.detection_version WHERE slick_id NOT IN (4,9) ORDER BY slick_id
     """).fetchall() == [
         (1, "2025-05-08"),
         (2, "2025-05-05"),
@@ -216,6 +230,10 @@ async def test_curated_collections(postgresql, monkeypatch):
     postgresql.execute("INSERT INTO aoi_user (aoi_id) VALUES (105)")
     postgresql.commit()
     check_reviewed_origins(postgresql)
+    check_source_evidence(postgresql)
+    check_date_line(postgresql)
+    check_new_areas(postgresql)
+    check_update_signals(postgresql)
     check_source_lookup_plan(postgresql)
     monkeypatch.setenv("DATABASE_URL", url)
     monkeypatch.setenv("DB_MAX_CONN_SIZE", "1")
@@ -253,6 +271,7 @@ async def test_curated_collections(postgresql, monkeypatch):
         ),
     )
     tables = [f"api.{k}" for k in items] + ["api.check_access", "public.cls"]
+    tables += ["public.slick_plus", "public.source_plus"]
     monkeypatch.setenv("TIPG_DB_TABLES", json.dumps(tables))
     from cerulean_cloud.cloud_run_tipg import handler
 
@@ -455,17 +474,19 @@ async def test_curated_collections(postgresql, monkeypatch):
 
         loop = asyncio.get_running_loop()
 
-        def local_get(api, path="", **params):
-            assert api == check_contract.ENVIRONMENTS["test"] + "/collections"
-            if path.endswith("/items") and "offset" in params:
-                params["limit"] = 1  # Force actual pagination on the tiny sample.
+        def local_send(url, body=None):
+            path = url.partition("/collections")[2]
+            method = "GET" if body is None else "POST"
             response = asyncio.run_coroutine_threadsafe(
-                client.get("http://test/collections" + path, params=params), loop
+                client.request(method, "http://test/collections" + path, json=body),
+                loop,
             ).result(timeout=15)
-            response.raise_for_status()
-            return response.json()
+            following = response.links.get("next", {}).get("url")
+            return response.status_code, response.json(), following
 
-        monkeypatch.setattr(check_contract, "get", local_get)
+        monkeypatch.setattr(check_contract, "send", local_send)
+        # Force several pages on the tiny sample.
+        monkeypatch.setattr(check_contract, "PAGE", 1)
         monkeypatch.setitem(check_contract.EXPECTED, "collections", sorted(tables))
         await asyncio.to_thread(check_contract.main, "test")
         postgresql.execute("UPDATE slick SET active=false WHERE id=1")
@@ -490,8 +511,8 @@ async def test_curated_collections(postgresql, monkeypatch):
         DELETE FROM hitl_slick WHERE id=3;
     """)
     assert postgresql.execute("""
-        SELECT id, revision, is_curated FROM api.raw_detections JOIN api_private.detection_version ON slick_id=id WHERE id IN (2,7) ORDER BY id
-    """).fetchall() == [(2, 3, True), (7, 1, True)]
+        SELECT id, is_curated FROM api.raw_detections WHERE id IN (2,7) ORDER BY id
+    """).fetchall() == [(2, True), (7, True)]
     # Fresh writes and related changes are tracked without rewriting historical rows.
     postgresql.execute("""
         INSERT INTO slick (id, slick_timestamp, geometry, active, orchestrator_run, inference_idx, cls)
@@ -501,10 +522,11 @@ async def test_curated_collections(postgresql, monkeypatch):
         UPDATE source SET ext_id='001234568' WHERE id=1;
         UPDATE sentinel1_grd SET scene_id='renamed' WHERE id=2;
         UPDATE orchestrator_run SET asa_vessel_time=now(), asa_infra_time=now() WHERE id=12;
+        SET CONSTRAINTS ALL IMMEDIATE;
     """)
     assert postgresql.execute("""
-        SELECT revision, scene_id, source_ids FROM api.raw_detections JOIN api_private.detection_version ON slick_id=id WHERE id=8
-    """).fetchone() == (5, "renamed", {"VESSEL": ["001234568"]})
+        SELECT updated_at > now(), scene_id, source_ids FROM api.raw_detections WHERE id=8
+    """).fetchone() == (True, "renamed", {"VESSEL": ["001234568"]})
     assert postgresql.execute("""
         SELECT raw_detection_count, curated_slick_count FROM api.scene_inventory WHERE id=2
     """).fetchone() == (1, 1)
@@ -537,38 +559,143 @@ async def test_curated_collections(postgresql, monkeypatch):
     await check_first_match_commit(postgresql)
     postgresql.execute("DROP VIEW api.check_access")
     postgresql.commit()
-    command.downgrade(config, "3a8e9d6f204b")
+    command.downgrade(config, V2_SCHEMA)
     assert (
         postgresql.execute(
             "SELECT updated_at FROM api_private.detection_version WHERE slick_id=4"
         ).fetchone()
         == tracked
     )
-    assert not postgresql.execute(
-        "SELECT 1 FROM api_private.detection_version WHERE revision=0"
-    ).fetchone()
-    assert postgresql.execute(
-        "SELECT verified_source_count FROM api.curated_slicks WHERE id=3"
-    ).fetchone() == (0,)
-    assert postgresql.execute(
-        "SELECT source_ext_id FROM api_private.candidates WHERE id=13"
-    ).fetchone() == (None,)
-    postgresql.commit()
-    command.downgrade(config, "f71ac44ea21c")
-    assert postgresql.execute(
-        "SELECT detection_count FROM api.scene_inventory WHERE id=1"
-    ).fetchone() == (7,)
-    assert postgresql.execute(
-        "SELECT to_regclass('api.source_catalog')"
-    ).fetchone() == ("api.source_catalog",)
-    postgresql.commit()
-    command.downgrade(config, "bc45a70eb891")
-    assert postgresql.execute("SELECT id FROM api.curated_slicks").fetchall() == [(3,)]
     postgresql.commit()
     command.downgrade(config, "9c73b5c1d2e4")
     assert postgresql.execute(
         "SELECT to_regnamespace('api'), to_regnamespace('api_private')"
     ).fetchone() == (None, None)
+
+
+def check_source_evidence(db):
+    """A verified source keeps its slick. A seep is no evidence either way."""
+    exclusion = "SELECT curation_exclusion_reason FROM api.raw_detections WHERE id=2"
+    assert db.execute(exclusion).fetchone() == ("low_source_score",)
+    db.execute("""
+        INSERT INTO source (id,type,ext_id) SELECT 6,id,'seep' FROM source_type
+        WHERE short_name='NATURAL';
+        INSERT INTO slick_to_source (id,slick,source,active,collated_score,geometry,geojson_fc)
+        VALUES (30,2,6,true,1,'POINT(0 0)','{}'), (31,3,6,true,-1,'POINT(0 0)','{}');
+    """)
+    # The seep neither qualifies slick 2 nor blocks slick 3.
+    assert db.execute(exclusion).fetchone() == ("low_source_score",)
+    db.execute("UPDATE slick_to_source SET hitl_verification=true WHERE id=30")
+    assert db.execute(exclusion).fetchone() == ("low_source_score",)
+    assert db.execute(
+        "SELECT max_source_score FROM api.curated_slicks WHERE id=3"
+    ).fetchone() == (None,)
+    db.execute(
+        "UPDATE slick_to_source SET source=3, collated_score=-0.6, hitl_verification=true WHERE id=16"
+    )
+    assert db.execute("""
+        SELECT max_source_score, source_ids FROM api.curated_slicks WHERE id=2
+    """).fetchone() == (-0.6, {"DARK": ["D85"], "NATURAL": ["seep"]})
+    # A review of the slick outranks a verified match.
+    db.execute("""
+        INSERT INTO hitl_slick (id,slick,"user",cls,update_time)
+        SELECT 20,2,"user",(SELECT id FROM cls WHERE short_name='NOT_OIL'),now()
+        FROM hitl_slick WHERE id=2
+    """)
+    assert db.execute(exclusion).fetchone() == ("reviewed_not_oil",)
+    db.rollback()
+
+
+def check_date_line(db):
+    shape = """SELECT ST_NumGeometries(geometry::geometry),
+        ST_Intersects(geometry::geometry, ST_MakeEnvelope(10,60,20,63,4326))
+        FROM slick WHERE id=%s"""
+    db.execute("""
+        INSERT INTO slick (id, slick_timestamp, geometry, active, orchestrator_run, inference_idx, cls)
+        SELECT 10, slick_timestamp,
+               'MULTIPOLYGON(((179.9 61,-179.9 61,-179.9 61.1,179.9 61.1,179.9 61)))',
+               true, 12, 1, cls FROM slick WHERE id=3
+    """)
+    # The migration repaired slick 9. The trigger splits slick 10 as it arrives.
+    for slick in (9, 10):
+        assert db.execute(shape, (slick,)).fetchone() == (2, False)
+        assert db.execute(AREAS_OF, (slick,)).fetchone() == ([102],)
+    db.rollback()
+
+
+def check_new_areas(db):
+    """New areas stay hidden until one call publishes them with their matches."""
+    db.execute("""
+        INSERT INTO aoi (id,type,name,geometry)
+        SELECT n, t.id, label, ST_Multi(ST_MakeEnvelope(0,0,2,2,4326)) FROM (VALUES
+            (110,'New zone'), (111,'Team area'), (112,'French EEZ v2')
+        ) v(n,label) JOIN aoi_type t ON t.short_name='EEZ';
+        INSERT INTO aoi_user (aoi_id) VALUES (111);
+        INSERT INTO aoi_eez (aoi_id,mrgid) VALUES (110,77), (112,5677);
+        INSERT INTO aoi_chunks SELECT id, ST_MakeEnvelope(0,0,2,2,4326) FROM aoi WHERE id>=110;
+        UPDATE api_private.area_identity SET legacy_id=112 WHERE id=101;
+    """)
+    pending = "SELECT id FROM api_private.unpublished_areas"
+    catalog = (
+        "SELECT id, name FROM api.area_catalog WHERE id>=110 OR id=101 ORDER BY id"
+    )
+    assert db.execute(pending).fetchall() == [(110,)]
+    assert db.execute(catalog).fetchall() == [(101, "French EEZ v2")]
+    publish = "SELECT api_private.publish_new_areas()"
+    assert db.execute(publish).fetchone() == (1,)
+    assert db.execute(pending).fetchall() == []
+    assert db.execute(catalog).fetchall() == [(101, "French EEZ v2"), (110, "New zone")]
+    assert db.execute("SELECT area_ids FROM api.curated_slicks WHERE id=1").fetchone()[
+        0
+    ] == {"EEZ": [110], "IHO": [102]}
+    versions = (
+        "SELECT area_type, area_version FROM api_private.area_publication ORDER BY 1"
+    )
+    expected = [("EEZ", "2"), ("IHO", "1"), ("MPA", "1")]
+    assert db.execute(versions).fetchall() == expected
+    assert db.execute(publish).fetchone() == (0,)
+    assert db.execute(versions).fetchall() == expected
+    db.rollback()
+
+
+def check_update_signals(db):
+    """Only a public change moves updated_at, and deleting a slick needs no order."""
+
+    def touched(statement):
+        before = db.execute("SELECT clock_timestamp()").fetchone()[0]
+        with db.transaction():
+            db.execute("SET CONSTRAINTS ALL DEFERRED")
+            db.execute(statement)
+            db.execute("SET CONSTRAINTS ALL IMMEDIATE")
+        return [
+            row[0]
+            for row in db.execute(
+                "SELECT slick_id FROM api_private.detection_version "
+                "WHERE updated_at > %s ORDER BY 1",
+                (before,),
+            )
+        ]
+
+    state = "SELECT vessel_analysis FROM api.raw_detections WHERE id=9"
+    assert db.execute(state).fetchone() == ("not_recorded",)
+    stamp = "UPDATE orchestrator_run SET {}=now() WHERE id=15"
+    assert touched(stamp.format("asa_vessel_time")) == [9]
+    assert db.execute(state).fetchone() == ("complete",)
+    assert touched(stamp.format("asa_vessel_time")) == []
+    assert touched(stamp.format("asa_infra_time")) == []
+    assert touched("UPDATE slick SET aspect_ratio_factor=0.35 WHERE id=9") == [9]
+    assert db.execute(state).fetchone() == ("skipped",)
+    assert touched("UPDATE slick SET centerlines='{}' WHERE id=9") == []
+    assert (
+        touched(
+            "DELETE FROM slick_to_source WHERE slick=3; DELETE FROM slick WHERE id=3"
+        )
+        == []
+    )
+    assert not db.execute(
+        "SELECT 1 FROM api_private.detection_version WHERE slick_id=3"
+    ).fetchone()
+    db.rollback()
 
 
 def check_source_lookup_plan(db):
@@ -651,25 +778,20 @@ _UPSERT_MATCH = """
 async def check_exclusion_locks(editor, url):
     from cerulean_cloud.database_client import DatabaseClient, get_engine
 
-    # ASA locks the parent before reranking. An edit to source 2 must wait
-    # there, before it locks match 12 or touches the shared version row.
+    # ASA holds the slick while it reranks. An exclusion and the first review
+    # must both be free to finish, or either could deadlock with ASA.
     with editor.transaction(force_rollback=True):
         editor.execute("SET LOCAL lock_timeout='200ms'")
         engine = get_engine(url.replace("postgresql:", "postgresql+asyncpg:"))
         try:
             async with DatabaseClient(engine) as asa, asa.session.begin():
                 await asa.lock_slick(1)
-                with (
-                    pytest.raises(psycopg.errors.LockNotAvailable),
-                    editor.transaction(),
-                ):
-                    editor.execute(_EXCLUDE_SOURCE)
-                # The first review must be free to check the version's FK
-                # before ASA requests the same version row.
                 editor.execute("UPDATE hitl_slick SET confidence=confidence WHERE id=2")
+                editor.execute("UPDATE hitl_slick SET update_time=now() WHERE id=2")
+                editor.execute(_EXCLUDE_SOURCE)
+                editor.execute("SET CONSTRAINTS ALL IMMEDIATE")
         finally:
             await engine.dispose()
-        editor.execute(_EXCLUDE_SOURCE)
         assert editor.execute(
             "SELECT active FROM slick_to_source WHERE id=12"
         ).fetchone() == (False,)
@@ -691,7 +813,7 @@ async def check_first_match_commit(editor):
     ):
         editor.execute("SET LOCAL statement_timeout='5s'")
         first.execute(_UPSERT_MATCH)
-        asa.execute("SELECT id FROM slick WHERE id=2 FOR NO KEY UPDATE")
+        asa.execute("UPDATE slick_to_source SET active=true, rank=1 WHERE id=12")
         asa.execute("SET LOCAL lock_timeout='1s'")
         edit = asyncio.create_task(asyncio.to_thread(editor.execute, _EXCLUDE_SOURCE))
 
@@ -721,8 +843,8 @@ async def check_first_match_commit(editor):
             asa.rollback()
             await edit
         assert editor.execute(
-            "SELECT active FROM slick_to_source WHERE id=81"
-        ).fetchone() == (False,)
+            "SELECT active FROM slick_to_source WHERE id IN (12,81)"
+        ).fetchall() == [(False,), (False,)]
 
 
 async def check_polygon_search(client):
@@ -1033,9 +1155,6 @@ async def check_refresh(client, db):
     db.execute("DELETE FROM slick_to_source WHERE id=21")
     db.commit()
     (changed,) = (await client.get(path, params=params)).json()["features"]
-    assert db.execute(
-        "SELECT revision FROM api_private.detection_version WHERE slick_id=3"
-    ).fetchone() == (6,)
     assert changed["properties"]["source_count"] == 0
     assert changed["properties"]["verified_source_count"] is None
 
@@ -1265,3 +1384,269 @@ async def check_pagination(client, handler, monkeypatch):
         assert "cursor=1" in html.text and "Math.ceil(None" not in html.text
         csv = await client.get(path + "?limit=1&f=csv&tag=a&tag=b")
         assert "tag=a&tag=b&cursor=1" in csv.links["next"]["url"]
+
+
+@pytest.mark.asyncio
+async def test_v2_query_rules(postgresql, monkeypatch):
+    """Check v2 sorting, filters, formats and connection limits on tied rows."""
+    info = postgresql.info
+    url = f"postgresql://{info.user}@{info.host}:{info.port}/{info.dbname}"
+    monkeypatch.setenv("DB_URL", url)
+    monkeypatch.setattr(
+        httpx,
+        "get",
+        lambda url: httpx.Response(
+            200, json={"type": "FeatureCollection", "features": []}
+        ),
+    )
+    root = Path(__file__).resolve().parents[2]
+    command.upgrade(Config(str(root / "alembic.ini")), "head")
+    # Slicks 1-8 share a scene time. Only slicks 2 and 5 have a scored source.
+    postgresql.execute("""
+        INSERT INTO trigger (trigger_logs, trigger_type) VALUES ('', 'test');
+        INSERT INTO sentinel1_grd (id, scene_id, start_time, end_time, url, geometry)
+        VALUES (1, 'SCENE', '2025-05-01 12:00', '2025-05-01 12:01', '',
+                ST_MakeEnvelope(0,0,2,2,4326));
+        INSERT INTO orchestrator_run (id, inference_start_time, inference_end_time, trigger,
+            model, inference_run_logs, geometry, sentinel1_grd, success, sea_ice_date)
+        SELECT 1, '2025-05-01 13:00', '2025-05-01 14:00', (SELECT min(id) FROM trigger),
+               min(id), '', ST_MakeEnvelope(0,0,2,2,4326), 1, true, '2025-05-01' FROM model;
+        INSERT INTO slick (id, slick_timestamp, create_time, geometry, active,
+                           orchestrator_run, inference_idx, cls)
+        SELECT n, CASE WHEN n=9 THEN timestamp '2025-05-02 12:00:00.5' ELSE '2025-05-01 12:00' END,
+               timestamp '2025-05-03' + n * interval '1 hour',
+               ST_Multi(ST_MakeEnvelope(0,0,1,1,4326)), true, 1, 1,
+               (SELECT id FROM cls WHERE short_name='VESSEL') FROM generate_series(1,9) n;
+        UPDATE slick SET geometric_slick_potential=0.9;
+        INSERT INTO users (email) VALUES ('review@example.org');
+        INSERT INTO hitl_slick (slick, "user", cls, update_time)
+        SELECT 4, u.id, c.id, '2025-05-04 08:30' FROM users u, cls c
+        WHERE u.email='review@example.org' AND c.short_name='INFRA';
+        INSERT INTO source (id, type, ext_id)
+        SELECT 1, id, '001234567' FROM source_type WHERE short_name='VESSEL';
+        INSERT INTO slick_to_source (id, slick, source, active, collated_score,
+                                     hitl_verification, hitl_time, geometry, geojson_fc)
+        VALUES (1, 2, 1, true, 0.4, NULL, NULL, 'POINT(0 0)', '{}'),
+               (2, 5, 1, true, 0.7, true, '2025-05-05 09:15', 'POINT(0 0)', '{}');
+    """)
+    postgresql.commit()
+    monkeypatch.setenv("DATABASE_URL", url)
+    monkeypatch.setenv("DB_MAX_CONN_SIZE", "4")
+    monkeypatch.setenv("TIPG_DB_SCHEMAS", '["public","api"]')
+    monkeypatch.setenv("TIPG_DB_ONLY_SPATIAL_TABLES", "false")
+    monkeypatch.setenv("TIPG_DB_SPATIAL_EXTENT", "false")
+    monkeypatch.setenv("TIPG_DB_DATETIME_EXTENT", "false")
+    monkeypatch.setenv("TIPG_SORT_COLUMNS", "false")
+    views = "curated_slicks raw_detections scene_inventory source_associations area_associations"
+    monkeypatch.setenv(
+        "TIPG_DB_TABLES",
+        json.dumps(["public.cls", *(f"api.{view}" for view in views.split())]),
+    )
+    from cerulean_cloud.cloud_run_tipg import handler
+
+    handler = importlib.reload(handler)
+    async with (
+        handler.lifespan(handler.app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=handler.app),
+            base_url="http://test/collections/",
+        ) as client,
+    ):
+        await check_total_order(client, handler)
+        await check_time_filters(client)
+        await check_rejected_filters(client)
+        await check_source_type_case(client)
+        await check_tile_filters(client)
+        await check_csv_json(client)
+        await check_connection_share(client, handler, monkeypatch)
+
+
+async def _ids(client, path, **params):
+    response = await client.get(path, params=params)
+    assert response.status_code == 200, response.text
+    return [feature["id"] for feature in response.json()["features"]]
+
+
+async def check_total_order(client, handler):
+    async def walk(**params):
+        rows = []
+        page = await client.get("api.curated_slicks/items", params=params)
+        while True:
+            rows += [feature["id"] for feature in page.json()["features"]]
+            if "next" not in page.links:
+                return rows
+            page = await client.get(page.links["next"]["url"])
+
+    for sortby, expected in {
+        "slick_timestamp": [1, 2, 3, 4, 5, 6, 7, 8, 9],
+        "-slick_timestamp": [9, 8, 7, 6, 5, 4, 3, 2, 1],
+        "classification,-slick_timestamp": [4, 9, 8, 7, 6, 5, 3, 2, 1],
+        # Unscored slicks come last in both directions.
+        "max_source_score": [2, 5, 1, 3, 4, 6, 7, 8, 9],
+        "-max_source_score": [5, 2, 9, 8, 7, 6, 4, 3, 1],
+        "-id": [9, 8, 7, 6, 5, 4, 3, 2, 1],
+    }.items():
+        for extra in ({}, {"count": "exact"}):
+            assert await walk(sortby=sortby, limit=2, **extra) == expected, sortby
+
+    # These orders must match their indexes. NULLS LAST would bypass them.
+    catalog = handler.app.state.collection_catalog["collections"]
+    for view, sortby, expected in (
+        ("curated_slicks", "-slick_timestamp", "slick_timestamp DESC, id DESC"),
+        ("curated_slicks", "-id", "id DESC"),
+        ("source_associations", "-slick_id", "slick_id DESC, id DESC"),
+        ("area_associations", "slick_id,area_id", "slick_id, area_id"),
+    ):
+        collection = handler._PagedCollection.model_construct(
+            **vars(catalog[f"api.{view}"])
+        )
+        assert str(collection._sortby(sortby)) == f"ORDER BY {expected}"
+
+
+async def check_time_filters(client):
+    curated, sources = "api.curated_slicks/items", "api.source_associations/items"
+    for path, column, utc, offset, expected in (
+        (curated, "slick_timestamp", "2025-05-02T12:00:00.5Z", "2025-05-02T19:00:00.5+07:00", 9),
+        (curated, "created_at", "2025-05-03T03:00:00Z", "2025-05-02T22:00:00-05:00", 3),
+        (curated, "reviewed_at", "2025-05-04T08:30:00Z", "2025-05-04T14:00:00+05:30", 4),
+        (sources, "source_reviewed_at", "2025-05-05T09:15:00Z", "2025-05-05T10:15:00+01:00", 2),
+        ("api.scene_inventory/items", "start_time", "2025-05-01T12:00:00Z", "2025-05-01T14:00:00+02:00", 1),
+    ):  # fmt: skip
+        for value in (utc, offset):
+            literal = f"TIMESTAMP('{value}')"
+            for params in (
+                {"filter": f"{column} = {literal}"},
+                {"filter": f"{column} BETWEEN {literal} AND {literal}"},
+                {"filter": f"{column} IN ({literal})"},
+                {
+                    "filter": json.dumps(
+                        {
+                            "op": "=",
+                            "args": [{"property": column}, {"timestamp": value}],
+                        }
+                    ),
+                    "filter-lang": "cql2-json",
+                },
+                {column: value},
+            ):
+                assert await _ids(client, path, **params) == [expected], params
+    for predicate, count in (
+        ("sea_ice_date = DATE('2025-05-01')", 9),
+        ("sea_ice_date > DATE('2025-05-01')", 0),
+        ("slick_timestamp >= DATE('2025-05-02')", 1),
+    ):
+        assert len(await _ids(client, curated, filter=predicate)) == count, predicate
+    assert len(await _ids(client, curated, sea_ice_date="2025-05-01")) == 9
+
+
+async def check_rejected_filters(client):
+    path = "api.curated_slicks/items"
+    assert await _ids(client, path, filter="id BETWEEN 3 AND 5") == [3, 4, 5]
+    assert await _ids(client, path, filter="NOT id BETWEEN 3 AND 8") == [1, 2, 9]
+    for predicate in (
+        "nofunc(id) = 1",
+        "count(id) = 1",
+        "S_INTERSECTS(geometry,'oops')",
+        "S_CONTAINS(POLYGON((0 0,1 0,1 1,0 0)),geometry)",
+        "slick_timestamp T_DURING INTERVAL('2025-05-01T00:00:00Z','2025-05-02T00:00:00Z')",
+        "jsonb_object_keys(source_ids) = 'VESSEL'",
+        "nextval('slick_id_seq') = 1",
+        "sea_ice_date = DATE('2025-13-01')",
+        "INCLUDE",
+    ):
+        for target in (path, "api.curated_slicks/tiles/WebMercatorQuad/0/0/0"):
+            response = await client.get(target, params={"filter": predicate})
+            assert response.status_code == 422, predicate
+            assert "filter" in response.json()["detail"], predicate
+
+
+async def check_source_type_case(client):
+    pairs, slicks = "api.source_associations/items", "api.curated_slicks/items"
+    for code in ("VESSEL", "vessel", "Vessel"):
+        assert await _ids(client, pairs, source_type=code) == [1, 2]
+        params = {"source_type": code, "source_ext_id": "001234567"}
+        assert await _ids(client, slicks, **params) == [2, 5]
+    for query in (
+        f"{pairs}?source_type=typo",
+        f"{slicks}?source_type=typo&source_ext_id=001234567",
+        f"{slicks}?source_type=dark",
+    ):
+        assert (await client.get(query)).status_code == 422, query
+
+
+async def check_tile_filters(client):
+    path = "api.curated_slicks/tiles/WebMercatorQuad/0/0/0"
+
+    async def tile(query):
+        response = await client.get(f"{path}?{query}")
+        assert response.status_code == 200, response.text
+        return response.content
+
+    # INFRA is a subclass of ANTHRO. Only slick 4 has a reviewed class.
+    assert await tile("classification=anthro") == await tile("ids=4")
+    assert await tile("datetime=2025-05-02T00:00:00Z/..") == await tile("ids=9")
+    for query in (
+        "typo=1",
+        "cursor=5",
+        "area_id=1",
+        "classification=typo",
+        "datetime=2025-05-02",
+        "datetime=2025-05-02T00:00:00Z/2025-05-01T00:00:00Z",
+        "filter=typo%20%3D%201",
+        "properties=",
+    ):
+        response = await client.get(f"{path}?{query}")
+        assert response.status_code == 422, query
+
+
+async def check_csv_json(client):
+    expected = {"VESSEL": ["001234567"]}
+    for query in ("/2?f=csv", "?ids=2&f=csv", "?ids=2&f=csv&count=exact"):
+        response = await client.get(f"api.curated_slicks/items{query}")
+        (row,) = csv.DictReader(response.text.splitlines())
+        assert json.loads(row["source_ids"]) == expected, query
+        assert json.loads(row["area_ids"]) == {}
+    result = await client.get("api.curated_slicks/items?ids=2&f=json")
+    assert result.json()[0]["source_ids"] == expected
+
+
+async def check_connection_share(client, handler, monkeypatch):
+    """V2 gets 2 of these 4 connections and returns them on every path."""
+    path = "api.curated_slicks/items"
+    pool = handler.app.state.pool
+    with monkeypatch.context() as patch:
+        patch.setattr(type(pool), "wait", 0.1)
+        v2 = handler._curated_request.set(True)
+        async with pool.acquire() as conn, pool.acquire():
+            handler._curated_request.reset(v2)
+            assert await conn.fetchval("SHOW plan_cache_mode") == "force_custom_plan"
+            busy = await client.get(path)
+            assert busy.status_code == 503 and int(busy.headers["retry-after"]) > 0
+            assert busy.json()["detail"].startswith("The API is busy")
+            legacy = await client.get("public.cls/items?limit=1")
+            assert legacy.status_code == 200
+
+    # A disconnected client cancels its request, waiting or running.
+    slow = {"filter": "pg_sleep(5) IS NOT NULL"}
+    tasks = [asyncio.create_task(client.get(path, params=slow)) for _ in range(3)]
+    await asyncio.sleep(0.2)
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    # One request takes up to three connections in turn. More of them than there
+    # are slots must finish, whatever their outcome.
+    async with asyncio.timeout(10):
+        responses = await asyncio.gather(
+            *(
+                client.get(f"api.curated_slicks/{query}")
+                for query in (
+                    "items?classification=ANTHRO&source_type=VESSEL&source_ext_id=1",
+                    "items?f=csv",
+                    "items?count=exact",
+                    "items?filter=nofunc(id)%20%3D%201",
+                    "tiles/WebMercatorQuad/0/0/0",
+                )
+                * 3
+            )
+        )
+    assert [r.status_code for r in responses] == [200, 200, 200, 422, 200] * 3

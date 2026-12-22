@@ -19,7 +19,7 @@ from scripts.branch_db import cutover, deploy, restore, snapshot
 from stack.branch_database import LIVE, NEXT
 
 BASE = "9c73b5c1d2e4"  # Last revision before mandatory column labels.
-V2 = "c82137ea6d90"
+V2 = "a93d4b7e1f60"
 BRANCH = "ceru_test_123_1"
 TILER = "https://test123.execute-api.eu-central-1.amazonaws.com"
 STAGING_TILER = "https://stage123.execute-api.eu-central-1.amazonaws.com"
@@ -83,11 +83,11 @@ def test_v2_lock_timeout_releases_writers_and_retries(
     monkeypatch.setenv("PGOPTIONS", "-c statement_timeout=15000")
     postgresql.autocommit = True
     with postgresql.transaction():
-        postgresql.execute("SELECT 1 FROM public.source_plus LIMIT 1")
+        postgresql.execute("UPDATE public.aoi SET type=type WHERE false")
         with pytest.raises(OperationalError, match="lock timeout"):
             migrate(config, target)
         assert snapshot.revision(postgresql.cursor()) == start
-        # The old reader is still open. Neither the DDL nor its locks may remain.
+        # The old writer is still open. Neither the DDL nor its locks may remain.
         with psycopg.connect(**database) as writer:
             writer.execute("SET LOCAL lock_timeout='500ms'")
             writer.execute("SELECT 1 FROM public.source_plus LIMIT 1")
@@ -95,7 +95,10 @@ def test_v2_lock_timeout_releases_writers_and_retries(
             writer.execute("UPDATE public.hitl_slick SET cls=cls WHERE false")
             if start == V2:
                 writer.execute("SELECT 1 FROM api.curated_slicks LIMIT 1")
-    migrate(config, target)
+    with psycopg.connect(**database) as reader:
+        if target == V2:  # An open map query must not hold up the upgrade.
+            reader.execute("SELECT 1 FROM public.source_plus LIMIT 1")
+        migrate(config, target)
     assert snapshot.revision(postgresql.cursor()) == target
 
 
@@ -399,28 +402,29 @@ def test_disposable_schema_permissions(
         db.execute("SELECT * FROM api_private.area_search_terms LIMIT 1")
         # Both pre-v2 and already-migrated snapshots need a baseline built
         # from sanitized rows, without importing PROD's revision history.
-        assert db.execute("""
-            SELECT count(*), max(revision) FROM api_private.detection_version
-        """).fetchone() == (counts["slick"], 0)
+        assert db.execute(
+            "SELECT count(*) FROM api_private.detection_version"
+        ).fetchone() == (counts["slick"],)
         assert db.execute("""
             SELECT v.updated_at AT TIME ZONE 'UTC' = s.create_time
             FROM api_private.detection_version v JOIN slick s ON s.id=v.slick_id
             WHERE s.id<>1 LIMIT 1
         """).fetchone() == (True,)
         db.execute("UPDATE public.slick SET active=true WHERE id=1")
+        db.commit()
+        live = "SELECT updated_at FROM api_private.detection_version WHERE slick_id=1"
+        edited = db.execute(live).fetchone()
         # A retry must pass fully seeded pages and fill a gap after a live edit.
         db.execute("""
             DELETE FROM api_private.detection_version
             WHERE slick_id = (SELECT max(id) FROM public.slick)
         """)
-        migration = ScriptDirectory("alembic").get_revision("b70f3c2d94e1")
+        migration = ScriptDirectory("alembic").get_revision(V2)
         migration.module.seed_detection_versions(db.cursor(), batch_size=100)
         assert db.execute(
             "SELECT count(*) FROM api_private.detection_version"
         ).fetchone() == (counts["slick"],)
-        assert db.execute(
-            "SELECT revision FROM api_private.detection_version WHERE slick_id=1"
-        ).fetchone() == (1,)
+        assert db.execute(live).fetchone() == edited
         assert not db.execute(
             "SELECT has_database_privilege(current_database(), 'CREATE')"
         ).fetchone()[0]
@@ -890,6 +894,7 @@ def test_console_restore(
         UPDATE aoi_i18n SET status='draft' WHERE name='unlinked';
         UPDATE cls_i18n SET updated_by=9876;
         UPDATE slick SET active=true;
+        SET CONSTRAINTS ALL IMMEDIATE;
         ALTER TABLE slick DROP COLUMN unexpected_text;
     """)
     if failure == "rollback":
