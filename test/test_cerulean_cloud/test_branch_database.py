@@ -907,11 +907,18 @@ def test_console_restore(
         with psycopg.connect(**admin, autocommit=True) as conn:
             conn.execute(f"""
                 CREATE ROLE cloudsqladmin LOGIN SUPERUSER;
+                CREATE ROLE cloudsqlsuperuser LOGIN PASSWORD 'managed';
                 CREATE ROLE recovery LOGIN CREATEDB CREATEROLE;
-                CREATE ROLE cerulean_snapshot_reader LOGIN;
+                CREATE ROLE cerulean_snapshot_reader LOGIN PASSWORD 'copied';
                 CREATE ROLE "{restore.SOURCE}" LOGIN PASSWORD 'copied';
                 GRANT "{restore.SOURCE}", cerulean_snapshot_reader TO recovery WITH ADMIN OPTION
             """)
+            if failure == "resume":
+                conn.execute("""
+                    CREATE ROLE cc_ro_ethan LOGIN PASSWORD 'copied';
+                    CREATE ROLE cc_ro_skytruth LOGIN PASSWORD 'copied';
+                    GRANT cc_ro_ethan, cc_ro_skytruth TO recovery WITH ADMIN OPTION
+                """)
             conn.execute(
                 f'CREATE DATABASE "{restore.SOURCE}" OWNER "{restore.SOURCE}" TEMPLATE postgres'
             )
@@ -978,10 +985,17 @@ def test_console_restore(
                 with pytest.raises(restore.Blocked, match="unambiguous"):
                     restore.main("refresh")
                 conn.execute(f'DROP DATABASE "{deploy.STAGING_LIVE}"')
-                conn.execute("CREATE ROLE extra LOGIN")
-                with pytest.raises(restore.Blocked, match="Unexpected restored logins"):
-                    restore.main("refresh")
-                conn.execute("DROP ROLE extra")
+                for unknown in ("cc_ro_other", "cloudsqlother"):
+                    conn.execute(f"CREATE ROLE {unknown} LOGIN")
+                    with pytest.raises(
+                        restore.Blocked, match="Unexpected restored logins"
+                    ):
+                        restore.main("refresh")
+                    conn.execute(f"DROP ROLE {unknown}")
+                assert conn.execute("""
+                    SELECT count(*) FROM pg_authid WHERE rolcanlogin AND rolpassword IS NOT NULL
+                    AND rolname IN ('cc_ro_ethan','cc_ro_skytruth')
+                """).fetchone() == (2,)
 
         if failure in ("resume", "second"):
             verify = snapshot.check_scene_urls
@@ -1038,6 +1052,17 @@ def test_console_restore(
                     conn.execute("ALTER TABLE slick DROP COLUMN unexpected_text")
             else:
                 with psycopg.connect(**copy) as conn:
+                    assert conn.execute("""
+                        SELECT rolname, rolcanlogin, rolpassword IS NOT NULL FROM pg_authid
+                        WHERE rolname IN ('cc_ro_ethan','cc_ro_skytruth',
+                                          'cerulean_snapshot_reader','cloudsqlsuperuser')
+                        ORDER BY rolname
+                    """).fetchall() == [
+                        ("cc_ro_ethan", False, False),
+                        ("cc_ro_skytruth", False, False),
+                        ("cerulean_snapshot_reader", False, False),
+                        ("cloudsqlsuperuser", True, True),
+                    ]
                     assert conn.execute(
                         "SELECT operation FROM staging_restore.receipt"
                     ).fetchall() == [("op",)]
