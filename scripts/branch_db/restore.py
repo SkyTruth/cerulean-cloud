@@ -190,12 +190,12 @@ def refresh(instance):
         conn.pgconn.change_password(live.encode(), db["password"].encode())
 
     with tempfile.TemporaryDirectory() as directory:
-        schema = Path(directory) / "public.dump"
+        schema = Path(directory) / "application.dump"
         snapshot.dump(db, schema, "--schema-only")
         require(
             snapshot.ddl_digest(schema, skip_indexes=True)
             == env["APPROVED_SCHEMA_SHA256"],
-            "Unexpected public schema",
+            "Unexpected application schema",
         )
     with psycopg.connect(**db) as conn:
         check()

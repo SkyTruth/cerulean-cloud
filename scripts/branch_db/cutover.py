@@ -14,6 +14,7 @@ from . import snapshot
 LEGACY = "cerulean-branch-v1"
 LEGACY_BACKUP = LIVE + "-last-deploy"
 RETIRED = "ceru_retired_"
+DRAINING = "draining:"
 
 
 @dataclass(frozen=True)
@@ -107,8 +108,25 @@ def cleanup(conn, serving):
                     )
 
 
+def set_draining(conn, active, *, draining):
+    """Commit the connection gate and its recovery marker together."""
+    with conn.transaction():
+        conn.execute("SET LOCAL lock_timeout = '10s'")
+        conn.execute(
+            sql.SQL("ALTER DATABASE {} ALLOW_CONNECTIONS {}").format(
+                sql.Identifier(active.name), not draining
+            )
+        )
+        mark(conn, active.name, (DRAINING if draining else "") + active.comment)
+
+
 def current(conn, login, serving):
+    """Recover interrupted drains under the deploy lock after validating routing."""
     databases = inventory(conn)
+    db = databases.get(LIVE) or databases.get(serving)
+    draining = db and not db.online and db.comment.startswith(DRAINING)
+    if draining:
+        databases[db.name] = Database(db.name, True, db.comment.removeprefix(DRAINING))
     active = databases.get(LIVE)
     if active:
         # An interrupted deployment from the previous workflow may say "restoring".
@@ -127,6 +145,9 @@ def current(conn, login, serving):
         ):
             raise ValueError("Expected a protected, deployed TEST database")
         state, route = "live", serving.removeprefix("ceru_test_")
+    if draining:
+        set_draining(conn, active, draining=False)
+    if active.name != LIVE:
         with connect(**dict(login, dbname=serving)) as db:
             head = snapshot.revision(db.cursor())
     return active, state, route, head
@@ -147,7 +168,7 @@ def retire(conn, name, route, head):
 
 
 def switch(conn, branch, login, serving, route, head):
-    """All renames, connection flags and generation changes commit together."""
+    """Block reconnects, then atomically swap names and deployment markers."""
     active, _, previous, old_head = current(conn, login, serving)
     if not ROUTE.fullmatch(route) or route == previous:
         raise ValueError("Expected a fresh TEST deployment ID")
@@ -155,13 +176,11 @@ def switch(conn, branch, login, serving, route, head):
     if candidate.online or candidate.deployment("ready")[1:] != (route, head):
         raise ValueError("Expected a validated offline TEST candidate")
 
+    # Pools can replace a terminated backend before RENAME. They must see
+    # ALLOW_CONNECTIONS false before we disconnect the first session.
+    set_draining(conn, active, draining=True)
     with conn.transaction():
         conn.execute("SET LOCAL lock_timeout = '10s'")
-        conn.execute(
-            sql.SQL("ALTER DATABASE {} ALLOW_CONNECTIONS false").format(
-                sql.Identifier(active.name)
-            )
-        )
         # Terminate only our own clients. The restricted login may signal its
         # own sessions without granting the deployer pg_signal_backend.
         for user in (branch, conn):

@@ -93,6 +93,13 @@ def projections(src):
     queries["slick_to_aoi"] = (
         f"SELECT slick,aoi FROM slick_to_aoi WHERE aoi = ANY({areas}){linked}"
     )
+    if src.execute("SELECT to_regclass('api_private.area_identity')").fetchone()[0]:
+        queries["api_private.area_publication"] = (
+            "SELECT area_type,area_version FROM api_private.area_publication"
+        )
+        queries["api_private.area_identity"] = (
+            f"SELECT id,area_type,legacy_id FROM api_private.area_identity WHERE legacy_id = ANY({areas})"
+        )
     filters = {"tag": f" AND tag_id IN ({tags})", "aoi": f" AND aoi_id = ANY({areas})"}
     for base, fields in {
         "cls": "long_name,description",

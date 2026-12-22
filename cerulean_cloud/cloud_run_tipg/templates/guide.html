@@ -7,7 +7,7 @@
   </ol>
 </nav>
 
-<h1>API guide</h1>
+<h1>Cerulean API {{ "v1" if legacy else "v2" }} guide</h1>
 <p class="lead mb-4">Examples and interpretation guidance for anyone using Cerulean data.</p>
 
 <div class="row">
@@ -17,7 +17,8 @@
       <a class="list-group-item list-group-item-action{% if topic.active %} active{% endif %}" href="{{ topic.url }}"{% if topic.active %} aria-current="page"{% endif %}>{{ topic.title }}</a>
     {% endfor %}
     </nav>
-    <p class="mt-3"><a href="{{ notebook_url }}">Run the example notebook</a></p>
+    <p class="mt-3"><a href="{{ explorer_url }}{% if '-test-' in template.api_root %}?env=test{% elif '-staging-' in template.api_root %}?env=staging{% endif %}">Try the v2 explorer</a></p>
+    <p><strong>Still using v1?</strong> API v1 is deprecated on February 15, 2027. Its endpoints stay available after that date, and no removal date is set. See the <a href="{{ legacy_url }}">v1 guide</a> or the <a href="{{ notebook_url }}">v1 notebook</a>.</p>
     <details class="guide-formats">
       <summary>Markdown and agent resources</summary>
       <ul class="pl-3 mt-2">

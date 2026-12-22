@@ -15,6 +15,20 @@ SET client_min_messages = warning;
 SET row_security = off;
 
 --
+-- Name: api; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA api;
+
+
+--
+-- Name: api_private; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA api_private;
+
+
+--
 -- Name: postgis; Type: EXTENSION; Schema: -; Owner: -
 --
 
@@ -29,6 +43,78 @@ COMMENT ON EXTENSION postgis IS 'PostGIS geometry, geography, and raster spatial
 
 
 --
+-- Name: best_score(bigint); Type: FUNCTION; Schema: api_private; Owner: -
+--
+
+CREATE FUNCTION api_private.best_score(bigint) RETURNS double precision
+    LANGUAGE sql
+    AS $_$
+            SELECT max(a.collated_score) FROM public.slick_to_source a
+            JOIN public.source s ON s.id = a.source JOIN public.source_type t ON t.id = s.type
+            WHERE a.slick = $1 AND a.active AND a.hitl_verification IS NOT FALSE AND t.short_name <> 'NATURAL'
+        $_$;
+
+
+--
+-- Name: publish_new_areas(); Type: FUNCTION; Schema: api_private; Owner: -
+--
+
+CREATE FUNCTION api_private.publish_new_areas() RETURNS bigint
+    LANGUAGE sql
+    AS $$
+            WITH added AS (
+                INSERT INTO api_private.area_identity
+                SELECT id, area_type, id FROM api_private.unpublished_areas
+                RETURNING id, area_type
+            ), matched AS (
+                INSERT INTO public.slick_to_aoi (slick, aoi)
+                SELECT DISTINCT s.id, c.id FROM added
+                JOIN public.aoi_chunks c ON c.id = added.id
+                JOIN public.slick s ON ST_Intersects(s.geometry::geometry, c.geometry)
+                ON CONFLICT DO NOTHING
+            ), versioned AS (
+                UPDATE api_private.area_publication SET area_version = area_version::bigint + 1
+                WHERE area_type IN (SELECT area_type FROM added)
+            )
+            SELECT count(*) FROM added
+        $$;
+
+
+--
+-- Name: touch_detection(); Type: FUNCTION; Schema: api_private; Owner: -
+--
+
+CREATE FUNCTION api_private.touch_detection() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+        DECLARE ids bigint[];
+        BEGIN
+            IF TG_TABLE_NAME = 'slick' THEN
+                ids := ARRAY[NEW.id];
+            ELSIF TG_TABLE_NAME = 'orchestrator_run' THEN
+                ids := ARRAY(SELECT id FROM public.slick WHERE orchestrator_run = NEW.id);
+            ELSIF TG_TABLE_NAME = 'source' THEN
+                ids := ARRAY(SELECT slick FROM public.slick_to_source WHERE source = NEW.id);
+            ELSIF TG_TABLE_NAME = 'sentinel1_grd' THEN
+                ids := ARRAY(SELECT s.id FROM public.slick s JOIN public.orchestrator_run r
+                             ON r.id = s.orchestrator_run WHERE r.sentinel1_grd = NEW.id);
+            ELSE
+                ids := ARRAY[OLD.slick, NEW.slick];
+            END IF;
+            -- Joining slick skips detections deleted in the same transaction.
+            INSERT INTO api_private.detection_version AS v
+            SELECT id, clock_timestamp(), api_private.best_score(id) FROM public.slick WHERE id = ANY(ids) ORDER BY id
+            ON CONFLICT (slick_id) DO UPDATE SET updated_at = clock_timestamp(),
+                max_source_score = api_private.best_score(v.slick_id)
+            -- Write once per transaction. PostgreSQL rechecks the foreign key when
+            -- a transaction updates its own row, and that waits for ASA's slick lock.
+            WHERE v.xmin <> pg_current_xact_id()::xid;
+            RETURN NULL;
+        END $$;
+
+
+--
 -- Name: apply_exc_state_to_slick_to_source(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -39,19 +125,25 @@ CREATE FUNCTION public.apply_exc_state_to_slick_to_source() RETURNS trigger
             v_source_ext_id text;
             v_source_type bigint;
         BEGIN
-            SELECT s.ext_id, s.type
-            INTO v_source_ext_id, v_source_type
-            FROM source s
-            WHERE s.id = NEW.source;
-
+            SELECT s.ext_id, s.type INTO v_source_ext_id, v_source_type
+            FROM public.source s WHERE s.id = NEW.source;
             IF v_source_ext_id IS NULL THEN
                 RETURN NEW;
             END IF;
-
+            -- ON CONFLICT also fires BEFORE INSERT for existing pairs. Their
+            -- row lock already serializes them with an exclusion.
+            IF (TG_OP = 'INSERT' OR NEW.source IS DISTINCT FROM OLD.source)
+               AND NOT EXISTS (
+                   SELECT 1 FROM public.slick_to_source
+                   WHERE slick = NEW.slick AND source = NEW.source
+               ) THEN
+                PERFORM pg_advisory_xact_lock_shared(
+                    hashtextextended(v_source_ext_id, v_source_type)
+                );
+            END IF;
             IF public.source_has_exc_tag(v_source_ext_id, v_source_type) THEN
                 NEW.active := FALSE;
             END IF;
-
             RETURN NEW;
         END;
         $$;
@@ -344,6 +436,26 @@ CREATE FUNCTION public.source_has_exc_tag(p_source_ext_id text, p_source_type bi
 
 
 --
+-- Name: split_slick_at_date_line(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.split_slick_at_date_line() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+        BEGIN
+            -- ST_WrapX nests a split MultiPolygon in a GeometryCollection.
+            NEW.geometry := ST_Multi(ST_CollectionExtract(
+                ST_WrapX(ST_ShiftLongitude(NEW.geometry::geometry), 180, -360), 3
+            ));
+            DELETE FROM public.slick_to_aoi WHERE slick = NEW.id;
+            INSERT INTO public.slick_to_aoi (slick, aoi)
+            SELECT DISTINCT NEW.id, c.id FROM public.aoi_chunks c
+            WHERE ST_Intersects(NEW.geometry::geometry, c.geometry);
+            RETURN NEW;
+        END $$;
+
+
+--
 -- Name: sync_exc_tag_to_slick_to_source(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -413,25 +525,721 @@ CREATE FUNCTION public.sync_slick_to_source_active_for_source(p_source_ext_id te
     AS $$
         DECLARE
             v_should_be_active boolean;
+            v_match_id bigint;
         BEGIN
             IF p_source_ext_id IS NULL OR p_source_type IS NULL THEN
                 RETURN;
             END IF;
 
+            -- Wait for first matches to commit. New pairs cannot appear while
+            -- this source lock is held.
+            PERFORM pg_advisory_xact_lock(
+                hashtextextended(p_source_ext_id, p_source_type)
+            );
             v_should_be_active := NOT public.source_has_exc_tag(
-                p_source_ext_id,
-                p_source_type
+                p_source_ext_id, p_source_type
             );
 
-            UPDATE slick_to_source sts
-            SET active = v_should_be_active
-            FROM source s
-            WHERE s.ext_id = p_source_ext_id
-              AND s.type = p_source_type
-              AND sts.source = s.id
-              AND sts.active IS DISTINCT FROM v_should_be_active;
+            -- Lock each match before comparing it, so a concurrent ASA write to
+            -- the same pair is seen. Slick order also orders the version rows.
+            FOR v_match_id IN
+                SELECT link.id FROM public.slick_to_source link
+                JOIN public.source src ON src.id = link.source
+                WHERE src.ext_id = p_source_ext_id AND src.type = p_source_type
+                ORDER BY link.slick FOR UPDATE OF link
+            LOOP
+                UPDATE public.slick_to_source SET active = v_should_be_active
+                WHERE id = v_match_id AND active IS DISTINCT FROM v_should_be_active;
+            END LOOP;
         END;
         $$;
+
+
+--
+-- Name: slick_to_source; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.slick_to_source (
+    id bigint NOT NULL,
+    slick bigint NOT NULL,
+    source bigint NOT NULL,
+    active boolean NOT NULL,
+    git_hash text,
+    git_tag text,
+    coincidence_score double precision,
+    collated_score double precision,
+    rank bigint,
+    geojson_fc json NOT NULL,
+    geometry public.geography(Geometry,4326) NOT NULL,
+    create_time timestamp without time zone DEFAULT now() NOT NULL,
+    hitl_verification boolean,
+    hitl_confidence double precision,
+    hitl_user bigint,
+    hitl_time timestamp without time zone,
+    hitl_notes text
+);
+
+
+--
+-- Name: source; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.source (
+    id bigint NOT NULL,
+    type bigint NOT NULL,
+    ext_id text NOT NULL
+);
+
+
+--
+-- Name: source_type; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.source_type (
+    id bigint NOT NULL,
+    table_name text,
+    long_name text,
+    short_name text,
+    citation text,
+    ext_id_name text
+);
+
+
+--
+-- Name: candidates; Type: VIEW; Schema: api_private; Owner: -
+--
+
+CREATE VIEW api_private.candidates AS
+ SELECT a.id,
+    a.slick AS slick_id,
+    t.short_name AS source_type,
+    s.ext_id AS source_ext_id,
+    a.rank AS source_rank,
+    a.collated_score AS source_score,
+    a.hitl_verification AS source_verified,
+    a.hitl_time AS source_reviewed_at
+   FROM ((public.slick_to_source a
+     JOIN public.source s ON ((s.id = a.source)))
+     JOIN public.source_type t ON ((t.id = s.type)))
+  WHERE ((t.short_name = ANY (ARRAY['VESSEL'::text, 'INFRA'::text, 'DARK'::text, 'NATURAL'::text])) AND a.active AND (a.hitl_verification IS NOT FALSE) AND ((a.collated_score > (0)::double precision) OR (a.hitl_verification IS TRUE)));
+
+
+--
+-- Name: detection_version; Type: TABLE; Schema: api_private; Owner: -
+--
+
+CREATE TABLE api_private.detection_version (
+    slick_id bigint NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    max_source_score double precision
+);
+
+
+--
+-- Name: hitl_slick; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hitl_slick (
+    id bigint NOT NULL,
+    slick bigint NOT NULL,
+    "user" bigint NOT NULL,
+    cls bigint NOT NULL,
+    confidence double precision,
+    update_time timestamp without time zone DEFAULT now() NOT NULL,
+    is_duplicate boolean
+);
+
+
+--
+-- Name: slick; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.slick (
+    id bigint NOT NULL,
+    slick_timestamp timestamp without time zone NOT NULL,
+    geometry public.geography(MultiPolygon,4326) NOT NULL,
+    active boolean NOT NULL,
+    orchestrator_run bigint NOT NULL,
+    create_time timestamp without time zone DEFAULT now() NOT NULL,
+    inference_idx integer NOT NULL,
+    cls integer NOT NULL,
+    hitl_cls bigint,
+    machine_confidence double precision,
+    precursor_slicks bigint[],
+    notes text,
+    centerlines json,
+    aspect_ratio_factor double precision,
+    length double precision,
+    area double precision,
+    perimeter double precision,
+    centroid public.geography(Point,4326),
+    polsby_popper double precision,
+    fill_factor double precision,
+    geometry_count integer,
+    largest_area double precision,
+    median_area double precision,
+    geometric_slick_potential double precision,
+    geom_3857_simplified public.geometry(Geometry,3857) GENERATED ALWAYS AS (public.st_simplifypreservetopology(public.st_transform((geometry)::public.geometry, 3857), (100)::double precision)) STORED,
+    centroid_3857 public.geometry(Point,3857) GENERATED ALWAYS AS (public.st_transform((centroid)::public.geometry, 3857)) STORED,
+    geom_3857 public.geometry(Geometry,3857) GENERATED ALWAYS AS (public.st_transform((geometry)::public.geometry, 3857)) STORED
+);
+
+
+--
+-- Name: screened_detections; Type: VIEW; Schema: api_private; Owner: -
+--
+
+CREATE VIEW api_private.screened_detections AS
+ SELECT s.id,
+    s.orchestrator_run,
+    s.active,
+    s.slick_timestamp,
+    s.geometry,
+    s.create_time AS created_at,
+    s.area AS area_m2,
+    s.length AS length_m,
+    s.perimeter AS perimeter_m,
+    s.polsby_popper,
+    s.fill_factor,
+    s.aspect_ratio_factor,
+    s.geometric_slick_potential,
+    c.short_name AS classification,
+    c.long_name AS classification_name,
+    review.update_time AS reviewed_at,
+    v.max_source_score,
+    v.updated_at,
+        CASE
+            WHEN (NOT s.active) THEN 'inactive'::text
+            WHEN (review.cls IN ( WITH RECURSIVE family AS (
+                     SELECT cls.id
+                       FROM public.cls
+                      WHERE (cls.short_name = 'NOT_OIL'::text)
+                    UNION
+                     SELECT c_1.id
+                       FROM (public.cls c_1
+                         JOIN family f ON ((c_1.supercls = f.id)))
+                    )
+             SELECT family.id
+               FROM family)) THEN 'reviewed_not_oil'::text
+            WHEN (review.cls IN ( WITH RECURSIVE family AS (
+                     SELECT cls.id
+                       FROM public.cls
+                      WHERE (cls.short_name = 'NATURAL'::text)
+                    UNION
+                     SELECT c_1.id
+                       FROM (public.cls c_1
+                         JOIN family f ON ((c_1.supercls = f.id)))
+                    )
+             SELECT family.id
+               FROM family)) THEN 'reviewed_natural'::text
+            WHEN (review.cls IN ( WITH RECURSIVE family AS (
+                     SELECT cls.id
+                       FROM public.cls
+                      WHERE (cls.short_name = 'ANTHRO'::text)
+                    UNION
+                     SELECT c_1.id
+                       FROM (public.cls c_1
+                         JOIN family f ON ((c_1.supercls = f.id)))
+                    )
+             SELECT family.id
+               FROM family)) THEN NULL::text
+            WHEN ((review.cls IS NULL) AND (automatic.short_name = 'LAND'::text)) THEN 'land_mask'::text
+            WHEN ((review.cls IS NULL) AND (automatic.short_name = 'SEA_ICE'::text)) THEN 'sea_ice_mask'::text
+            WHEN score.verified THEN NULL::text
+            WHEN (score.max_source_score <= (0)::double precision) THEN 'low_source_score'::text
+            WHEN ((score.max_source_score IS NULL) AND (s.geometric_slick_potential IS NULL)) THEN 'missing_geometric_slick_potential'::text
+            WHEN ((score.max_source_score IS NULL) AND (s.geometric_slick_potential <= (0.8)::double precision)) THEN 'low_geometric_slick_potential'::text
+            ELSE NULL::text
+        END AS curation_exclusion_reason
+   FROM (((((public.slick s
+     LEFT JOIN public.cls automatic ON ((automatic.id = s.cls)))
+     LEFT JOIN LATERAL ( SELECT h.cls,
+            h.update_time
+           FROM public.hitl_slick h
+          WHERE (h.slick = s.id)
+          ORDER BY h.update_time DESC, h.id DESC
+         LIMIT 1) review ON (true))
+     LEFT JOIN public.cls c ON ((c.id = review.cls)))
+     LEFT JOIN LATERAL ( SELECT max(a.collated_score) AS max_source_score,
+            bool_or(a.hitl_verification) AS verified
+           FROM public.slick_to_source a
+          WHERE ((a.slick = s.id) AND a.active AND (a.hitl_verification IS NOT FALSE) AND (NOT (a.source IN ( SELECT source.id
+                   FROM public.source
+                  WHERE (source.type = ( SELECT source_type.id
+                           FROM public.source_type
+                          WHERE (source_type.short_name = 'NATURAL'::text)))))))) score ON (true))
+     JOIN api_private.detection_version v ON ((v.slick_id = s.id)));
+
+
+--
+-- Name: orchestrator_run; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.orchestrator_run (
+    id bigint NOT NULL,
+    inference_start_time timestamp without time zone NOT NULL,
+    inference_end_time timestamp without time zone NOT NULL,
+    base_tiles integer,
+    offset_tiles integer,
+    git_hash text,
+    git_tag character varying(200),
+    zoom integer,
+    scale integer,
+    success boolean,
+    inference_run_logs text NOT NULL,
+    geometry public.geography(Polygon,4326) NOT NULL,
+    trigger bigint NOT NULL,
+    model integer NOT NULL,
+    sentinel1_grd bigint,
+    asa_vessel_time timestamp without time zone,
+    asa_infra_time timestamp without time zone,
+    asa_dark_time timestamp without time zone,
+    asa_natural_time timestamp without time zone,
+    asa_batch_queued_at timestamp without time zone,
+    sea_ice_date date
+);
+
+
+--
+-- Name: sentinel1_grd; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sentinel1_grd (
+    id bigint NOT NULL,
+    scene_id character varying(200) NOT NULL,
+    absolute_orbit_number integer,
+    mode character varying(200),
+    polarization character varying(200),
+    scihub_ingestion_time timestamp without time zone,
+    start_time timestamp without time zone NOT NULL,
+    end_time timestamp without time zone NOT NULL,
+    url text NOT NULL,
+    geometry public.geography(Polygon,4326) NOT NULL
+);
+
+
+--
+-- Name: raw_detections; Type: VIEW; Schema: api; Owner: -
+--
+
+CREATE VIEW api.raw_detections AS
+ SELECT s.id,
+    s.slick_timestamp,
+    (s.geometry)::public.geometry AS geometry,
+    s.created_at,
+    scene.scene_id,
+    r.git_tag AS processing_git_tag,
+    r.sea_ice_date,
+        CASE
+            WHEN (r.asa_vessel_time IS NULL) THEN 'not_recorded'::text
+            WHEN (s.aspect_ratio_factor <= (0.35)::double precision) THEN 'skipped'::text
+            ELSE 'complete'::text
+        END AS vessel_analysis,
+    s.area_m2,
+    s.length_m,
+    s.perimeter_m,
+    s.polsby_popper,
+    s.fill_factor,
+    s.aspect_ratio_factor,
+    s.geometric_slick_potential,
+    s.classification,
+    s.classification_name,
+    s.reviewed_at,
+    s.max_source_score,
+    ('https://cerulean.skytruth.org/slicks/'::text || s.id) AS slick_url,
+    s.active,
+    s.curation_exclusion_reason,
+    (s.curation_exclusion_reason IS NULL) AS is_curated,
+    matches.source_count,
+        CASE
+            WHEN (s.reviewed_at IS NOT NULL) THEN matches.verified_source_count
+            ELSE NULL::bigint
+        END AS verified_source_count,
+    matches.source_ids,
+    s.updated_at
+   FROM (((api_private.screened_detections s
+     LEFT JOIN public.orchestrator_run r ON ((r.id = s.orchestrator_run)))
+     LEFT JOIN public.sentinel1_grd scene ON ((scene.id = r.sentinel1_grd)))
+     LEFT JOIN LATERAL ( SELECT (COALESCE(sum(grouped.n), (0)::numeric))::bigint AS source_count,
+            (COALESCE(sum(grouped.verified), (0)::numeric))::bigint AS verified_source_count,
+            COALESCE(jsonb_object_agg(grouped.source_type, grouped.ids), '{}'::jsonb) AS source_ids
+           FROM ( SELECT candidates.source_type,
+                    count(*) AS n,
+                    count(*) FILTER (WHERE candidates.source_verified) AS verified,
+                    jsonb_agg(candidates.source_ext_id ORDER BY candidates.source_ext_id) AS ids
+                   FROM api_private.candidates
+                  WHERE (candidates.slick_id = s.id)
+                  GROUP BY candidates.source_type) grouped) matches ON ((s.curation_exclusion_reason IS NULL)));
+
+
+--
+-- Name: area_identity; Type: TABLE; Schema: api_private; Owner: -
+--
+
+CREATE TABLE api_private.area_identity (
+    id bigint NOT NULL,
+    area_type text NOT NULL,
+    legacy_id bigint,
+    CONSTRAINT area_identity_area_type_check CHECK ((area_type <> 'USER'::text))
+);
+
+
+--
+-- Name: area_publication; Type: TABLE; Schema: api_private; Owner: -
+--
+
+CREATE TABLE api_private.area_publication (
+    area_type text NOT NULL,
+    area_version text NOT NULL,
+    CONSTRAINT area_publication_area_type_check CHECK ((area_type <> 'USER'::text))
+);
+
+
+--
+-- Name: aoi; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.aoi (
+    id bigint NOT NULL,
+    type bigint NOT NULL,
+    name text NOT NULL,
+    geometry public.geography(MultiPolygon,4326) NOT NULL
+);
+
+
+--
+-- Name: aoi_eez; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.aoi_eez (
+    aoi_id bigint NOT NULL,
+    mrgid integer,
+    sovereigns text[]
+);
+
+
+--
+-- Name: aoi_iho; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.aoi_iho (
+    aoi_id bigint NOT NULL,
+    mrgid integer
+);
+
+
+--
+-- Name: aoi_mpa; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.aoi_mpa (
+    aoi_id bigint NOT NULL,
+    wdpaid integer,
+    desig text,
+    desig_type text,
+    status_yr integer,
+    mang_auth text,
+    parent_iso text
+);
+
+
+--
+-- Name: aoi_type; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.aoi_type (
+    id bigint NOT NULL,
+    table_name text NOT NULL,
+    long_name text,
+    short_name text,
+    source_url text,
+    citation text,
+    update_time timestamp without time zone DEFAULT now()
+);
+
+
+--
+-- Name: aoi_user; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.aoi_user (
+    aoi_id bigint NOT NULL,
+    "user" bigint,
+    create_time timestamp without time zone DEFAULT now()
+);
+
+
+--
+-- Name: areas; Type: VIEW; Schema: api_private; Owner: -
+--
+
+CREATE VIEW api_private.areas AS
+ SELECT i.id,
+    i.legacy_id,
+    a.name,
+    i.area_type,
+    jsonb_strip_nulls(jsonb_build_object('MRGID', (COALESCE(e.mrgid, h.mrgid))::text, 'WDPAID', (m.wdpaid)::text)) AS identifiers,
+    p.area_version
+   FROM ((((((api_private.area_identity i
+     JOIN api_private.area_publication p USING (area_type))
+     JOIN public.aoi a ON ((a.id = i.legacy_id)))
+     JOIN public.aoi_type t ON (((t.id = a.type) AND (t.short_name = i.area_type))))
+     LEFT JOIN public.aoi_eez e ON (((e.aoi_id = a.id) AND (i.area_type = 'EEZ'::text))))
+     LEFT JOIN public.aoi_iho h ON (((h.aoi_id = a.id) AND (i.area_type = 'IHO'::text))))
+     LEFT JOIN public.aoi_mpa m ON (((m.aoi_id = a.id) AND (i.area_type = 'MPA'::text))))
+  WHERE (NOT (EXISTS ( SELECT
+           FROM public.aoi_user
+          WHERE (aoi_user.aoi_id = a.id))));
+
+
+--
+-- Name: slick_to_aoi; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.slick_to_aoi (
+    slick bigint NOT NULL,
+    aoi bigint NOT NULL
+);
+
+
+--
+-- Name: area_matches; Type: VIEW; Schema: api_private; Owner: -
+--
+
+CREATE VIEW api_private.area_matches AS
+ SELECT l.slick AS slick_id,
+    a.id AS area_id,
+    a.area_type,
+    a.name AS area_name,
+    a.area_version
+   FROM (public.slick_to_aoi l
+     JOIN api_private.areas a ON ((a.legacy_id = l.aoi)));
+
+
+--
+-- Name: curated_slicks; Type: VIEW; Schema: api; Owner: -
+--
+
+CREATE VIEW api.curated_slicks AS
+ SELECT id,
+    slick_timestamp,
+    geometry,
+    created_at,
+    scene_id,
+    processing_git_tag,
+    sea_ice_date,
+    vessel_analysis,
+    area_m2,
+    length_m,
+    perimeter_m,
+    polsby_popper,
+    fill_factor,
+    aspect_ratio_factor,
+    geometric_slick_potential,
+    classification,
+    classification_name,
+    reviewed_at,
+    max_source_score,
+    source_count,
+    verified_source_count,
+    source_ids,
+    slick_url,
+    updated_at,
+    COALESCE(( SELECT jsonb_object_agg(grouped.area_type, grouped.ids) AS jsonb_object_agg
+           FROM ( SELECT area_matches.area_type,
+                    jsonb_agg(area_matches.area_id ORDER BY area_matches.area_id) AS ids
+                   FROM api_private.area_matches
+                  WHERE (area_matches.slick_id = s.id)
+                  GROUP BY area_matches.area_type) grouped), '{}'::jsonb) AS area_ids
+   FROM api.raw_detections s
+  WHERE (active AND is_curated);
+
+
+--
+-- Name: area_associations; Type: VIEW; Schema: api; Owner: -
+--
+
+CREATE VIEW api.area_associations AS
+ SELECT ((m.slick_id || ':'::text) || m.area_id) AS id,
+    m.slick_id,
+    m.area_id,
+    m.area_type,
+    m.area_name,
+    m.area_version,
+    s.slick_timestamp
+   FROM (( SELECT area_matches.slick_id,
+            area_matches.area_id,
+            area_matches.area_type,
+            area_matches.area_name,
+            area_matches.area_version
+           FROM api_private.area_matches
+          ORDER BY area_matches.slick_id, area_matches.area_id) m
+     JOIN api.curated_slicks s ON ((s.id = m.slick_id)));
+
+
+--
+-- Name: area_catalog; Type: VIEW; Schema: api; Owner: -
+--
+
+CREATE VIEW api.area_catalog AS
+ SELECT id,
+    name,
+    area_type,
+    identifiers,
+    area_version,
+    ((((((('https://cerulean.skytruth.org/?aoi='::text || legacy_id) || '&area=0_Infinity&classes=2_3_4_5_6_7_8&date_range='::text) || to_char(((now() AT TIME ZONE 'UTC'::text) - '1 year'::interval), 'YYYY-MM-DD'::text)) || '_'::text) || to_char((now() AT TIME ZONE 'UTC'::text), 'YYYY-MM-DD'::text)) || '&hitl_classes=2_3_4_5_6_7_8_9&hitl_review=0_1&min_confidence=0.7'::text) || '&slick_confidence=0.8&source_limit=3&source_score=0_Infinity&sources=1_2_3'::text) AS area_url
+   FROM api_private.areas;
+
+
+--
+-- Name: area_type_catalog; Type: VIEW; Schema: api; Owner: -
+--
+
+CREATE VIEW api.area_type_catalog AS
+ SELECT p.area_type AS id,
+    t.long_name AS name,
+    t.citation,
+    t.source_url,
+    p.area_version,
+        CASE
+            WHEN (p.area_type = 'MPA'::text) THEN ARRAY['WDPAID'::text]
+            ELSE ARRAY['MRGID'::text]
+        END AS identifier_names,
+    'intersection'::text AS match_method,
+    (0)::double precision AS buffer_m
+   FROM (api_private.area_publication p
+     JOIN public.aoi_type t ON ((t.short_name = p.area_type)));
+
+
+--
+-- Name: classification_catalog; Type: VIEW; Schema: api; Owner: -
+--
+
+CREATE VIEW api.classification_catalog AS
+ SELECT c.short_name AS id,
+    c.long_name AS name,
+    c.description,
+    parent.short_name AS parent_id
+   FROM (public.cls c
+     LEFT JOIN public.cls parent ON ((parent.id = c.supercls)))
+  WHERE (c.short_name IS NOT NULL);
+
+
+--
+-- Name: scene_inventory; Type: VIEW; Schema: api; Owner: -
+--
+
+CREATE VIEW api.scene_inventory AS
+ SELECT g.id,
+    g.scene_id,
+    (g.start_time AT TIME ZONE 'UTC'::text) AS start_time,
+    (g.end_time AT TIME ZONE 'UTC'::text) AS end_time,
+        CASE
+            WHEN ((public.st_xmax(((g.geometry)::public.geometry)::public.box3d) - public.st_xmin(((g.geometry)::public.geometry)::public.box3d)) > (180)::double precision) THEN public.st_wrapx(public.st_shiftlongitude((g.geometry)::public.geometry), (180)::double precision, ('-360'::integer)::double precision)
+            ELSE (g.geometry)::public.geometry
+        END AS geometry,
+    g.mode,
+        CASE
+            WHEN (r.success IS NOT NULL) THEN (r.inference_end_time AT TIME ZONE 'UTC'::text)
+            ELSE NULL::timestamp with time zone
+        END AS processed_at,
+    counts.raw_detection_count,
+    counts.curated_slick_count,
+    GREATEST((r.inference_start_time AT TIME ZONE 'UTC'::text), (r.inference_end_time AT TIME ZONE 'UTC'::text), counts.changed_at) AS updated_at
+   FROM ((public.sentinel1_grd g
+     LEFT JOIN LATERAL ( SELECT orchestrator_run.id,
+            orchestrator_run.success,
+            orchestrator_run.inference_start_time,
+            orchestrator_run.inference_end_time
+           FROM public.orchestrator_run
+          WHERE (orchestrator_run.sentinel1_grd = g.id)
+          ORDER BY orchestrator_run.inference_start_time DESC, orchestrator_run.id DESC
+         LIMIT 1) r ON (true))
+     LEFT JOIN LATERAL ( SELECT count(*) AS raw_detection_count,
+            count(*) FILTER (WHERE (screened_detections.curation_exclusion_reason IS NULL)) AS curated_slick_count,
+            max(screened_detections.updated_at) AS changed_at
+           FROM api_private.screened_detections
+          WHERE (screened_detections.orchestrator_run = r.id)) counts ON (r.success));
+
+
+--
+-- Name: source_associations; Type: VIEW; Schema: api; Owner: -
+--
+
+CREATE VIEW api.source_associations AS
+ SELECT a.id,
+    a.slick_id,
+    s.slick_timestamp,
+    a.source_type,
+    a.source_ext_id,
+        CASE
+            WHEN (a.source_ext_id ~ '^[A-Za-z0-9_-]+$'::text) THEN
+            CASE a.source_type
+                WHEN 'VESSEL'::text THEN ('https://cerulean.skytruth.org/sources/vessel/'::text || a.source_ext_id)
+                WHEN 'INFRA'::text THEN (((('https://cerulean.skytruth.org/sources/infra/'::text || a.source_ext_id) || '?structure_id='::text) || a.source_ext_id) || '&source_score=0_Infinity&sources=2'::text)
+                ELSE NULL::text
+            END
+            ELSE NULL::text
+        END AS source_url,
+    a.source_rank,
+    a.source_score,
+    a.source_verified,
+    a.source_reviewed_at,
+    s.scene_id,
+    s.geometry,
+    s.area_m2,
+    s.geometric_slick_potential,
+    s.classification AS slick_classification,
+    s.classification_name AS slick_classification_name,
+    s.slick_url,
+    s.updated_at
+   FROM (api_private.candidates a
+     JOIN api.curated_slicks s ON ((s.id = a.slick_id)));
+
+
+--
+-- Name: source_type_catalog; Type: VIEW; Schema: api; Owner: -
+--
+
+CREATE VIEW api.source_type_catalog AS
+ SELECT t.short_name AS id,
+    t.long_name AS name,
+    ref.provider,
+    ((ref.provider || '. '::text) || ref.dataset) AS citation,
+    ref.source_url,
+    t.ext_id_name
+   FROM (public.source_type t
+     JOIN ( VALUES ('VESSEL'::text,'Global Fishing Watch'::text,'Vessel positions from Automatic Identification System (AIS) messages, pipeline v5.'::text,'https://globalfishingwatch.org/datasets-and-code/'::text), ('INFRA'::text,'Global Fishing Watch'::text,'Fixed offshore infrastructure, filtered dataset (public-fixed-infrastructure-filtered).'::text,'https://globalfishingwatch.org/platform-update/bulk-download-of-fixed-infrastructure-dataset/'::text), ('DARK'::text,'Global Fishing Watch'::text,'Sentinel-1 radar vessel detections, SAR pipeline v1. No confident AIS match or vessel identifier.'::text,'https://globalfishingwatch.org/platform-update/2024-may-data-download-portal-new-dataset-released-featuring-vessel-detections-from-sentinel-1-sar/'::text), ('NATURAL'::text,'SkyTruth'::text,'Cerulean natural oil seep reference locations.'::text,'https://skytruth.org/cerulean/'::text)) ref(code, provider, dataset, source_url) ON ((ref.code = t.short_name)));
+
+
+--
+-- Name: area_search_terms; Type: VIEW; Schema: api_private; Owner: -
+--
+
+CREATE VIEW api_private.area_search_terms AS
+ SELECT a.id,
+    unnest(e.sovereigns) AS name
+   FROM (api_private.areas a
+     JOIN public.aoi_eez e ON ((e.aoi_id = a.legacy_id)))
+  WHERE (a.area_type = 'EEZ'::text);
+
+
+--
+-- Name: unpublished_areas; Type: VIEW; Schema: api_private; Owner: -
+--
+
+CREATE VIEW api_private.unpublished_areas AS
+ SELECT a.id,
+    p.area_type,
+    a.name
+   FROM ((public.aoi a
+     JOIN public.aoi_type t ON ((t.id = a.type)))
+     JOIN api_private.area_publication p ON ((p.area_type = t.short_name)))
+  WHERE ((NOT (EXISTS ( SELECT
+           FROM public.aoi_user
+          WHERE (aoi_user.aoi_id = a.id)))) AND (NOT (EXISTS ( SELECT
+           FROM api_private.area_identity i
+          WHERE ((i.id = a.id) OR (i.legacy_id = a.id))))));
 
 
 --
@@ -484,35 +1292,12 @@ CREATE TABLE public.alembic_version (
 
 
 --
--- Name: aoi; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.aoi (
-    id bigint NOT NULL,
-    type bigint NOT NULL,
-    name text NOT NULL,
-    geometry public.geography(MultiPolygon,4326) NOT NULL
-);
-
-
---
 -- Name: aoi_chunks; Type: TABLE; Schema: public; Owner: -
 --
 
 CREATE TABLE public.aoi_chunks (
     id bigint,
     geometry public.geometry(Polygon,4326) NOT NULL
-);
-
-
---
--- Name: aoi_eez; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.aoi_eez (
-    aoi_id bigint NOT NULL,
-    mrgid integer,
-    sovereigns text[]
 );
 
 
@@ -556,46 +1341,6 @@ ALTER SEQUENCE public.aoi_id_seq OWNED BY public.aoi.id;
 
 
 --
--- Name: aoi_iho; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.aoi_iho (
-    aoi_id bigint NOT NULL,
-    mrgid integer
-);
-
-
---
--- Name: aoi_mpa; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.aoi_mpa (
-    aoi_id bigint NOT NULL,
-    wdpaid integer,
-    desig text,
-    desig_type text,
-    status_yr integer,
-    mang_auth text,
-    parent_iso text
-);
-
-
---
--- Name: aoi_type; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.aoi_type (
-    id bigint NOT NULL,
-    table_name text NOT NULL,
-    long_name text,
-    short_name text,
-    source_url text,
-    citation text,
-    update_time timestamp without time zone DEFAULT now()
-);
-
-
---
 -- Name: aoi_type_i18n; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -633,17 +1378,6 @@ CREATE SEQUENCE public.aoi_type_id_seq
 --
 
 ALTER SEQUENCE public.aoi_type_id_seq OWNED BY public.aoi_type.id;
-
-
---
--- Name: aoi_user; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.aoi_user (
-    aoi_id bigint NOT NULL,
-    "user" bigint,
-    create_time timestamp without time zone DEFAULT now()
-);
 
 
 --
@@ -845,21 +1579,6 @@ ALTER SEQUENCE public.hitl_request_id_seq OWNED BY public.hitl_request.id;
 
 
 --
--- Name: hitl_slick; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.hitl_slick (
-    id bigint NOT NULL,
-    slick bigint NOT NULL,
-    "user" bigint NOT NULL,
-    cls bigint NOT NULL,
-    confidence double precision,
-    update_time timestamp without time zone DEFAULT now() NOT NULL,
-    is_duplicate boolean
-);
-
-
---
 -- Name: hitl_slick_id_seq; Type: SEQUENCE; Schema: public; Owner: -
 --
 
@@ -983,35 +1702,6 @@ ALTER SEQUENCE public.model_id_seq OWNED BY public.model.id;
 
 
 --
--- Name: orchestrator_run; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.orchestrator_run (
-    id bigint NOT NULL,
-    inference_start_time timestamp without time zone NOT NULL,
-    inference_end_time timestamp without time zone NOT NULL,
-    base_tiles integer,
-    offset_tiles integer,
-    git_hash text,
-    git_tag character varying(200),
-    zoom integer,
-    scale integer,
-    success boolean,
-    inference_run_logs text NOT NULL,
-    geometry public.geography(Polygon,4326) NOT NULL,
-    trigger bigint NOT NULL,
-    model integer NOT NULL,
-    sentinel1_grd bigint,
-    asa_vessel_time timestamp without time zone,
-    asa_infra_time timestamp without time zone,
-    asa_dark_time timestamp without time zone,
-    asa_natural_time timestamp without time zone,
-    asa_batch_queued_at timestamp without time zone,
-    sea_ice_date date
-);
-
-
---
 -- Name: orchestrator_run_id_seq; Type: SEQUENCE; Schema: public; Owner: -
 --
 
@@ -1081,77 +1771,6 @@ ALTER SEQUENCE public.permission_id_seq OWNED BY public.permission.id;
 
 
 --
--- Name: slick; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.slick (
-    id bigint NOT NULL,
-    slick_timestamp timestamp without time zone NOT NULL,
-    geometry public.geography(MultiPolygon,4326) NOT NULL,
-    active boolean NOT NULL,
-    orchestrator_run bigint NOT NULL,
-    create_time timestamp without time zone DEFAULT now() NOT NULL,
-    inference_idx integer NOT NULL,
-    cls integer NOT NULL,
-    hitl_cls bigint,
-    machine_confidence double precision,
-    precursor_slicks bigint[],
-    notes text,
-    centerlines json,
-    aspect_ratio_factor double precision,
-    length double precision,
-    area double precision,
-    perimeter double precision,
-    centroid public.geography(Point,4326),
-    polsby_popper double precision,
-    fill_factor double precision,
-    geometry_count integer,
-    largest_area double precision,
-    median_area double precision,
-    geometric_slick_potential double precision,
-    geom_3857_simplified public.geometry(Geometry,3857) GENERATED ALWAYS AS (public.st_simplifypreservetopology(public.st_transform((geometry)::public.geometry, 3857), (100)::double precision)) STORED,
-    centroid_3857 public.geometry(Point,3857) GENERATED ALWAYS AS (public.st_transform((centroid)::public.geometry, 3857)) STORED,
-    geom_3857 public.geometry(Geometry,3857) GENERATED ALWAYS AS (public.st_transform((geometry)::public.geometry, 3857)) STORED
-);
-
-
---
--- Name: slick_to_source; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.slick_to_source (
-    id bigint NOT NULL,
-    slick bigint NOT NULL,
-    source bigint NOT NULL,
-    active boolean NOT NULL,
-    git_hash text,
-    git_tag text,
-    coincidence_score double precision,
-    collated_score double precision,
-    rank bigint,
-    geojson_fc json NOT NULL,
-    geometry public.geography(Geometry,4326) NOT NULL,
-    create_time timestamp without time zone DEFAULT now() NOT NULL,
-    hitl_verification boolean,
-    hitl_confidence double precision,
-    hitl_user bigint,
-    hitl_time timestamp without time zone,
-    hitl_notes text
-);
-
-
---
--- Name: source; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.source (
-    id bigint NOT NULL,
-    type bigint NOT NULL,
-    ext_id text NOT NULL
-);
-
-
---
 -- Name: source_to_tag; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1191,24 +1810,6 @@ CREATE VIEW public.repeat_source AS
     row_number() OVER (ORDER BY occurrence_count DESC, total_area DESC) AS global_rank
    FROM agg
   ORDER BY occurrence_count DESC, total_area DESC;
-
-
---
--- Name: sentinel1_grd; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.sentinel1_grd (
-    id bigint NOT NULL,
-    scene_id character varying(200) NOT NULL,
-    absolute_orbit_number integer,
-    mode character varying(200),
-    polarization character varying(200),
-    scihub_ingestion_time timestamp without time zone,
-    start_time timestamp without time zone NOT NULL,
-    end_time timestamp without time zone NOT NULL,
-    url text NOT NULL,
-    geometry public.geography(Polygon,4326) NOT NULL
-);
 
 
 --
@@ -1283,16 +1884,6 @@ CREATE SEQUENCE public.slick_id_seq
 --
 
 ALTER SEQUENCE public.slick_id_seq OWNED BY public.slick.id;
-
-
---
--- Name: slick_to_aoi; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.slick_to_aoi (
-    slick bigint NOT NULL,
-    aoi bigint NOT NULL
-);
 
 
 --
@@ -1454,20 +2045,6 @@ CREATE TABLE public.source_infra (
 CREATE TABLE public.source_natural (
     source_id bigint NOT NULL,
     geometry public.geography(Point,4326) NOT NULL
-);
-
-
---
--- Name: source_type; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.source_type (
-    id bigint NOT NULL,
-    table_name text,
-    long_name text,
-    short_name text,
-    citation text,
-    ext_id_name text
 );
 
 
@@ -1945,6 +2522,38 @@ ALTER TABLE ONLY public.verifications ALTER COLUMN id SET DEFAULT nextval('publi
 
 
 --
+-- Name: area_identity area_identity_legacy_id_key; Type: CONSTRAINT; Schema: api_private; Owner: -
+--
+
+ALTER TABLE ONLY api_private.area_identity
+    ADD CONSTRAINT area_identity_legacy_id_key UNIQUE (legacy_id);
+
+
+--
+-- Name: area_identity area_identity_pkey; Type: CONSTRAINT; Schema: api_private; Owner: -
+--
+
+ALTER TABLE ONLY api_private.area_identity
+    ADD CONSTRAINT area_identity_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: area_publication area_publication_pkey; Type: CONSTRAINT; Schema: api_private; Owner: -
+--
+
+ALTER TABLE ONLY api_private.area_publication
+    ADD CONSTRAINT area_publication_pkey PRIMARY KEY (area_type);
+
+
+--
+-- Name: detection_version detection_version_pkey; Type: CONSTRAINT; Schema: api_private; Owner: -
+--
+
+ALTER TABLE ONLY api_private.detection_version
+    ADD CONSTRAINT detection_version_pkey PRIMARY KEY (slick_id);
+
+
+--
 -- Name: accounts accounts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2377,6 +2986,20 @@ ALTER TABLE ONLY public.verifications
 
 
 --
+-- Name: idx_api_detection_score; Type: INDEX; Schema: api_private; Owner: -
+--
+
+CREATE INDEX idx_api_detection_score ON api_private.detection_version USING btree (max_source_score DESC NULLS LAST);
+
+
+--
+-- Name: idx_api_detection_updated; Type: INDEX; Schema: api_private; Owner: -
+--
+
+CREATE INDEX idx_api_detection_updated ON api_private.detection_version USING btree (updated_at, slick_id);
+
+
+--
 -- Name: idx_aoi_chunks_geometry; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -2402,6 +3025,80 @@ CREATE INDEX idx_aoi_i18n_locale_published ON public.aoi_i18n USING btree (local
 --
 
 CREATE INDEX idx_aoi_type_i18n_locale_published ON public.aoi_type_i18n USING btree (locale) WHERE (status = 'published'::text);
+
+
+--
+-- Name: idx_api_area_type; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_api_area_type ON public.aoi_type USING btree (short_name) WHERE (short_name = ANY (ARRAY['EEZ'::text, 'IHO'::text, 'MPA'::text]));
+
+
+--
+-- Name: idx_api_match; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_api_match ON public.slick_to_source USING btree (id) INCLUDE (slick, source) WHERE (active AND (hitl_verification IS NOT FALSE) AND ((collated_score > (0)::double precision) OR (hitl_verification IS TRUE)));
+
+
+--
+-- Name: idx_api_review; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_api_review ON public.hitl_slick USING btree (slick, update_time DESC, id DESC);
+
+
+--
+-- Name: idx_api_scene_geom; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_api_scene_geom ON public.sentinel1_grd USING gist ((
+CASE
+    WHEN ((public.st_xmax(((geometry)::public.geometry)::public.box3d) - public.st_xmin(((geometry)::public.geometry)::public.box3d)) > (180)::double precision) THEN public.st_wrapx(public.st_shiftlongitude((geometry)::public.geometry), (180)::double precision, ('-360'::integer)::double precision)
+    ELSE (geometry)::public.geometry
+END));
+
+
+--
+-- Name: idx_api_scene_time; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_api_scene_time ON public.sentinel1_grd USING btree (timezone('UTC'::text, start_time), id);
+
+
+--
+-- Name: idx_api_score; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_api_score ON public.slick_to_source USING btree (slick) INCLUDE (source, collated_score, hitl_verification) WHERE (active AND (hitl_verification IS NOT FALSE));
+
+
+--
+-- Name: idx_api_source; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_api_source ON public.slick_to_source USING btree (source, id) INCLUDE (slick) WHERE (active AND (hitl_verification IS NOT FALSE) AND ((collated_score > (0)::double precision) OR (hitl_verification IS TRUE)));
+
+
+--
+-- Name: idx_api_source_type; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_api_source_type ON public.source_type USING btree (short_name) WHERE (short_name = ANY (ARRAY['VESSEL'::text, 'INFRA'::text, 'DARK'::text, 'NATURAL'::text]));
+
+
+--
+-- Name: idx_api_time; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_api_time ON public.slick USING btree (slick_timestamp, id);
+
+
+--
+-- Name: idx_api_type; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_api_type ON public.source USING btree (type, id);
 
 
 --
@@ -2748,10 +3445,59 @@ CREATE UNIQUE INDEX uq_supported_locale_sort_order ON public.supported_locale US
 
 
 --
+-- Name: hitl_slick api_detection_version; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER api_detection_version AFTER INSERT OR DELETE OR UPDATE OF slick, cls, update_time ON public.hitl_slick DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION api_private.touch_detection();
+
+
+--
+-- Name: orchestrator_run api_detection_version; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER api_detection_version AFTER UPDATE OF git_tag, sentinel1_grd, sea_ice_date, asa_vessel_time ON public.orchestrator_run DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN ((((old.git_tag)::text IS DISTINCT FROM (new.git_tag)::text) OR (old.sentinel1_grd IS DISTINCT FROM new.sentinel1_grd) OR (old.sea_ice_date IS DISTINCT FROM new.sea_ice_date) OR ((old.asa_vessel_time IS NULL) <> (new.asa_vessel_time IS NULL)))) EXECUTE FUNCTION api_private.touch_detection();
+
+
+--
+-- Name: sentinel1_grd api_detection_version; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER api_detection_version AFTER UPDATE OF scene_id ON public.sentinel1_grd DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION api_private.touch_detection();
+
+
+--
+-- Name: slick api_detection_version; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER api_detection_version AFTER INSERT OR UPDATE OF slick_timestamp, geometry, active, orchestrator_run, create_time, cls, area, length, perimeter, polsby_popper, fill_factor, aspect_ratio_factor, geometric_slick_potential ON public.slick DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION api_private.touch_detection();
+
+
+--
+-- Name: slick_to_source api_detection_version; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER api_detection_version AFTER INSERT OR DELETE OR UPDATE OF slick, source, active, collated_score, hitl_verification, rank, hitl_time ON public.slick_to_source DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION api_private.touch_detection();
+
+
+--
+-- Name: source api_detection_version; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER api_detection_version AFTER UPDATE OF type, ext_id ON public.source DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION api_private.touch_detection();
+
+
+--
 -- Name: slick slick_before_trigger; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER slick_before_trigger BEFORE INSERT ON public.slick FOR EACH ROW EXECUTE FUNCTION public.slick_before_trigger_func();
+
+
+--
+-- Name: slick slick_split_at_date_line; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER slick_split_at_date_line BEFORE INSERT OR UPDATE OF geometry ON public.slick FOR EACH ROW WHEN (((public.st_xmax(((new.geometry)::public.geometry)::public.box3d) - public.st_xmin(((new.geometry)::public.geometry)::public.box3d)) > (180)::double precision)) EXECUTE FUNCTION public.split_slick_at_date_line();
 
 
 --
@@ -2773,6 +3519,22 @@ CREATE TRIGGER source_to_tag_sync_exc_state_delete AFTER DELETE ON public.source
 --
 
 CREATE TRIGGER source_to_tag_sync_exc_state_write AFTER INSERT OR UPDATE OF source_ext_id, source_type, tag ON public.source_to_tag FOR EACH ROW EXECUTE FUNCTION public.sync_exc_tag_to_slick_to_source();
+
+
+--
+-- Name: area_identity area_identity_legacy_id_fkey; Type: FK CONSTRAINT; Schema: api_private; Owner: -
+--
+
+ALTER TABLE ONLY api_private.area_identity
+    ADD CONSTRAINT area_identity_legacy_id_fkey FOREIGN KEY (legacy_id) REFERENCES public.aoi(id) ON DELETE SET NULL;
+
+
+--
+-- Name: detection_version detection_version_slick_id_fkey; Type: FK CONSTRAINT; Schema: api_private; Owner: -
+--
+
+ALTER TABLE ONLY api_private.detection_version
+    ADD CONSTRAINT detection_version_slick_id_fkey FOREIGN KEY (slick_id) REFERENCES public.slick(id) ON DELETE CASCADE;
 
 
 --

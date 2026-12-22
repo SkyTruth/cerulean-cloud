@@ -1,13 +1,5 @@
+{% from "property.html" import property_value with context %}
 {% include "header.html" %}
-
-{% set show_prev_link = false %}
-{% set show_next_link = false %}
-{%  if 'items?' in url %}
-  {% set urlq = url + '&' %}
-  {% else %}
-  {% set urlq = url + '?' %}
-{% endif %}
-
 
 <nav aria-label="breadcrumb">
   <ol class="breadcrumb bg-light">
@@ -18,7 +10,7 @@
       {% endif %}
     {% endfor %}
 
-    <li class="ml-auto json-link"><a target="_blank" href="{{ urlq }}f=geojson">GeoJSON</a></li>
+    <li class="ml-auto json-link"><a target="_blank" href="{{ request.url.include_query_params(f='geojson') }}">GeoJSON</a></li>
   </ol>
 </nav>
 
@@ -27,9 +19,11 @@
 <div id="map" class="rounded" style="width:100%; height:400px;">Loading...</div>
 
 <p>
-  <b>Number of matching items:</b> {{ response.numberMatched }}<br/>
   <b>Number of returned items:</b> {{ response.numberReturned }}<br/>
+  {% if response.numberMatched is not none %}
+  <b>Number of matching items:</b> {{ response.numberMatched }}<br/>
   <b>Page:</b> <span id="current_page"></span> of <span id="total_pages"></span><br/>
+  {% endif %}
 </p>
 
 <div class="form-row" style="margin-bottom:10px;" id="controls">
@@ -49,16 +43,17 @@
   </div>
   {% for link in response.links %}
     {% if link.rel == 'next' %}
-      <div class="col-auto"><a class="btn btn-secondary" title="next page" href="{{ link.href }}">next</a></div>
+      <div class="col-auto"><a class="btn btn-secondary" title="next page" href="{{ request.state.next_page or link.href }}">next</a></div>
     {% endif %}
   {% endfor %}
 </div>
 <div class="table-responsive">
 {% if response.features is defined and response.features|length > 0 %}
+{% set hide_id = response.features.0.properties.get('id') == response.features.0.id %}
 <table class="table">
   <thead class="thead-light">
     <th>ID</th>
-{% for key, value in response.features.0.properties.items() %}
+{% for key, value in response.features.0.properties.items() if key != 'id' or not hide_id %}
     <th>{{ key }}</th>
 {% endfor %}
   </thead>
@@ -66,8 +61,8 @@
 {% for feature in response.features %}
     <tr>
       <td><a target="_blank" href="{{ template.api_root }}/collections/{{ response.id }}/items/{{ feature.id }}">{{ feature.id }}</a></td>
-  {% for key, value in feature.properties.items() %}
-      <td>{{ value }}</td>
+  {% for key, value in feature.properties.items() if key != 'id' or not hide_id %}
+      <td>{{ property_value(key, value) }}</td>
   {% endfor %}
     </tr>
 {% endfor %}
@@ -79,9 +74,11 @@
 <script>
   var currentURL = "{{ template.api_root }}/collections/{{ response.id }}/items"
 function changePageSize() {
-  var url = "{{ template.api_root }}/collections/{{ response.id }}/items?";
-  url += "limit=" + $("#limit").val();
-  window.location.href = url;
+  const url = new URL(window.location.href);
+  url.searchParams.set("limit", $("#limit").val());
+  url.searchParams.delete("offset");
+  url.searchParams.delete("cursor");
+  window.location.href = url.href;
 }
 $(function() {
   //
@@ -120,6 +117,7 @@ $(function() {
   //
   // paging
   //
+  {% if response.numberMatched is not none %}
   var offset = 0; // defaults
   var limit = 10;
 
@@ -134,6 +132,7 @@ $(function() {
   $("#current_page").html(current_page);
   var total_pages = Math.ceil({{ response.numberMatched }}/limit);
   $("#total_pages").html(total_pages);
+  {% endif %}
 
   //
   // event handling

@@ -4,7 +4,9 @@ import ast
 import hashlib
 import io
 import json
+import re
 import subprocess
+import sys
 import tarfile
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -35,8 +37,15 @@ async def test_published_skill_and_install_bundle():
     ) as client:
         guide = await client.get("/llms.txt")
         assert guide.status_code == 200
+        assert "API v2" in guide.text
+        assert "legacy-v1" not in guide.text
+        assert "public.slick_plus" not in guide.text
         assert len(guide.content) < len((SKILL_ROOT / "SKILL.md").read_bytes())
         assert 'rel="describedby"' in guide.headers["link"]
+        for link in re.findall(r"\]\(([^)#]+)", guide.text):
+            if not link.startswith("http"):
+                assert link.startswith("/")
+                assert (await client.get(link)).status_code == 200, link
         for path in SKILL_ROOT.rglob("*.md"):
             response = await client.get(
                 f"/skills/cerulean-investigation/{path.relative_to(SKILL_ROOT).as_posix()}"
@@ -82,6 +91,18 @@ async def test_published_skill_and_install_bundle():
         schema = await client.get("/api")
         assert schema.status_code == 200
         assert schema.json()["externalDocs"]["url"].endswith("/guide")
+        items = schema.json()["paths"]["/collections/{collectionId}/items"]["get"]
+        assert {
+            "q",
+            "area_type",
+            "area_id",
+            "source_type",
+            "source_ext_id",
+            "classification",
+            "slick_classification",
+            "count",
+            "cursor",
+        } <= {p["name"] for p in items["parameters"] if p["in"] == "query"}
         assert (await client.get("/robots.txt")).status_code == 200
 
 
@@ -112,15 +133,26 @@ async def test_browser_guide_renders_shared_references_and_landing(monkeypatch):
             "/guide/origin",
             "/guide/methodology",
             "/guide/computer-use",
+            "/guide/legacy-v1",
         ):
             response = await client.get(path)
             assert response.status_code == 200
             assert response.headers["content-type"].startswith("text/html")
+            assert "Still using v1?" in response.text
+            assert "February 15, 2027" in response.text
+            assert "colab.research.google.com" in response.text
+            # V1 has its own page and stays out of the v2 pages and topic list.
+            legacy = path == "/guide/legacy-v1"
+            assert ("public.slick_plus" in response.text) == legacy
+            assert ("public.source_plus" in response.text) == legacy
+            topics = response.text.split('"Guide topics"')[1].split("</nav>")[0]
+            assert "/guide/origin" in topics and "legacy-v1" not in topics
+            assert "https://skytruth.github.io/cerulean-cloud/" in response.text
             links = Links()
             links.feed(response.text)
             pages[path] = links
         assert (await client.get("/guide/missing")).status_code == 404
-        assert "Infrastructure (Pending)" in (await client.get("/guide/origin")).text
+        assert "vessels_not_compared" in (await client.get("/guide/origin")).text
         assert 'class="language-sh"' in (await client.get("/guide")).text
         assert "<table>" in (await client.get("/guide")).text
         # All cross-reference links and fragment targets stay usable in HTML.
@@ -132,7 +164,13 @@ async def test_browser_guide_renders_shared_references_and_landing(monkeypatch):
                     if fragment:
                         assert fragment in pages[target].ids
                 assert not href.startswith(
-                    ("api.md", "origin.md", "methodology.md", "computer-use.md")
+                    (
+                        "api.md",
+                        "origin.md",
+                        "methodology.md",
+                        "computer-use.md",
+                        "legacy-v1.md",
+                    )
                 )
 
         monkeypatch.setattr(
@@ -145,8 +183,19 @@ async def test_browser_guide_renders_shared_references_and_landing(monkeypatch):
         assert landing.status_code == 200
         assert 'aria-labelledby="get-started-title"' in landing.text
         assert "Read the API guide" in landing.text
-        assert "Open the example notebook" in landing.text
+        assert "Try the v2 explorer" in landing.text
+        # TEST and STAGING pages open the explorer on their own server.
+        for host, query in (("test", "?env=test"), ("staging", "?env=staging")):
+            for path in ("/?f=html", "/guide"):
+                url = f"https://cerulean-cloud-{host}-cr-tipg.run.app{path}"
+                link = f'"https://skytruth.github.io/cerulean-cloud/{query}"'
+                assert link in (await client.get(url)).text
+        assert '"https://skytruth.github.io/cerulean-cloud/"' in landing.text
         assert "/guide/origin" in landing.text
+        assert "Still using v1?" in landing.text
+        assert "February 15, 2027" in landing.text
+        assert "/guide/legacy-v1" in landing.text
+        assert "colab.research.google.com" in landing.text
         collections = await client.get("/collections?f=html")
         assert collections.status_code == 200
         assert 'class="api-guide-hint"' in collections.text
@@ -300,3 +349,109 @@ def test_notebook_fetches_every_page_and_rejects_errors(notebook_helpers, monkey
     )
     with pytest.raises(RuntimeError, match="HTTP 500"):
         notebook_helpers["fetch_features"]("public.slick_plus", {}, "failed")
+
+
+def test_v2_origin_example_keeps_review_and_match_evidence_separate(tmp_path):
+    doc = (SKILL_ROOT / "references" / "origin.md").read_text()
+    script = doc.split("python3 - <<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+    version = "2026-12-07T17:20:44.245124+00:00"
+
+    def save(name, rows):
+        (tmp_path / f"origin-{name}.geojson").write_text(
+            json.dumps(
+                {
+                    "numberReturned": len(rows),
+                    "numberMatched": len(rows),
+                    "features": [
+                        {
+                            "properties": {
+                                "updated_at": version,
+                                "vessel_analysis": "complete",
+                                **row,
+                            }
+                        }
+                        for row in rows
+                    ],
+                }
+            )
+        )
+
+    not_recorded = {"classification": None, "vessel_analysis": "not_recorded"}
+    skipped = {"classification": None, "vessel_analysis": "skipped"}
+    save(
+        "slicks",
+        [
+            {"id": 1, "classification": "COIN_VESSEL", "source_count": 1},
+            {"id": 2, "classification": None, "source_count": 2},
+            {"id": 3, "classification": "AMBIGUOUS", "source_count": 1},
+            {"id": 4, "classification": None, "source_count": 0},
+            {"id": 5, "classification": None, "source_count": 1},
+            {"id": 6, "classification": None, "source_count": 2},
+            # Without a vessel comparison, only a vessel match can name the origin.
+            {"id": 7, "source_count": 1, **not_recorded},
+            {"id": 8, "source_count": 1, **skipped},
+            {"id": 9, "source_count": 1, **not_recorded},
+            {"id": 10, "source_count": 0, **not_recorded},
+            {"id": 11, "source_count": 1, **skipped, "classification": "INFRA"},
+        ],
+    )
+    matches = [
+        {"id": 10, "slick_id": 1, "source_type": "INFRA", "source_score": 0.5},
+        {"id": 11, "slick_id": 2, "source_type": "VESSEL", "source_score": 0.7},
+        {"id": 12, "slick_id": 2, "source_type": "DARK", "source_score": 0.2},
+        {"id": 14, "slick_id": 5, "source_type": "DARK", "source_score": 0.6},
+        {"id": 15, "slick_id": 6, "source_type": "DARK", "source_score": 0.4},
+        {"id": 17, "slick_id": 7, "source_type": "INFRA", "source_score": 0.4},
+        {"id": 18, "slick_id": 8, "source_type": "INFRA", "source_score": 0.4},
+        {"id": 19, "slick_id": 9, "source_type": "VESSEL", "source_score": 0.4},
+        {"id": 20, "slick_id": 11, "source_type": "INFRA", "source_score": 0.4},
+        {
+            "id": 16,
+            "slick_id": 6,
+            "source_type": "INFRA",
+            "source_ext_id": "77",
+            "source_score": -1,
+            "source_verified": True,
+        },
+        {
+            "id": 13,
+            "slick_id": 3,
+            "source_type": "INFRA",
+            "source_score": -1,
+            "source_verified": True,
+        },
+    ]
+    save("candidates", matches)
+    command = [sys.executable, "-c", script]
+    subprocess.run(command, cwd=tmp_path, check=True)
+    results = json.loads((tmp_path / "origin-estimates.json").read_text())
+    assert [row["possible_origin"] for row in results] == [
+        "Vessel",
+        "Uncertain",
+        "Infrastructure",
+        "Unknown",
+        "Dark",
+        "Uncertain",
+        "Unknown",
+        "Unknown",
+        "Vessel",
+        "Unknown",
+        "Infrastructure",
+    ]
+    assert [row["slick_id"] for row in results if "not_compared" in row["basis"]] == [
+        7,
+        8,
+        10,
+    ]
+    assert results[2]["public_match_ids"] == [13]
+    assert results[5]["positive_public_types"] == ["DARK"]
+    assert results[5]["verified_matches"] == [
+        {"id": 16, "source_type": "INFRA", "source_ext_id": "77", "source_score": -1}
+    ]
+    for stamp in (None, "2026-12-07T17:20:44.245125+00:00"):
+        save("candidates", [*matches[:-1], {**matches[-1], "updated_at": stamp}])
+        failure = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+        assert failure.returncode and "updated_at" in failure.stderr
+    save("candidates", matches[:-1])
+    failure = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+    assert failure.returncode and "source_count" in failure.stderr

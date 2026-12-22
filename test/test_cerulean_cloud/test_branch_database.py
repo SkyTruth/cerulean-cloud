@@ -11,6 +11,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
+from sqlalchemy.exc import OperationalError
 
 from scripts.schema_fixtures import aoi_fixture
 from cerulean_cloud.db_route import DATABASE_COMMENT, check_test_route
@@ -18,6 +19,7 @@ from scripts.branch_db import cutover, deploy, restore, snapshot
 from stack.branch_database import LIVE, NEXT
 
 BASE = "9c73b5c1d2e4"  # Last revision before mandatory column labels.
+V2 = "a93d4b7e1f60"
 BRANCH = "ceru_test_123_1"
 TILER = "https://test123.execute-api.eu-central-1.amazonaws.com"
 STAGING_TILER = "https://stage123.execute-api.eu-central-1.amazonaws.com"
@@ -65,6 +67,61 @@ def test_blank_upgrade(database, postgresql):
         )
         previous = current
     assert snapshot.revision(postgresql.cursor()) == scripts.get_current_head()
+
+
+@pytest.mark.parametrize(
+    "migrate,start,target",
+    [(command.upgrade, BASE, V2), (command.downgrade, V2, BASE)],
+    ids=["upgrade", "downgrade"],
+)
+def test_v2_lock_timeout_releases_writers_and_retries(
+    database, postgresql, monkeypatch, migrate, start, target
+):
+    config = Config("alembic.ini")
+    command.upgrade(config, start)
+    # Bound the test even if the migration loses its shorter lock timeout.
+    monkeypatch.setenv("PGOPTIONS", "-c statement_timeout=15000")
+    postgresql.autocommit = True
+    with postgresql.transaction():
+        postgresql.execute("UPDATE public.aoi SET type=type WHERE false")
+        with pytest.raises(OperationalError, match="lock timeout"):
+            migrate(config, target)
+        assert snapshot.revision(postgresql.cursor()) == start
+        # The old writer is still open. Neither the DDL nor its locks may remain.
+        with psycopg.connect(**database) as writer:
+            writer.execute("SET LOCAL lock_timeout='500ms'")
+            writer.execute("SELECT 1 FROM public.source_plus LIMIT 1")
+            writer.execute("UPDATE public.slick SET active=active WHERE false")
+            writer.execute("UPDATE public.hitl_slick SET cls=cls WHERE false")
+            if start == V2:
+                writer.execute("SELECT 1 FROM api.curated_slicks LIMIT 1")
+    with psycopg.connect(**database) as reader:
+        if target == V2:  # An open map query must not hold up the upgrade.
+            reader.execute("SELECT 1 FROM public.source_plus LIMIT 1")
+        migrate(config, target)
+    assert snapshot.revision(postgresql.cursor()) == target
+
+
+def test_v2_retry_rejects_invalid_index(database, postgresql):
+    config = Config("alembic.ini")
+    command.upgrade(config, BASE)
+    postgresql.autocommit = True
+    postgresql.execute("""
+        INSERT INTO sentinel1_grd (scene_id, start_time, end_time, url, geometry)
+        SELECT 'scene-' || n, now(), now(), 'private', 'POLYGON((0 0,1 0,1 1,0 0))'
+        FROM generate_series(1, 2) n
+    """)
+    # A failed concurrent build leaves a real invalid index under the expected name.
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        postgresql.execute(
+            "CREATE UNIQUE INDEX CONCURRENTLY idx_api_scene_time ON sentinel1_grd (start_time)"
+        )
+    with pytest.raises(RuntimeError, match=r"Invalid index public\.idx_api_scene_time"):
+        command.upgrade(config, V2)
+    assert snapshot.revision(postgresql.cursor()) == BASE
+    postgresql.execute("DROP INDEX CONCURRENTLY public.idx_api_scene_time")
+    command.upgrade(config, V2)
+    assert snapshot.revision(postgresql.cursor()) == V2
 
 
 @pytest.fixture
@@ -124,9 +181,13 @@ def history(database, postgresql, tmp_path, monkeypatch, request):
     if not postgresql.execute(
         "SELECT FROM pg_roles WHERE rolname='cerulean_snapshot_reader'"
     ).fetchall():
-        postgresql.execute(
-            "CREATE ROLE cerulean_snapshot_reader LOGIN; CREATE ROLE cerulean_test_branch LOGIN"
-        )
+        postgresql.execute("""
+            CREATE ROLE cerulean_snapshot_reader LOGIN;
+            CREATE ROLE cerulean_test_branch LOGIN;
+            CREATE ROLE "cerulean-cloud-test-database" LOGIN;
+        """)
+    if getattr(request, "param", None) == "v2":
+        command.upgrade(Config("alembic.ini"), V2)
     if getattr(request, "param", None) == "prod":
         postgresql.execute("""
             DROP TABLE source_natural;
@@ -214,7 +275,7 @@ def published_sample(postgresql, history, tmp_path, monkeypatch):
     with snapshot.scratch_database() as scratch:
         with psycopg.connect(**scratch) as db:
             assert db.execute("SHOW listen_addresses").fetchone() == ("",)
-        with pytest.raises(ValueError, match="Review public DDL"):
+        with pytest.raises(ValueError, match="Review application DDL"):
             snapshot.build(reader, scratch, schema, "wrong")
         counts = snapshot.build(reader, scratch, schema, approved)
         with psycopg.connect(**scratch) as db:
@@ -300,6 +361,114 @@ def test_isolation(database, postgresql, published_sample):
     admin.execute(f'DROP DATABASE "{NEXT}"')
 
 
+@pytest.mark.parametrize("history", ["v2"], indirect=True)
+def test_snapshot_reviews_api_ddl(postgresql, history):
+    reader, schema, _ = history
+    for namespace in ("api", "api_private"):
+        before = {
+            skip: snapshot.ddl_digest(schema, skip_indexes=skip)
+            for skip in (False, True)
+        }
+        postgresql.execute(f"CREATE VIEW {namespace}.unreviewed AS SELECT 1 AS id")
+        snapshot.dump(reader, schema, "--schema-only")
+        for skip, digest in before.items():
+            assert snapshot.ddl_digest(schema, skip_indexes=skip) != digest
+
+
+@pytest.mark.parametrize("history", ["legacy", "v2"], indirect=True)
+def test_disposable_schema_permissions(
+    database, postgresql, published_sample, monkeypatch
+):
+    archive, counts, _ = published_sample
+    if counts["revision"] == V2:
+        assert postgresql.execute(
+            "SELECT 1 FROM api_private.detection_version"
+        ).fetchone()
+    # Exercise the actual branch revisions instead of the fixture's synthetic migration.
+    monkeypatch.chdir(Path(__file__).resolve().parents[2])
+    deploy.isolate(postgresql, database, "123_1", "x" * 32, archive)
+    # Check permissions on the promoted database, under the stable DBeaver name.
+    cutover.rename(postgresql, NEXT, LIVE)
+    postgresql.execute(f'ALTER DATABASE "{LIVE}" ALLOW_CONNECTIONS true')
+    branch = dict(database, dbname=LIVE, user=deploy.BRANCH_ROLE, password="x" * 32)
+    with psycopg.connect(**branch) as db:
+        assert (
+            snapshot.revision(db.cursor())
+            == ScriptDirectory("alembic").get_current_head()
+        )
+        db.execute("SELECT * FROM api.source_associations LIMIT 1")
+        db.execute("SELECT * FROM api.scene_inventory LIMIT 1")
+        assert db.execute("SELECT count(*) FROM api.area_catalog").fetchone() == (3,)
+        db.execute("SELECT * FROM api_private.area_search_terms LIMIT 1")
+        # Both pre-v2 and already-migrated snapshots need a baseline built
+        # from sanitized rows, without importing PROD's revision history.
+        assert db.execute(
+            "SELECT count(*) FROM api_private.detection_version"
+        ).fetchone() == (counts["slick"],)
+        assert db.execute("""
+            SELECT v.updated_at AT TIME ZONE 'UTC' = s.create_time
+            FROM api_private.detection_version v JOIN slick s ON s.id=v.slick_id
+            WHERE s.id<>1 LIMIT 1
+        """).fetchone() == (True,)
+        db.execute("UPDATE public.slick SET active=true WHERE id=1")
+        db.commit()
+        live = "SELECT updated_at FROM api_private.detection_version WHERE slick_id=1"
+        edited = db.execute(live).fetchone()
+        # A retry must pass fully seeded pages and fill a gap after a live edit.
+        db.execute("""
+            DELETE FROM api_private.detection_version
+            WHERE slick_id = (SELECT max(id) FROM public.slick)
+        """)
+        migration = ScriptDirectory("alembic").get_revision(V2)
+        migration.module.seed_detection_versions(db.cursor(), batch_size=100)
+        assert db.execute(
+            "SELECT count(*) FROM api_private.detection_version"
+        ).fetchone() == (counts["slick"],)
+        assert db.execute(live).fetchone() == edited
+        assert not db.execute(
+            "SELECT has_database_privilege(current_database(), 'CREATE')"
+        ).fetchone()[0]
+    # The fixture provisions as a superuser. Reproduce the actual TEST owner's access.
+    postgresql.execute(f'ALTER DATABASE "{LIVE}" OWNER TO "{deploy.TEST_ADMIN}"')
+    with psycopg.connect(**dict(database, dbname=LIVE, user=deploy.TEST_ADMIN)) as db:
+        db.execute("SELECT * FROM api.source_associations LIMIT 1")
+        db.execute("SELECT * FROM api_private.candidates LIMIT 1")
+        db.execute("SELECT * FROM api_private.detection_version LIMIT 1")
+        db.execute("SELECT * FROM public.slick LIMIT 1")
+        assert db.execute("""
+            SELECT has_sequence_privilege(pg_get_serial_sequence('public.users', 'id'), 'SELECT'),
+                   has_sequence_privilege(pg_get_serial_sequence('public.users', 'id'), 'USAGE, UPDATE'),
+                   has_table_privilege('public.slick', 'INSERT, UPDATE, DELETE, TRUNCATE'),
+                   has_table_privilege('api_private.detection_version', 'INSERT, UPDATE, DELETE, TRUNCATE'),
+                   has_schema_privilege('api', 'CREATE'),
+                   has_function_privilege('api_private.touch_detection()', 'EXECUTE')
+        """).fetchone() == (True, False, False, False, False, False)
+    postgresql.execute(f'DROP DATABASE "{LIVE}"')
+
+    # The candidate may outlive a failed restore or migration if cleanup is delayed.
+    def can_create():
+        return postgresql.execute(
+            "SELECT has_database_privilege(%s, %s, 'CREATE')",
+            (deploy.BRANCH_ROLE, NEXT),
+        ).fetchone()[0]
+
+    def fail(*args, **kwargs):
+        assert can_create()
+        raise RuntimeError("provisioning failed")
+
+    for stage in ("restore", "migration"):
+        with monkeypatch.context() as patch:
+            patch.setattr(cutover, "discard_candidate", Mock())
+            if stage == "restore":
+                patch.setattr(snapshot, "restore", fail)
+            else:
+                patch.setattr(deploy, "subprocess", Mock(run=fail))
+            with pytest.raises(RuntimeError, match="provisioning failed"):
+                deploy.isolate(postgresql, database, "123_1", "x" * 32, archive)
+            assert not can_create()
+        cutover.discard_candidate(postgresql)
+
+
 @pytest.mark.parametrize("history", ["prod"], indirect=True)
 def test_stable_rollouts(database, postgresql, published_sample, monkeypatch):
     archive, _, blob = published_sample
@@ -351,9 +520,33 @@ def test_stable_rollouts(database, postgresql, published_sample, monkeypatch):
     assert contents() == ("124_2", None)
     assert BRANCH not in cutover.inventory(admin)
     finish("124_2")
+    # Simulate a worker dying after the connection gate commits. Only a
+    # deployment-marked drain may be reopened on the next attempt.
+    live = cutover.inventory(admin)[LIVE]
+    admin.execute(f'ALTER DATABASE "{LIVE}" ALLOW_CONNECTIONS false')
+    with pytest.raises(ValueError, match="Inconsistent TEST routing"):
+        cutover.current(admin, login, LIVE)
+    assert not cutover.inventory(admin)[LIVE].online
+    cutover.set_draining(admin, live, draining=True)
+    assert cutover.current(admin, login, LIVE)[0] == live
+    assert cutover.inventory(admin)[LIVE] == live
+
+    rename = cutover.rename
+
+    def reconnect_before_rename(conn, source, target):
+        if source == LIVE:
+            # A warm connection pool tries to replace the terminated session.
+            with pytest.raises(
+                psycopg.OperationalError, match="not currently accepting"
+            ):
+                psycopg.connect(**dict(login, dbname=LIVE))
+        rename(conn, source, target)
+
     with psycopg.connect(**dict(login, dbname=LIVE), autocommit=True) as desktop:
         desktop.execute("CREATE TABLE test_only(id int)")
-        promote("125_1")
+        with monkeypatch.context() as m:
+            m.setattr(cutover, "rename", reconnect_before_rename)
+            promote("125_1")
         with pytest.raises(psycopg.OperationalError):
             desktop.execute("SELECT 1")
     assert contents() == ("125_1", None)
@@ -384,7 +577,7 @@ def test_stable_rollouts(database, postgresql, published_sample, monkeypatch):
     with monkeypatch.context() as m:
 
         def fail_after_rename(conn, name, label):
-            if name == LIVE:
+            if name == LIVE and label.startswith(f"{cutover.MARKER}:pending:"):
                 raise RuntimeError("late failure")
             deploy.mark(conn, name, label)
 
@@ -682,6 +875,7 @@ def test_restore_refuses_before_connecting(console, monkeypatch, fault):
     "history, failure",
     [
         ("fresh", None),
+        ("v2", None),
         ("prod", None),
         ("prod", "rollback"),
         ("fresh", "resume"),
@@ -700,6 +894,7 @@ def test_console_restore(
         UPDATE aoi_i18n SET status='draft' WHERE name='unlinked';
         UPDATE cls_i18n SET updated_by=9876;
         UPDATE slick SET active=true;
+        SET CONSTRAINTS ALL IMMEDIATE;
         ALTER TABLE slick DROP COLUMN unexpected_text;
     """)
     if failure == "rollback":
@@ -746,7 +941,7 @@ def test_console_restore(
         )
         snapshot.restore(source, archive)
 
-        # Use the same public-schema review process as the workflow.
+        # Use the same schema review process as the workflow.
         def approve_schema(db):
             schema = tmp_path / "approved.dump"
             snapshot.dump(db, schema, "--schema-only")
@@ -849,7 +1044,9 @@ def test_console_restore(
                 approve_schema(copy)
                 with psycopg.connect(**copy) as conn:
                     conn.execute("ALTER TABLE slick ADD COLUMN unexpected_text text")
-                with pytest.raises(restore.Blocked, match="Unexpected public schema"):
+                with pytest.raises(
+                    restore.Blocked, match="Unexpected application schema"
+                ):
                     restore.main("refresh")
                 with psycopg.connect(**copy) as conn:
                     conn.execute("ALTER TABLE slick DROP COLUMN unexpected_text")

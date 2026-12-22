@@ -4,7 +4,9 @@ For most users, we recommend using the [Cerulean web application](https://cerule
 
 For users who want to directly access and download potential oil slick detection data, we provide programmatic free access to an [OGC compliant API](https://api.cerulean.skytruth.org/).
 
-Start with the [API guide](https://api.cerulean.skytruth.org/guide) for queries, data definitions and interpretation, or [run the example notebook in Colab](https://colab.research.google.com/github/SkyTruth/cerulean-cloud/blob/main/notebooks/Cerulean%20API%20Guide.ipynb). Automated clients can also use the [Cerulean investigation skill](https://api.cerulean.skytruth.org/skills/cerulean-investigation/SKILL.md). All are maintained in this repository alongside the API.
+Start with the [API guide](https://api.cerulean.skytruth.org/guide) for queries, data definitions and interpretation. The API serves this guide itself, so it describes the version that is running. Automated clients can also use the [Cerulean investigation skill](https://api.cerulean.skytruth.org/skills/cerulean-investigation/SKILL.md).
+
+API v2 collections have names that start with `api.`, such as `api.curated_slicks`. The [collection list](https://api.cerulean.skytruth.org/collections) shows whether they are available. API v1, the `public.*` collections, is deprecated on **February 15, 2027**. Its endpoints stay available after that date, and no removal date is set. For v1, [run the example notebook in Colab](https://colab.research.google.com/github/SkyTruth/cerulean-cloud/blob/main/notebooks/Cerulean%20API%20Guide.ipynb). The [v1 reference](docs/agent-skills/cerulean-investigation/references/legacy-v1.md) maps saved queries to v2.
 
 
 # cerulean-cloud
@@ -35,7 +37,7 @@ For each of these deployments there exists a configuration directory that includ
 
 __Initial deployment__
 
-If you are deploying a completely new stack, make sure to create matching configuration files in `cerulean-cloud-images` and `cerulean-cloud`, with matching stack names. In addition, specifically for the tipg deployment, since the database is empty when a stack is deployed for the first time (alembic migrations occur after the initial migration), if you want to access `tipg` after this initial deployment make sure to poll the `/register` endpoint of the resulting URL in order to correctly load the tables (i.e. `curl https://some-tipg-url.app/register`). For any deployments after the first one, this is not required.
+If you are deploying a completely new stack, make sure to create matching configuration files in `cerulean-cloud-images` and `cerulean-cloud`, with matching stack names. In addition, specifically for the tipg deployment, since the database is empty when a stack is deployed for the first time (the deployment workflow migrates an existing database only, so run `pulumi up` and then `alembic upgrade head` yourself the first time), if you want to access `tipg` after this initial deployment make sure to poll the `/register` endpoint of the resulting URL in order to correctly load the tables (i.e. `curl https://some-tipg-url.app/register`). For any deployments after the first one, this is not required.
 
 __Decreasing cold starts for Cloud Run__
 
@@ -229,6 +231,18 @@ committed changes. Export anything you need before deploying. Set DBeaver's
 **Database** to `cerulean-cloud-test-database` once. Keep the TEST instance, proxy
 and login. Reconnect after the deployment finishes.
 
+For DBeaver or psql, the TEST administrator login `cerulean-cloud-test-database` can
+read application data in `public`, `api`, and `api_private`. Before restoring the sample,
+provisioning grants the admin `USAGE` on `public` and sets default privileges for objects
+created by `cerulean_test_branch` in that database. The admin gets `USAGE` on new schemas
+and `SELECT` on tables, views, and sequences. These grants apply to newly provisioned
+TEST databases only.
+
+During Alembic upgrades, the TEST administrator grants `cerulean_test_branch` permission
+to create schemas in the new database and revokes it before validation, even on failure.
+TiPG uses the same login for v1 and v2. Its allowlist publishes the v2 views in
+`api` and excludes the helpers in `api_private`. V2 requests run read-only.
+
 **Test and Deploy.** Sync older branches with main before dispatching. Older
 workflows can switch TEST back to a numbered database. The job restores the
 approved sanitized PROD sample (up to 1,000 runs) into
@@ -236,7 +250,8 @@ approved sanitized PROD sample (up to 1,000 runs) into
 data and views while the current database stays live.
 Editing or removing a deployed migration fails.
 
-After validation, the job pauses the hosted TEST UI, disconnects the TEST
+After validation, the job pauses the hosted TEST UI and blocks new connections
+so idle pools cannot reconnect. It disconnects the TEST
 application and owner sessions, then swaps database names in one transaction.
 An unexpected owner, marker or remaining connection blocks the swap.
 
@@ -248,6 +263,9 @@ retired by interrupted deployments.
 
 **Verify or recover TEST.**
 
+- If the swap fails, the job reopens the original database. If the job stops
+  before the renames commit, the next deployment recognizes the `draining:`
+  marker and restores database access before preparing a new copy.
 - Check `pulumi stack output active_database --stack test` against the hosted
   UI's `/api/health`. Compare `pulumi stack output test_db_route --stack test`
   with the third field of the database comment in DBeaver.
@@ -319,17 +337,24 @@ on PATH and local Google credentials. Keep PROD credentials out of GitHub. Use a
 to accounts and sessions. Disable the login after use, including on failure.
 
 1. Start the Cloud SQL Auth Proxy for the verified PROD instance on `127.0.0.1:5433`.
-   On first use and after schema changes, privately review the schema for embedded secrets,
-   executable SQL and defaults, and review [which fields leave PROD](scripts/branch_db/sample.py).
+   On first use and after schema changes, privately review the application schemas for
+   embedded secrets, executable SQL and defaults, and review [which fields leave PROD](scripts/branch_db/sample.py).
+   After v2 lands on PROD, reapply the reader grants and approve a fresh digest.
+   Include `api` and `api_private` so public triggers can resolve their function.
+   The archive excludes production detection update times. TEST rebuilds
+   them from the sanitized sample, including on restores where the
+   backfill migration has already run.
 
    ```sh
    umask 077
    review="$(mktemp -d)"
    pg_dump -h 127.0.0.1 -p 5433 -U cerulean_snapshot_reader -d cerulean-cloud-prod20240903-database \
-     -Fc -n public --schema-only --no-comments --no-acl --no-security-labels --no-publications --no-subscriptions -f "$review/public.dump"
-   pg_restore -n public --no-owner --no-acl --no-tablespaces --schema-only -f "$review/public.sql" "$review/public.dump"
-   less "$review/public.sql"
-   python -c 'import sys; from scripts.branch_db.snapshot import ddl_digest; print(ddl_digest(sys.argv[1]))' "$review/public.dump"
+     -Fc -n public -n api -n api_private --schema-only --no-comments --no-acl --no-security-labels \
+     --no-publications --no-subscriptions -f "$review/application.dump"
+   pg_restore -n public -n api -n api_private --no-owner --no-acl --no-tablespaces --schema-only \
+     -f "$review/application.sql" "$review/application.dump"
+   less "$review/application.sql"
+   python -c 'import sys; from scripts.branch_db.snapshot import ddl_digest; print(ddl_digest(sys.argv[1]))' "$review/application.dump"
    ```
 
 2. Set `APPROVED_SCHEMA_SHA256` locally to the reviewed digest. Run the publisher and enter
@@ -359,7 +384,7 @@ wait for **Waiting for Console restore** and restore that backup to the printed 
 instance in Console. The job waits up to two hours for a successful restore and matching
 audit records. A restore outside the waiting job starts nothing.
 
-The job repairs copied logins, verifies the public schema and runs
+The job repairs copied logins, verifies the application schemas and runs
 [the sanitizer](scripts/branch_db/sanitize_staging.sql). Cleanup, scene URL replacement
 and a receipt commit together. After checking the receipt, data and URLs, the job renames
 the database and sets the STAGING password together. An imagery outage cannot block it.
@@ -415,6 +440,63 @@ If you want to look at common operations with `alembic` make sure to check out t
 - [Adding records](alembic/versions/c941681a050d_add_initial_records.py)
 - [Adding columns to existing tables](alembic/versions/0a4536575154_add_simplified_eez_geom.py [OUTDATED])
 - And much more!
+
+**STAGING and PROD migrate before their services change.** Merging to `main`
+migrates STAGING. Any tag migrates PROD, including a hotfix tag. The deployed code
+keeps running on the new schema until Pulumi replaces it, so a revision must keep
+everything that code uses. Remove a column or table one release later. A failed
+migration stops the job and leaves the services and the inference GPU as they were.
+
+**API v2 migrations.** `5e1f7c90a2d4` builds the indexes, then creates the `api` and
+`api_private` schemas, the views and the update triggers. `a93d4b7e1f60` splits stored
+slicks at the date line and gives each existing detection its last known update time,
+5,000 rows at a time. An interrupted upgrade resumes with `alembic upgrade head`
+and keeps edits made in the meantime.
+
+The index builds wait for older transactions without blocking anyone. The schema change
+then waits for open writes, but not for reads. Each attempt gives up after three
+seconds so that ingestion keeps moving. The job tries again every 30 seconds, up to
+10 times. If they all fail, find the long transaction in `pg_stat_activity`, let it
+finish and rerun the job.
+
+An interrupted index build leaves an invalid index, and the next attempt names it.
+Check `pg_stat_progress_create_index` for an active build. Once the build has
+stopped, drop only that index concurrently and rerun the job.
+
+A later migration that moves or drops `orchestrator_run.sea_ice_date` must first update
+`api.raw_detections` and the `api_detection_version` trigger on `orchestrator_run`. Test
+it from a populated v2 database. Batch large source imports because each new match
+holds an advisory lock until commit.
+
+**Rehearse the v2 rollback on STAGING before tagging a release.**
+
+1. Before merging to `main` (STAGING) or tagging (PROD), record the serving
+   Cloud Run revision of the public TiPG service in that environment and confirm
+   it serves v1. If v2 fails, pause deploys and route 100%
+   of that service’s traffic back to the recorded revision. Leave the v2 schema
+   in place. Verify the v1 catalog, a `public.slick_plus` query and ingestion.
+   The next deployment routes traffic to its own revision again.
+2. A tag from before v2 cannot be deployed while the v2 schema is in place. Its
+   Alembic does not know the v2 revisions, so the job stops at the migration. Return
+   the schema first. Confirm the target database and back it up, including
+   `api_private.area_identity` and `api_private.area_publication`. From the v2
+   checkout, run `alembic downgrade 9c73b5c1d2e4`, then deploy the older tag. The
+   downgrade drops the v2 schemas and update times. Unlike the upgrade it
+   also waits for reads. After a lock timeout nothing has changed, so
+   wait for the long query to finish and run it again.
+3. Recheck the revision, v1 reads, ingestion and source attribution writes.
+   After a downgrade and re-upgrade, restore both area tables to keep the public
+   area IDs and versions. Take a fresh copy for incremental consumers and verify the
+   v2 catalog before resuming v2 traffic. Once PROD serves v2,
+   [publish the Explorer](docs/agent-skills/README.md) from `main`.
+
+**Publishing public areas.** The v2 upgrade publishes the existing EEZ, IHO and MPA
+rows. Later areas stay unpublished until a maintainer runs
+`SELECT api_private.publish_new_areas();`. It assigns public IDs, matches existing
+slicks and raises the type's `area_version` in one transaction. Follow
+[the steps for adding or replacing an area](docs/area-identifiers.md#for-maintainers).
+Withdraw a type by removing its `api_private.area_publication` row. Rerun
+`scripts/branch_db/reader.sql` before building the next TEST snapshot.
 
 During the deployment process with GitHub Actions, migrations will be automatically run when new revisions are included in the branch/commit.
 

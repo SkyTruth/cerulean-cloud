@@ -39,7 +39,15 @@ view_metadata = MetaData()
 
 class AoiType(Base):
     __tablename__ = "aoi_type"
-    __table_args__ = (PrimaryKeyConstraint("id", name="aoi_type_pkey"),)
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="aoi_type_pkey"),
+        Index(
+            "idx_api_area_type",
+            "short_name",
+            postgresql_where="(short_name = ANY (ARRAY['EEZ'::text, 'IHO'::text, 'MPA'::text]))",
+            unique=True,
+        ),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     table_name: Mapped[str] = mapped_column(Text, nullable=False)
@@ -251,6 +259,14 @@ class Sentinel1Grd(Base):
     __table_args__ = (
         PrimaryKeyConstraint("id", name="sentinel1_grd_pkey"),
         UniqueConstraint("scene_id", name="sentinel1_grd_scene_id_key"),
+        Index(
+            "idx_api_scene_geom",
+            text(
+                "((\nCASE\n    WHEN (st_xmax(geometry::geometry::box3d) - st_xmin(geometry::geometry::box3d)) > 180::double precision THEN st_wrapx(st_shiftlongitude(geometry::geometry), 180::double precision, '-360'::integer::double precision)\n    ELSE geometry::geometry\nEND))"
+            ),
+            postgresql_using="gist",
+        ),
+        Index("idx_api_scene_time", text("(timezone('UTC'::text, start_time))"), "id"),
         Index("idx_sentinel1_grd_geometry", "geometry", postgresql_using="gist"),
         Index("idx_sentinel1_grd_scene_id", "scene_id", unique=True),
     )
@@ -364,7 +380,15 @@ t_source_plus = Table(
 
 class SourceType(Base):
     __tablename__ = "source_type"
-    __table_args__ = (PrimaryKeyConstraint("id", name="source_type_pkey"),)
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="source_type_pkey"),
+        Index(
+            "idx_api_source_type",
+            "short_name",
+            postgresql_where="(short_name = ANY (ARRAY['VESSEL'::text, 'INFRA'::text, 'DARK'::text, 'NATURAL'::text]))",
+            unique=True,
+        ),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     table_name: Mapped[Optional[str]] = mapped_column(Text)
@@ -1121,6 +1145,7 @@ class Source(Base):
         ForeignKeyConstraint(["type"], ["source_type.id"], name="source_type_fkey"),
         PrimaryKeyConstraint("id", name="source_pkey"),
         UniqueConstraint("ext_id", "type", name="uq_source_extid_type"),
+        Index("idx_api_type", "type", "id"),
         Index("idx_source_ext_id", "ext_id"),
         Index("idx_source_ext_id_first_three_chars", text('("left"(ext_id, 3))')),
         Index("idx_source_ext_id_type", "ext_id", "type"),
@@ -1428,6 +1453,7 @@ class Slick(Base):
             name="slick_orchestrator_run_fkey",
         ),
         PrimaryKeyConstraint("id", name="slick_pkey"),
+        Index("idx_api_time", "slick_timestamp", "id"),
         Index("idx_slick_centroid", "centroid", postgresql_using="gist"),
         Index("idx_slick_centroid_3857", "centroid_3857", postgresql_using="gist"),
         Index("idx_slick_cls", "cls"),
@@ -1752,6 +1778,7 @@ class HitlSlick(Base):
         ForeignKeyConstraint(["slick"], ["slick.id"], name="hitl_slick_slick_fkey"),
         ForeignKeyConstraint(["user"], ["users.id"], name="hitl_slick_user_fkey"),
         PrimaryKeyConstraint("id", name="hitl_slick_pkey"),
+        Index("idx_api_review", "slick", text("update_time DESC"), text("id DESC")),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -1810,6 +1837,25 @@ class SlickToSource(Base):
         ),
         PrimaryKeyConstraint("id", name="slick_to_source_pkey"),
         UniqueConstraint("slick", "source", name="uq_slick_to_source_slick_source"),
+        Index(
+            "idx_api_match",
+            "id",
+            postgresql_include=["slick", "source"],
+            postgresql_where="(active AND (hitl_verification IS NOT FALSE) AND ((collated_score > (0)::double precision) OR (hitl_verification IS TRUE)))",
+        ),
+        Index(
+            "idx_api_score",
+            "slick",
+            postgresql_include=["source", "collated_score", "hitl_verification"],
+            postgresql_where="(active AND (hitl_verification IS NOT FALSE))",
+        ),
+        Index(
+            "idx_api_source",
+            "source",
+            "id",
+            postgresql_include=["slick"],
+            postgresql_where="(active AND (hitl_verification IS NOT FALSE) AND ((collated_score > (0)::double precision) OR (hitl_verification IS TRUE)))",
+        ),
         Index("idx_slick_to_source_collated_score", "collated_score"),
         Index("idx_slick_to_source_geometry", "geometry", postgresql_using="gist"),
         Index("idx_slick_to_source_source", "source"),

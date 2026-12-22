@@ -732,6 +732,7 @@ async def handle_asa_request(request):
                         []
                         if slick.aspect_ratio_factor > 0.35
                         # Calculated to get rid of as many false positives as possible without removing any true positives
+                        # API v2 reports these slicks as vessel_analysis = 'skipped'. Change api.raw_detections with this threshold.
                         else ["VESSEL", "DARK"]
                     )
 
