@@ -722,7 +722,9 @@ def test_cleanup_of_previous_workflow(postgresql):
         ("2023-12-31T12:00Z", "2024-02-29T12:00Z"),
     ],
 )
-def test_snapshot_valid_for_two_calendar_months(tmp_path, monkeypatch, created, expires):
+def test_snapshot_valid_for_two_calendar_months(
+    tmp_path, monkeypatch, created, expires
+):
     path = tmp_path / "test.dump"
     path.write_bytes(b"data")
     approved = snapshot.checksum(path)
