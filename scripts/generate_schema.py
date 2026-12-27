@@ -20,7 +20,8 @@ try:
     from geoalchemy2 import Geography, Geometry
     from sqlacodegen.generators import DeclarativeGenerator
     from sqlalchemy import URL, Column, MetaData, create_engine, inspect
-    from sqlalchemy.sql.elements import ClauseElement, TextClause
+    from sqlalchemy.sql.elements import ClauseElement, TextClause, UnaryExpression
+    from sqlalchemy.sql.operators import desc_op
 
     if __package__:
         from .branch_db.snapshot import scratch_database
@@ -105,6 +106,14 @@ class CeruleanGenerator(DeclarativeGenerator):
         for term in index.expressions:
             if isinstance(term, Column):
                 args.append(repr(term.name))
+            elif (
+                isinstance(term, UnaryExpression)
+                and term.modifier is desc_op
+                and isinstance(term.element, Column)
+            ):
+                self.add_literal_import("sqlalchemy", "text")
+                column = self.bind.dialect.identifier_preparer.quote(term.element.name)
+                args.append(f"text({column + ' DESC'!r})")
             elif isinstance(term, TextClause) and term.text.strip():
                 self.add_literal_import("sqlalchemy", "text")
                 sql = f"({term.text})"

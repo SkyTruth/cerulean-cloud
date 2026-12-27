@@ -1,12 +1,23 @@
 # Cerulean map with computer use
 
-For agentic use, add the two [attribution parameters](../SKILL.md#identify-agentic-use-and-the-user) to the entry URL (`https://cerulean.skytruth.org/?utm_medium=agentic&utm_source=<identifier>`), example searches, slick and source links, and share or export links, without changing filters or fragments. After navigation or filter changes, check the current URL and restore them if dropped. The map's background API and tile requests do not carry them: do not claim those requests are tagged, and do not inject the parameters into them.
+Open the map or a returned `slick_url`, `source_url` or `area_url` unchanged. The map uses an empty query string to set default filters and resolve bare slick and vessel links. On searches and exports you construct, add the [agent attribution parameters](../SKILL.md#identify-agentic-use-and-the-user) after setting the filters. Leave the map’s background requests alone.
+
+A returned `area_url` includes the map’s default filters and the year ending on the UTC date of the API request. Check that the named area is selected. For infrastructure, keep the `structure_id` query parameter in `source_url` so the map searches for a structure instead of an MMSI.
 
 Open `https://cerulean.skytruth.org`. Searching needs no account. SkyTruth's guides cover [search and filter](https://skytruth.org/cerulean/guide-search-and-filter), [slick details](https://skytruth.org/cerulean/guide-slick-details) and [source profiles](https://skytruth.org/cerulean/guide-source-profile). Labels below match the English interface on 2026-10-25. Where they differ, use the current labels. For automated interactions, use accessible names, take a fresh screenshot after each action, and never reuse saved coordinates.
 
 ## Default filters
 
-The map opens with these URL parameters. Keep them unless a deliberate, recorded change is part of the question, and save the final URL. They are not the API's [quality screen](api.md#quality-screen): the map adds the 0.7 `min_confidence` threshold, hides detections without a qualifying candidate and counts only candidates ranked 1–3, so counts from the two routes differ.
+The map opens with these URL parameters. Keep them unless a deliberate, recorded change is part of the question, and save the final URL. They are not the API's [quality screen](api.md#quality-screen), so counts from the two routes differ:
+
+- The map drops detections below the 0.7 `min_confidence` threshold. The API has no such threshold.
+- The map hides every detection without a qualifying vessel, infrastructure or dark-vessel candidate. The API also returns detections that a person classified as human-caused, and detections without a scored match whose geometric score is above 0.8.
+- The map counts candidates ranked 1–3 with a score of 0 or more. The API needs a score above 0, at any rank. Both accept a match that a person verified.
+- The map keeps detections that a person classified as natural (class 3). The API excludes them.
+- The map filters on the machine class (`classes`). The API uses only the automatic land and sea ice masks, and only without a human review.
+- A match that a person rejected can still qualify a detection on the map. The API ignores it.
+
+Check `vessel_analysis` through the API before you report that no vessel matched.
 
 | URL parameter | Default | Meaning |
 |---|---|---|
@@ -23,7 +34,7 @@ The map opens with these URL parameters. Keep them unless a deliberate, recorded
 
 The map reads URL bbox values as integers (`bbox=11_36_20_43`). `lat`, `lon` and `zoom` move the camera and do not filter.
 
-[This example search](https://cerulean.skytruth.org/?area=0_Infinity&classes=2_3_4_5_6_7_8&date_range=2025-05-01_2025-05-08&hitl_classes=2_3_4_5_6_7_8_9&hitl_review=0_1&min_confidence=0.7&slick_confidence=0.8&source_limit=3&source_score=0_Infinity&sources=1_2_3&bbox=11_36_20_43) (11–20°E 36–43°N, 1–8 May 2025) shows "5 Slicks | 7 km²"; the API quality screen returns 6 detections for the same box and week. That summary is a record count and a rounded sum of polygon areas, not spills or contaminated area.
+[This example search](https://cerulean.skytruth.org/?area=0_Infinity&classes=2_3_4_5_6_7_8&date_range=2025-05-01_2025-05-08&hitl_classes=2_3_4_5_6_7_8_9&hitl_review=0_1&min_confidence=0.7&slick_confidence=0.8&source_limit=3&source_score=0_Infinity&sources=1_2_3&bbox=11_36_20_43) (11–20°E 36–43°N, 1–8 May 2025) illustrates a dated map query. Check the live count and filters each time. The summary gives a record count and rounded sum of polygon areas. API v2 has its own inclusion rules.
 
 ## Tasks
 
@@ -47,6 +58,9 @@ The map reads URL bbox values as integers (`bbox=11_36_20_43`). `lat`, `lon` and
 
 For many records, use the API.
 
-For [possible origins or counts by source type](origin.md), the map's source-type filter shows matching candidates; it does not establish that their type is the only positive-scoring type. Retrieve all qualifying types through the API to separate sole-type and mixed-type support. If that retrieval is unavailable, describe the map result as matching candidates and state that the split was not established.
+The map’s source-type filter can hide competing candidates. Retrieve all public matches for each slick through v2 before [comparing possible origins or counting support](origin.md).
+
+- For possible origins, use a specific human origin first. Otherwise check `vessel_analysis`, then compare all types with a positive score **or** a verified match. A positive DARK match plus a verified infrastructure match with a negative score gives `Uncertain`.
+- For counts of positive support, compare only positive-scoring types. Label the count accordingly. If you cannot retrieve the other types, report the matching candidates and leave the split unknown.
 
 Do not create accounts, sign in, request verification or submit anything unless the user asks, and do not look for staff-only controls. If the interface differs from this guide, record the difference and continue through the API where possible.

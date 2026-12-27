@@ -16,8 +16,9 @@
   <p>The API guide brings together working queries, field definitions, and interpretation guidance for analysts, developers, and automated clients.</p>
   <div class="api-actions">
     <a class="btn api-primary btn-lg" href="{{ template.api_root }}/guide">Read the API guide</a>
-    <a class="btn api-secondary btn-lg" href="https://colab.research.google.com/github/SkyTruth/cerulean-cloud/blob/main/notebooks/Cerulean%20API%20Guide.ipynb">Open the example notebook</a>
+    <a class="btn api-secondary btn-lg" href="https://skytruth.github.io/cerulean-cloud/{% if '-test-' in template.api_root %}?env=test{% elif '-staging-' in template.api_root %}?env=staging{% endif %}">Try the v2 explorer</a>
   </div>
+  <p class="mt-3 mb-0"><strong>Still using v1?</strong> The <code>public.*</code> collections are deprecated on February 15, 2027. Their endpoints stay available after that date, and no removal date is set. See the <a href="{{ template.api_root }}/guide/legacy-v1">v1 guide</a> or the <a href="https://colab.research.google.com/github/SkyTruth/cerulean-cloud/blob/main/notebooks/Cerulean%20API%20Guide.ipynb">v1 notebook</a>.</p>
 </section>
 
 <div class="row api-topic-cards">

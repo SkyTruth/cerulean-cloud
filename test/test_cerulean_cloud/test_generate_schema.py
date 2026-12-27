@@ -229,7 +229,7 @@ def test_indexes_match_postgresql(conn, db, monkeypatch):
 def test_mixed_index_round_trip(conn):
     conn.exec_driver_sql("""
         CREATE TABLE mixed (a integer, b text, c integer, d text);
-        CREATE UNIQUE INDEX mixed_idx ON mixed (a, lower(b || 'x''y') text_pattern_ops, c)
+        CREATE UNIQUE INDEX mixed_idx ON mixed (a, lower(b || 'x''y') text_pattern_ops, c DESC)
             INCLUDE (d) WITH (fillfactor=80) WHERE a > 1;
     """)
     expected = conn.exec_driver_sql(

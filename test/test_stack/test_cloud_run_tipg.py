@@ -77,16 +77,45 @@ def _assert_tipg_revision_uses_image_digest(patch, digest):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
 
-        def check_template(template):
-            container = template["spec"]["containers"][0]
-            assert container["image"] == pinned_image
-            settings = {env["name"]: env["value"] for env in container["envs"]}
-            assert settings["TEST_DB_ROUTE"] == "123_1"
-
-        def check_staff(template):
-            check_template(template)
+        def settings_for(template):
+            assert template["spec"]["containers"][0]["image"] == pinned_image
             envs = template["spec"]["containers"][0]["envs"]
             settings = {env["name"]: env["value"] for env in envs}
+            assert settings["TEST_DB_ROUTE"] == "123_1"
+            return settings
+
+        def check_template(template):
+            settings = settings_for(template)
+            assert json.loads(settings["TIPG_DB_SCHEMAS"]) == ["public", "api"]
+            contract = (
+                root
+                / "docs/agent-skills/cerulean-investigation-maintenance/expected_contract.json"
+            )
+            collections = json.loads(settings["TIPG_DB_TABLES"]) + json.loads(
+                settings["TIPG_DB_FUNCTIONS"]
+            )
+            assert (
+                sorted(collections) == json.loads(contract.read_text())["collections"]
+            )
+            config = json.loads(settings["TIPG_TABLE_CONFIG"])
+            for name in (
+                "api_curated_slicks",
+                "api_raw_detections",
+                "api_source_associations",
+            ):
+                assert config[name] == {
+                    "pk": "id",
+                    "geomcol": "geometry",
+                    "datetimecol": "slick_timestamp",
+                }
+            assert config["api_scene_inventory"] == {
+                "pk": "id",
+                "geomcol": "geometry",
+                "datetimecol": "start_time",
+            }
+
+        def check_staff(template):
+            settings = settings_for(template)
             tables = [f"public.{table}" for table in STAFF_TABLES]
             assert settings["TIPG_DB_TABLES"] == json.dumps(tables)
             assert settings["TIPG_DB_FUNCTIONS"] == "[]"

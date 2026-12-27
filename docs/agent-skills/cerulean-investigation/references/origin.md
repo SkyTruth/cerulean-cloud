@@ -1,70 +1,42 @@
-# Possible origins and counts by source type
+# Possible origins and public matches in API v2
 
-Use this guide both to supply an origin field for a detection and to interpret requests such as "How many dark vessel slicks were in this area last year?" These are derived estimates, not extra API fields or confirmed sources. Keep the [evidence rules](../SKILL.md#evidence-rules) and the retrieval quality screen.
+A **possible origin** is a derived interpretation. A candidate record does not establish a discharge or responsibility. Keep the [evidence rules](../SKILL.md#evidence-rules) with the analysis.
 
-## Estimate a detection's possible origin
+## Start with human review
 
-### 1. Apply the latest human classification first
+Use `classification` from `api.curated_slicks`, with `classification_name` and `reviewed_at` for context. The latest human review takes precedence over a candidate estimate.
 
-Use `slick_plus.hitl_cls` and `hitl_cls_name`, never the machine class `cls`.
-
-| Latest human class | Possible origin |
+| Human code | Possible origin |
 |---|---|
-| Vessel, including old, recent and coincident (`hitl_cls` 5–8) | `Vessel` |
-| Infrastructure (4) | `Infrastructure` |
-| Natural (3) | `Natural` |
-| Not Oil or a not-oil subclass (1, 10–12 in the current vocabulary) | Exclude from oil-detection displays and counts |
-| No review, Anthropogenic (2), or Ambiguous (9) | Proceed to candidate-based estimation |
+| `VESSEL`, `OLD_VESSEL`, `REC_VESSEL` or `COIN_VESSEL` | Vessel |
+| `INFRA` | Infrastructure |
+| `ANTHRO`, `AMBIGUOUS` or null | Check `vessel_analysis`, assess public candidates and keep the original review status |
 
-Retain the review class and its meaning when estimating from candidates: a source estimate does not turn an ambiguous human oil classification into human-classified apparent oil. A human Vessel classification alone cannot establish whether the source is `DARK` or AIS-associated `VESSEL`.
+Human `NATURAL` reviews are available in raw detections and excluded from curated slicks. A candidate with `source_type=NATURAL` is a separate hypothesis about a source. A candidate estimate cannot turn ambiguous imagery into human-classified apparent oil. A Vessel review cannot distinguish AIS support from DARK support. Review of a detection and verification of an individual association answer different questions.
 
-### 2. Build the set of qualifying source types
+## Check the vessel comparison
 
-Retrieve **all available** `source_plus` rows for the slick whose own `source_collated_score > 0`, then build the distinct set `S` of their `source_type` values. Use all ranks and types; do not restrict this set to the map's top three, the highest-scoring candidate, a particular source ID or the requested type. Strictly positive excludes zero, negative and null scores.
+Infrastructure matching runs right after detection. Vessels and dark vessels are compared days later, and never for very compact slicks. [`vessel_analysis`](api.md#vessel-comparison) on the slick records this. Use it before naming an origin from candidates.
 
-Neither `max_source_collated_score` nor the `source_type_*_ids` arrays tell you which types have positive scores. Neither `machine_confidence` nor either collection's `slick_confidence` determines origin.
-
-Check completeness before assigning a set. A failed, capped or incomplete candidate request cannot establish a sole type or an empty set. Deduplicate candidate rows by `(slick_id, source_id)` and retain raw types. `source_plus` exposes active associations, but does not expose source verification/rejection fields and can include reviewer-rejected associations. Disclose that limit for API-only estimates; inspect consequential associations on the map.
-
-### 3. Assign the automated label
-
-Use **Possible origin** as the field heading. Keep human review and source-analysis status alongside the label.
-
-| Candidate evidence, after the human override above | Label |
+| `vessel_analysis` | What candidates can support |
 |---|---|
-| Only `INFRA` has positive-scoring candidates, and AIS/dark analysis is known to be pending | `Infrastructure (Pending)` |
-| Otherwise, one distinct type: `VESSEL`, `INFRA`, `DARK` or `NATURAL` | `Vessel`, `Infrastructure`, `Dark` or `Natural`, respectively |
-| More than one distinct type | `Uncertain` |
-| No positive-scoring candidates, and source analysis is known to be pending | `Pending` |
-| No positive-scoring candidates after analysis has run, or processing status is unavailable | `Unknown` |
+| `complete` | Any label in step 3 below. An empty list means that no candidate matched. |
+| `skipped` or `not_recorded` | `Vessel` when a vessel is the only type, or `Uncertain` for several types. Everything else is `Unknown`, with the reason that vessels were not compared. |
 
-An infrastructure-only positive match before AIS/dark analysis gives `Infrastructure (Pending)`. Once that analysis has run, use `Infrastructure` if infrastructure remains the only positive-scoring type. With no positive match and analysis known to be pending, use `Pending`. Any candidate-based label can change as later analysis adds or changes candidates. A lower-scoring positive candidate of a different type is enough to change a sole-type estimate to `Uncertain`.
+Without a finished comparison, never label a slick `Infrastructure`, `Dark` or `Natural` from its candidates, and never report that no vessel was nearby. Still list the infrastructure match as a lead. Recheck `not_recorded` slicks later. A `skipped` slick stays skipped.
 
-`Unreviewed` describes human review, not source-analysis progress. The public collections do not expose a reliable per-analyzer completion flag. Do not infer completion or pending status from age, missing candidates, or a 72-hour deadline. If status is unavailable, say so alongside the estimate; a known pending stage makes an existing type estimate provisional.
+## Compare every public type
 
-Keep `DARK` and `VESSEL` distinct for dark-vessel questions. If the user explicitly wants a combined physical `Vessel` category, merge them **before** counting distinct types, preserve the raw set and disclose the grouping. Never infer DARK from a missing MMSI, an ID prefix alone or a human Vessel classification; use `source_type = DARK`.
+1. Retrieve the whole screened population for the area and acquisition interval. Retrieve its `api.source_associations` by `slick_id` in batches, without restricting type or rank. Reconcile each collection’s unique `id` values to its own `numberMatched`. For each slick, check the pair count against `source_count` and compare each pair’s full `updated_at` to the slick’s. If a timestamp is missing or differs, refresh both inputs. A rescore can change the evidence without changing the count.
+2. List every verified pair and its score, including zero, negative and missing scores. Separately list distinct types with `source_score > 0` across all ranks. Several MMSIs still represent one type.
+3. When there is no specific human origin, combine the types in both lists. Label one type with its name, several `Uncertain`, and none `Unknown`, within the limits set by `vessel_analysis` above. For example, a positive DARK match and a verified infrastructure match with a negative score give `Uncertain`.
+4. Report unique detections, split human and candidate bases, and keep one visible type separate from several visible types. For example, report “eight detections with positive public vessel matches, three of which also had infrastructure matches.” Do not sum overlapping type groups.
 
-## Answer questions in the other direction
+**DARK matches are anonymous.** Use `source_type=DARK` on associations to find radar detections without a confident AIS match. For counts of positive support, compare all positive-scoring types per slick and count unique slicks. A slick can have DARK as its only positive type and still have an uncertain origin. DARK IDs encode estimated length. A repeated ID cannot link a vessel across detections or establish concealment.
 
-For a requested source type `T`, retrieve the area/period population from `slick_plus`, then retrieve all positive-scoring candidate types for those slick IDs using the [API recipe](api.md#recipes). Use the slick's acquisition timestamp for the period. Filtering the candidate request to `source_type = T` would hide competitors and falsely make every result look like sole-type support.
+## Runnable example
 
-Apply human precedence, and distinguish these groups:
-
-- **Human-classified origin:** a specific latest human class determines the origin. Report its basis separately from automated estimates. For DARK, there is no corresponding human slick class; a reviewed Vessel can have DARK candidate support, but Vessel review alone is insufficient. Describe that support as a subgroup of reviewed vessels when present.
-- **Sole-type support:** no specific human origin overrides the estimate, and `S = {T}`. Several positive candidates of type `T` still give one type. Describe this as an automated possible origin supported by a single type.
-- **Mixed-type support:** no specific human origin overrides the estimate, `T` is in `S`, and `S` contains another type. The possible origin is `Uncertain`; report these detections separately from sole-type estimates.
-
-If candidate types conflict with a specific human origin, preserve the human origin. Describe the conflicting candidates separately if relevant; do not count them as an automated origin of the requested type. Exclude not-oil reviews throughout. Human origin, sole-type and mixed-type groups must not double-count the same detection in a combined total.
-
-For "dark vessel slicks", report the number of unique detections with DARK-only candidate support and the additional number with DARK among mixed types. Give any reviewed-vessel subgroup separately, splitting its DARK support into sole-type and mixed-type support too; its displayed human origin remains `Vessel`. Include remaining `Unknown`/`Pending` detections when relevant to the requested population, and disclose when processing status could not be established. A detection with two DARK candidates counts once, and a mixed detection counts once in the DARK mixed group even if it has several DARK candidates. Mixed-type groups for different requested types can overlap; do not sum them as unique detections.
-
-Safe answer pattern (illustrative counts): "12 potential slick detections had DARK as their only positive-scoring candidate type; 7 additional detections had DARK plus another positive-scoring type, so their origins remain uncertain." Explain that sole-type support is more consistent among the available candidates, not a measured probability or confirmation. Do not label either group "confirmed dark-vessel spills" or imply that missing AIS demonstrates concealment.
-
-### Runnable example
-
-Run the two `curl` requests in the [API recipe](api.md#recipes), with `API`, `CERULEAN_UTM_MEDIUM` and `CERULEAN_UTM_SOURCE` set as in the [API quick start](api.md#quick-start), and check both HTTP statuses. Then run the code below in the same directory. It uses only Python's standard library and saved responses; it makes no network requests. It writes derived labels and auditable DARK support groups to `origin-estimates.json`, leaving both raw files unchanged.
-
-This small-batch example requires a complete response in each input file and stops if a response is partial. For a larger area/period population, retrieve and reconcile every page and ID batch as described in the API guide before applying the same grouping logic. An API-only example cannot determine processing status, so it records status as unavailable. An integration can populate `analysis_status_by_slick` from an explicit processing signal: `pending` while AIS/dark analysis is pending, or `run` once it has run. A known pending status produces `Infrastructure (Pending)` for infrastructure-only support, or `Pending` for no positive support.
+Save the two batch responses from the [API recipes](api.md#recipes) with `count=exact`. This local example expects one complete page per input and all visible associations. For larger analyses reconcile all pages and batches before grouping. It stops on mismatches so a partial response cannot become a false unknown.
 
 ```sh
 python3 - <<'PY'
@@ -72,93 +44,59 @@ import json
 from collections import defaultdict
 from pathlib import Path
 
-def complete_rows(filename, key):
+def complete(filename):
     data = json.loads(Path(filename).read_text())
-    rows = [feature["properties"] for feature in data["features"]]
-    if len(rows) != data["numberMatched"] or len({key(row) for row in rows}) != len(rows):
-        raise SystemExit(f"Incomplete or duplicate response: {filename}")
+    rows = [f["properties"] for f in data["features"]]
+    ids = {row["id"] for row in rows}
+    if not len(ids) == len(rows) == data["numberReturned"] == data["numberMatched"]:
+        raise SystemExit(f"Incomplete or duplicate response in {filename}")
     return rows
 
-slicks = complete_rows("origin-slicks.geojson", lambda row: row["id"])
-sources = complete_rows("origin-candidates.geojson", lambda row: (row["slick_id"], row["source_id"]))
-slick_ids = {row["id"] for row in slicks}
-if any(row["slick_id"] not in slick_ids for row in sources):
-    raise SystemExit("Candidate response includes slicks outside the retrieved population")
+slicks = complete("origin-slicks.geojson")
+matches = complete("origin-candidates.geojson")
+population = {s["id"] for s in slicks}
+by_slick = defaultdict(list)
+for pair in matches:
+    if pair["slick_id"] not in population:
+        raise SystemExit("Candidate outside the retrieved population")
+    by_slick[pair["slick_id"]].append(pair)
 
-types = defaultdict(set)
-for row in sources:
-    score = row["source_collated_score"]
-    if score is not None and score > 0:
-        types[row["slick_id"]].add(row["source_type"])
-
-human_origins = {3: "Natural", 4: "Infrastructure", **dict.fromkeys((5, 6, 7, 8), "Vessel")}
-type_labels = {"VESSEL": "Vessel", "INFRA": "Infrastructure", "DARK": "Dark", "NATURAL": "Natural"}
-groups = {name: [] for name in (
-    "dark_only", "dark_mixed", "reviewed_vessel_dark_only",
-    "reviewed_vessel_dark_mixed", "conflicting_human_origin",
-)}
-origins = []
-analysis_status_by_slick = {}  # Populate only from an explicit processing signal.
+labels = {"VESSEL": "Vessel", "INFRA": "Infrastructure"}
+human = {**labels, **dict.fromkeys(["OLD_VESSEL", "REC_VESSEL", "COIN_VESSEL"], "Vessel")}
+labels.update(DARK="Dark", NATURAL="Natural")
+estimates = []
 for slick in slicks:
-    review = slick["hitl_cls"]
-    if review in (1, 10, 11, 12):  # Current not-oil classes; excluded throughout.
-        continue
-    source_types = types[slick["id"]]
-    status = analysis_status_by_slick.get(slick["id"], "unavailable")
-    human = human_origins.get(review)
-    if human:
-        origin, basis = human, "human_review"
-    elif source_types == {"INFRA"} and status == "pending":
-        origin, basis = "Infrastructure (Pending)", "source_candidates"
-    elif len(source_types) == 1:
-        origin, basis = type_labels[next(iter(source_types))], "source_candidates"
+    pairs = by_slick[slick["id"]]
+    if len(pairs) != slick["source_count"]:
+        raise SystemExit("Public matches differ from source_count. Refresh both inputs.")
+    if any(not p.get("updated_at") or p["updated_at"] != slick.get("updated_at") for p in pairs):
+        raise SystemExit("Missing or inconsistent updated_at. Refresh both inputs.")
+    types = sorted({p["source_type"] for p in pairs
+                    if p["source_score"] is not None and p["source_score"] > 0})
+    verified = [{k: p.get(k) for k in ("id", "source_type", "source_ext_id", "source_score")}
+                for p in pairs if p.get("source_verified") is True]
+    leads = sorted(set(types) | {p["source_type"] for p in verified})
+    review = slick["classification"]
+    compared = slick["vessel_analysis"] == "complete"
+    if review in human:
+        origin, basis = human[review], "human_review"
+    elif len(leads) > 1:
+        origin, basis = "Uncertain", "multiple_public_types"
+    elif not compared and leads != ["VESSEL"]:
+        origin, basis = "Unknown", "vessels_not_compared"
+    elif leads:
+        origin, basis = labels[leads[0]], "one_public_type"
     else:
-        origin = "Uncertain" if source_types else ("Pending" if status == "pending" else "Unknown")
-        basis = "source_candidates" if source_types else "no_support"
-    origins.append({
-        "slick_id": slick["id"], "possible_origin": origin, "basis": basis,
-        "hitl_cls": review, "hitl_cls_name": slick["hitl_cls_name"],
-        "positive_source_types": sorted(source_types), "source_analysis_status": status,
+        origin, basis = "Unknown", "no_public_match"
+    estimates.append({
+        "slick_id": slick["id"], "classification": review,
+        "vessel_analysis": slick["vessel_analysis"],
+        "possible_origin": origin, "basis": basis, "positive_public_types": types,
+        "verified_matches": verified, "public_match_ids": [p["id"] for p in pairs],
     })
-    if "DARK" in source_types:
-        group = "dark_only" if source_types == {"DARK"} else "dark_mixed"
-        if human == "Vessel":
-            group = "reviewed_vessel_" + group
-        elif human:
-            group = "conflicting_human_origin"
-        groups[group].append(slick["id"])
-
-counts = {name: len(ids) for name, ids in groups.items()}
-result = {"origins": origins, "dark_support_counts": counts, "dark_support_slick_ids": groups}
-Path("origin-estimates.json").write_text(json.dumps(result, indent=2) + "\n")
-print(json.dumps(counts, indent=2))
+Path("origin-estimates.json").write_text(json.dumps(estimates, indent=2) + "\n")
+print(f"{len(estimates)} detections, {len(matches)} public matches")
 PY
 ```
 
-`dark_only` and `dark_mixed` contain detections without a specific human origin override. Reviewed-vessel support and conflicting human origins stay in separate groups, so they cannot silently inflate an automated DARK-origin count. The illustrative IDs in the API recipe need not have DARK support; zero DARK counts are valid only after complete retrieval. Change the area/period population to answer the user's actual question.
-
-### Worked cases
-
-The examples below are hypothetical; all candidate-based rows have no specific human origin override, and candidate retrieval is complete.
-
-| Human review / processing context | Candidate types and collated scores | Possible origin | DARK question |
-|---|---|---|---|
-| No specific origin | DARK 0.6; DARK 0.2 | `Dark` | One detection with sole-type support |
-| No specific origin | DARK 0.6; VESSEL 0.1 | `Uncertain` | One detection with mixed-type support |
-| No specific origin | DARK 0.6; INFRA 0 | `Dark` | One detection with sole-type support; zero does not qualify |
-| No specific origin | DARK −0.2; INFRA 0.4 | `Infrastructure` | Excluded from DARK support groups |
-| Human Infrastructure | DARK 0.8 | `Infrastructure` | Human override; conflicting candidate kept separate |
-| Human Vessel | DARK 0.6; DARK 0.2 | `Vessel` | Reviewed-vessel subgroup with sole-type DARK support |
-| Human Vessel | DARK 0.6; VESSEL 0.1 | `Vessel` | Reviewed-vessel subgroup with mixed-type DARK support |
-| Human Vessel | No positive candidates | `Vessel` | No DARK evidence |
-| Human Not Oil | DARK 0.8 | Excluded | Excluded |
-| AIS/dark analysis known pending | INFRA 0.4 | `Infrastructure (Pending)` | Provisional infrastructure estimate |
-| Source analysis known pending | No positive candidates | `Pending` | Excluded from DARK support groups |
-| Source analysis has run | No positive candidates | `Unknown` | Excluded from DARK support groups |
-| Processing status unavailable | No positive candidates | `Unknown` | Processing status unavailable |
-
-## Refresh and reproduce
-
-Store the label, its human or automated basis, latest human class, positive source-type set, candidate IDs/scores, processing status if known, and retrieval time with derived results. Retain the scope, filters, raw responses and completeness counts required by the main skill.
-
-Recompute when human review or candidate associations change. When refreshing a slick, reconcile the current full candidate set so removed or deactivated associations do not remain in the estimate. `source_plus.create_time` is association creation time, not a reliable last-modified watermark: existing scores, ranks and active status can change without advancing it, and human reviews can change without a new source row. A source-creation-only ingest cannot guarantee current origin labels; disclose its freshness limits or refresh affected detections through an available change signal or periodic reconciliation.
+Record the time, scope, `vessel_analysis`, positive types, pair IDs, verification state and scores alongside derived results. Recompute when `updated_at` changes. It advances after a review, a rescore or a finished vessel comparison. Follow the [refresh guidance](api.md#refreshes) to avoid retaining associations that have disappeared.

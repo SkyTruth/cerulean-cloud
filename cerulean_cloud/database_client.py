@@ -488,8 +488,12 @@ class DatabaseClient:
 
     async def lock_slick(self, slick_id):
         """Serialize source-association writes for a slick."""
+        # PostgreSQL FOR NO KEY UPDATE still serializes reranking and exclusions.
+        # Allow KEY SHARE for a concurrent review's first detection_version FK.
         await self.session.execute(
-            select(db.Slick.id).where(db.Slick.id == slick_id).with_for_update()
+            select(db.Slick.id)
+            .where(db.Slick.id == slick_id)
+            .with_for_update(key_share=True)
         )
 
     async def deactivate_sources_for_slick_by_source_type(

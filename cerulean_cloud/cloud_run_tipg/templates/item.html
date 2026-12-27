@@ -1,3 +1,4 @@
+{% from "property.html" import property_value with context %}
 {% include "header.html" %}
 
 <nav aria-label="breadcrumb">
@@ -18,10 +19,10 @@
 <div class="row">
   <div class="col-sm">
     <h2>Properties</h2>
-    <ul>
+    <ul class="item-properties">
       <li><strong>ID:</strong> {{ response.id }}</li>
-      {% for key, value in response.properties.items() %}
-      <li><strong>{{ key }}:</strong> {{ value }}</li>
+      {% for key, value in response.properties.items() if key != 'id' or value != response.id %}
+      <li><strong>{{ key }}:</strong> {{ property_value(key, value) }}</li>
       {% endfor %}
     </ul>
   </div>
@@ -41,45 +42,10 @@
       }
     ));
 
-    function displayValue(value) {
-      switch (typeof value) {
-        case 'string':
-          return value;
-        case 'number':
-          return value.toString();
-        case 'object':
-          if (value instanceof Array) {
-            return value.map(displayValue).join(', ');
-          } else {
-            return JSON.stringify(value);
-          }
-        default:
-          return '';
-      }
-    }
-
     function addPopup(feature, layer) {
-      if (feature.properties) {
-        var popupElm = document.createElement('div');
-        popupElm.style.overflowX = 'scroll';
-
-        Object.keys(geojson.properties).map(prop => {
-          var propElm = document.createElement('div');
-
-          var bElm = document.createElement('b');
-          bElm.innerText = prop;
-          propElm.appendChild(bElm);
-          var valueElm = document.createTextNode(` : ${displayValue(feature.properties[prop])}`);
-          propElm.appendChild(valueElm);
-
-          var brElm = document.createElement('br');
-          propElm.appendChild(brElm);
-
-          popupElm.appendChild(propElm);
-        })
-
-        layer.bindPopup(popupElm);
-      }
+      const properties = document.querySelector(".item-properties").cloneNode(true);
+      properties.style.overflowX = "auto";
+      layer.bindPopup(properties);
     }
 
     var features = L.geoJSON(geojson, {
