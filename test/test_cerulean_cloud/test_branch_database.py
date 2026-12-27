@@ -1,7 +1,8 @@
 """Exercise the real PostGIS schema, dump, migration and cleanup on local databases."""
 
+import json
 import shutil
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, call
 
@@ -712,6 +713,33 @@ def test_cleanup_of_previous_workflow(postgresql):
     cutover.cleanup(admin, LIVE)
     assert legacy not in cutover.inventory(admin)
     admin.execute(f'DROP DATABASE "{LIVE}"')
+
+
+@pytest.mark.parametrize(
+    "created,expires",
+    [
+        ("2026-12-13T05:33Z", "2027-02-13T05:33Z"),
+        ("2023-12-31T12:00Z", "2024-02-29T12:00Z"),
+    ],
+)
+def test_snapshot_valid_for_two_calendar_months(tmp_path, monkeypatch, created, expires):
+    path = tmp_path / "test.dump"
+    path.write_bytes(b"data")
+    approved = snapshot.checksum(path)
+    counts = dict(revision=BASE, orchestrator_run=1)
+    blob = Mock(size=4, time_created=datetime.fromisoformat(created))
+    blob.metadata = {"sha256": approved, "counts": json.dumps(counts)}
+    monkeypatch.setattr(snapshot, "archives", lambda bucket: [blob])
+    clock = Mock()
+    monkeypatch.setattr(snapshot, "datetime", clock)
+    clock.now.return_value = datetime.fromisoformat(expires)
+    assert snapshot.download(None, path, approved) == counts
+    tick = timedelta(microseconds=1)
+    for now in (clock.now.return_value + tick, blob.time_created - tick):
+        clock.now.return_value = now
+        with pytest.raises(ValueError, match="Refresh"):
+            snapshot.download(None, path, approved)
+    blob.download_to_filename.assert_called_once()
 
 
 def test_publication_guards(tmp_path, monkeypatch, capsys):

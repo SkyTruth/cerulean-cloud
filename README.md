@@ -371,8 +371,10 @@ to accounts and sessions. Disable the login after use, including on failure.
    downloaded bytes against it before restore. A newer upload alone cannot switch samples.
 4. Run **Test and Deploy**. Verify the active database
    and public TiPG output. Real scene and slick geometry and times remain. Refresh manually
-   after PROD schema changes and at least every 14 days while using TEST. Stale or
-   missing approved samples stop the deploy. Rehearse production-scale locking separately.
+   after PROD schema changes and at least every two calendar months while using TEST.
+   An approved sample expires two months after upload at the same UTC time, using the
+   last day of the month if needed. Missing, expired or future-dated samples stop
+   the deploy. Rehearse production-scale locking separately.
 
 </details>
 

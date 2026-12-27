@@ -8,7 +8,7 @@ import shlex
 import subprocess
 import tempfile
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from google.cloud import storage
 from psycopg import connect, sql
@@ -279,13 +279,18 @@ def publish(bucket, path, counts):
 
 
 def download(bucket, path, approved):
+    # Only the TEST restore needs python-dateutil from requirements.txt.
+    from dateutil.relativedelta import relativedelta
+
     # Metadata locates the file. Only the maintainer's independent digest authorizes it.
     blob = next(
         (b for b in archives(bucket) if (b.metadata or {}).get("sha256") == approved),
         None,
     )
     now = datetime.now(timezone.utc)
-    if not blob or not timedelta(0) <= now - blob.time_created <= timedelta(days=14):
+    if not blob or not (
+        blob.time_created <= now <= blob.time_created + relativedelta(months=2)
+    ):
         raise ValueError("Refresh and approve the TEST snapshot before deploying")
     counts = json.loads(blob.metadata["counts"])
     if (
