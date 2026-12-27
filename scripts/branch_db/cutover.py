@@ -54,19 +54,16 @@ def mark(conn, name, label):
     )
 
 
-def discard_candidate(conn, *, expired_only=False):
+def discard_candidate(conn):
     candidate = inventory(conn).get(NEXT)
     if not candidate:
         return
-    match = re.fullmatch(
-        rf"{MARKER}:preparing:({ROUTE.pattern}):([0-9]+)", candidate.comment
-    )
-    if not match:
+    if not re.fullmatch(
+        rf"{MARKER}:preparing:{ROUTE.pattern}:[0-9]+", candidate.comment
+    ):
         candidate.deployment("ready")
         if candidate.online:
             raise ValueError("Unexpected online TEST candidate")
-    if expired_only and (not match or int(match[2]) > time.time() - 6 * 3600):
-        return
     conn.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(NEXT)))
 
 

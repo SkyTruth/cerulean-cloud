@@ -1,50 +1,23 @@
-name: Database maintenance
+name: Refresh STAGING
 on:
   workflow_dispatch:
     inputs:
-      operation:
-        type: choice
-        description: Expire idle TEST databases or refresh STAGING
-        options: [expire, refresh]
-        required: true
       backup:
-        description: For refresh, exact approved PROD backup resource
+        description: Exact approved PROD backup resource
+        required: true
       resume_operation:
         description: Only for a failed refresh, the exact restore operation to resume
       recovery_confirmed:
         type: boolean
-        description: For refresh, verified isolation, recovery point, capacity, client drain and exclusive restore window
-  schedule:
-    - cron: '31 4 * * *'
+        description: Verified isolation, recovery point, capacity, client drain and exclusive restore window
 
 permissions:
   contents: read
   id-token: write
 
 jobs:
-  expire:
-    if: >-
-      github.ref == 'refs/heads/main' && vars.TEST_SNAPSHOT_BUCKET != '' &&
-      (github.event_name == 'schedule' || inputs.operation == 'expire')
-    environment: test
-    concurrency: test
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      PULUMI_CONFIG_PASSPHRASE: test
-    steps:
-      - uses: actions/checkout@v4
-        with: {persist-credentials: false}
-      - uses: pulumi/actions@v5
-        with: {pulumi-version: 3.121.0}
-      - uses: ./.github/actions/branch_db_tools
-        with: {operation: expire}
-      - run: python -m scripts.branch_db.deploy expire
-
   staging:
-    if: >-
-      github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' &&
-      inputs.operation == 'refresh'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     environment: staging-refresh
     concurrency: staging
     runs-on: ubuntu-latest

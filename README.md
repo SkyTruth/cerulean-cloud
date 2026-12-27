@@ -352,7 +352,7 @@ to accounts and sessions. Disable the login after use, including on failure.
 </details>
 
 **Automatic sanitization after a Console restore** (disabled by default).
-Dispatch **Database maintenance → refresh** on reviewed main with the exact PROD backup
+Dispatch **Refresh STAGING** on reviewed main with the exact PROD backup
 (`projects/cerulean-338116/backups/UID`). The reviewer confirms the source, capacity,
 recovery point, isolation, drained clients and exclusive restore window. After approval,
 wait for **Waiting for Console restore** and restore that backup to the printed STAGING
