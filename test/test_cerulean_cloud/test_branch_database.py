@@ -475,10 +475,10 @@ def test_target_guards(monkeypatch):
         "cerulean-338116:europe-west1:cerulean-cloud-prod20240903-database-instance-x",
     )
     with pytest.raises(ValueError, match="Unexpected TEST"):
-        deploy.run("expire", Path("."))
+        deploy.run("finish", Path("."))
 
 
-def test_cleanup_only_expires_abandoned_attempts(postgresql):
+def test_cleanup_discards_interrupted_candidate_and_preserves_protected_db(postgresql):
     admin = postgresql
     admin.autocommit = True
     for name in [BRANCH, NEXT, "ceru_test_2_1"]:
@@ -487,8 +487,10 @@ def test_cleanup_only_expires_abandoned_attempts(postgresql):
     cutover.mark(admin, "ceru_test_2_1", "cerulean-branch-v1:protected:1")
     with pytest.raises(ValueError, match="marker"):
         cutover.discard_candidate(admin)
-    cutover.mark(admin, NEXT, f"{cutover.MARKER}:preparing:1_1:1")
-    cutover.discard_candidate(admin, expired_only=True)
+    # A retry can start immediately after the previous deploy was interrupted.
+    started = int(datetime.now(timezone.utc).timestamp())
+    cutover.mark(admin, NEXT, f"{cutover.MARKER}:preparing:1_1:{started}")
+    cutover.discard_candidate(admin)
     cutover.cleanup(admin, "ceru_test_2_1")
     databases = cutover.inventory(admin)
     assert BRANCH not in databases and NEXT not in databases

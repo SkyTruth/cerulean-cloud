@@ -2,13 +2,13 @@ name: Connect to TEST or STAGING
 description: Install PostgreSQL 18 tools and open a loopback proxy to the selected instance.
 inputs:
   operation:
-    description: Database maintenance or isolated TEST operation
+    description: Isolate TEST or refresh STAGING
     required: true
 runs:
   using: composite
   steps:
     - uses: actions/setup-python@v5
-      if: inputs.operation != 'isolate'
+      if: inputs.operation == 'refresh'
       with: {python-version: '3.11'}
     - shell: bash
       run: |
@@ -22,18 +22,13 @@ runs:
     - if: inputs.operation == 'isolate'
       shell: bash
       run: pip install -r requirements.txt
-    - if: inputs.operation == 'expire'
-      uses: google-github-actions/auth@v2
-      with:
-        workload_identity_provider: projects/734798842681/locations/global/workloadIdentityPools/my-pool/providers/gh-provider
-        service_account: git-cerulean-cloud@cerulean-338116.iam.gserviceaccount.com
     - shell: bash
       env:
         OPERATION: ${{ inputs.operation }}
       run: |
         set -euo pipefail
         case "$OPERATION" in
-          isolate|expire)
+          isolate)
             stack=test port=5433
             instance="$(pulumi stack output database_instance_name --stack test)" ;;
           refresh)

@@ -195,9 +195,6 @@ def run(action, work):
             ):
                 raise ValueError("Unexpected TEST routing")
             return cutover.finish(conn, route)
-        if action == "expire":
-            cutover.discard_candidate(conn, expired_only=True)
-            return cutover.cleanup(conn, pulumi("stack", "output", "active_database"))
         raise ValueError("Unknown operation")
 
 
