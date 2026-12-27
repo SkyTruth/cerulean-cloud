@@ -142,12 +142,17 @@ def check_requests(api, slick, parents):
     skipped = get(api, path, **query, offset=PAGE)["features"]
     check("cursor page equals offset page", second, [f["id"] for f in skipped])
 
-    # Every area type covers many areas, so this order depends on the ID tiebreaker.
-    query = {"f": "geojson", "sortby": "area_type", "limit": PAGE}
-    first, following = fetch(address(api, "/api.area_catalog/items", **query))
+    # Slicks from the same image share a timestamp. Resolve ties by ID.
+    query = {
+        "f": "geojson",
+        "sortby": "slick_timestamp",
+        "limit": PAGE,
+        "bbox-only": "true",
+    }
+    first, following = fetch(address(api, "/api.curated_slicks/items", **query))
     check("tied sort has an offset link", "offset=" in (following or ""), True)
     rows = first["features"] + fetch(following)[0]["features"]
-    order = [(f["properties"]["area_type"], f["id"]) for f in rows]
+    order = [(f["properties"]["slick_timestamp"], f["id"]) for f in rows]
     check("tied pages repeat no IDs", order, sorted(set(order)))
 
     instant = slick["properties"]["slick_timestamp"].replace("+00:00", "Z")
@@ -166,6 +171,37 @@ def check_requests(api, slick, parents):
         "null filter",
         {row["id"] for row in children},
         {code for code, parent in parents.items() if parent is not None},
+    )
+
+
+def check_areas(api, slick):
+    versions = {t["id"]: t["area_version"] for t in items(api, "area_type_catalog")}
+    check("private areas excluded", "USER" in versions, False)
+    if not versions:
+        check("no unpublished areas", items(api, "area_catalog"), [])
+        check("no unpublished associations", items(api, "area_associations"), [])
+        check("named areas unavailable", slick["area_ids"], None)
+        status, _, _ = send(
+            address(api, "/api.curated_slicks/items", area_id="MPA:2628")
+        )
+        check("unavailable area filter", status, 422)
+        return
+    check("published area types", set(slick["area_ids"]), set(versions))
+    links = get(api, "/api.area_associations/items", f="geojson", limit=1)["features"]
+    if not links:
+        print("No public area matches in this sample.")
+        return
+    link = links[0]["properties"]
+    check("published area version", link["area_version"], versions[link["area_type"]])
+    # Digits alone target provider IDs, even when the area's name is numeric.
+    name = (link["area_name"] or "").strip()
+    search = {"q": name} if name and not name.isdecimal() else {}
+    areas = items(api, "area_catalog", ids=link["area_id"], **search)
+    check("area lookup", [a["id"] for a in areas], [link["area_id"]])
+    hits = items(api, "curated_slicks", area_id=link["area_id"], ids=link["slick_id"])
+    check("slick by area", [s["id"] for s in hits], [link["slick_id"]])
+    check(
+        "area summary", link["area_id"] in hits[0]["area_ids"][link["area_type"]], True
     )
 
 
@@ -188,6 +224,8 @@ def main(environment):
         if name.startswith("api."):
             path = f"/{name}/items"
             found = get(api, path, f="geojson", limit=1)["features"]
+            if not found and name.startswith("api.area_"):
+                continue  # Check unpublished types and zero matches separately.
             check(f"{name} returns an item", len(found), 1)
             key = found[0]["id"]
             item = get(api, f"{path}/{urllib.parse.quote(str(key))}", f="geojson")
@@ -248,24 +286,7 @@ def main(environment):
     check("default skips count", first["numberMatched"], None)
     check("same first curated ID", first["features"][0]["id"], slicks[0]["id"])
     check_requests(api, first["features"][0], parents)
-    versions = {t["id"]: t["area_version"] for t in items(api, "area_type_catalog")}
-    check("private areas excluded", "USER" in versions, False)
-    # The first curated slick may be in open water. Start with a recorded match.
-    links = get(api, "/api.area_associations/items", f="geojson", limit=1)["features"]
-    if not links:
-        raise ValueError("No public area match to verify. Check the sample.")
-    link = links[0]["properties"]
-    check("published area version", link["area_version"], versions[link["area_type"]])
-    # Digits alone target provider IDs, even when the area's name is numeric.
-    name = (link["area_name"] or "").strip()
-    search = {"q": name} if name and not name.isdecimal() else {}
-    areas = items(api, "area_catalog", ids=link["area_id"], **search)
-    check("area lookup", [a["id"] for a in areas], [link["area_id"]])
-    hits = items(api, "curated_slicks", area_id=link["area_id"], ids=link["slick_id"])
-    check("slick by area", [s["id"] for s in hits], [link["slick_id"]])
-    check(
-        "area summary", link["area_id"] in hits[0]["area_ids"][link["area_type"]], True
-    )
+    check_areas(api, slicks[0])
     raw, pairs = [], []
     for start in range(0, len(slicks), 100):
         ids = ",".join(str(s["id"]) for s in slicks[start : start + 100])

@@ -44,7 +44,7 @@ This returns at most 100 slicks. Check the status and [download every page](#dow
 | `api.classification_catalog` | One review class | Text `id` joins to `classification`. Follow `parent_id` for broader groups. |
 | `api.source_type_catalog` | One public source type | Text `id` joins to `source_type`. Keep `provider`, `source_url`, `ext_id_name` and `citation` with exports. |
 | `api.area_type_catalog` | One public boundary type | Use `id` as `area_type`. Keep the citation and version. |
-| `api.area_catalog` | One named public area | Use the numeric Cerulean `id` as `area_id`. |
+| `api.area_catalog` | One named public area | Use its full text `id` as `area_id`. |
 | `api.area_associations` | One recorded area match for a curated detection | Join on `slick_id` and `area_id`. |
 
 Curated slicks and source associations carry the detection footprint, `scene_id`, `slick_timestamp`, `area_m2`, `geometric_slick_potential` and `slick_url`. Length and perimeter are in metres. HTML rounds measurements for readability. Use machine-readable formats for calculations.
@@ -67,9 +67,20 @@ Report “no vessel matched” only for `complete`. With the other two values, d
 
 ## Named areas
 
+**Check for published types first.** API v2 can run before shared-datasets publishes
+any boundaries. An empty type catalog and `area_ids: null` on a slick mean named
+area filtering is unavailable. Use a [polygon](#search-with-a-custom-polygon) or
+a bounding box in the meantime. Never drop an unavailable filter and report
+the unfiltered count.
+
 ```sh
 cerulean_get api.area_type_catalog/items area-types.geojson \
   --data-urlencode sortby=id --data-urlencode limit=100
+```
+
+If the type catalog includes `IHO`, look up sea areas by name.
+
+```sh
 cerulean_get api.area_catalog/items areas.geojson \
   --data-urlencode q=mediterranean --data-urlencode area_type=IHO \
   --data-urlencode sortby=id --data-urlencode limit=100
@@ -77,10 +88,17 @@ cerulean_get api.area_catalog/items areas.geojson \
 
 Text matches any part of an area name or EEZ sovereign name, ignoring case. Try `q=french` or `q=france` with `area_type=EEZ`. The latter can include shared claims. Omit the type to search across datasets. Digits alone, such as `q=5677`, search only for an exact provider ID. Preserve leading zeros.
 
-Check every page. Multiple areas can share a provider ID. Confirm the names, types and `identifiers`, then pass the selected Cerulean `id` values as `area_id`. To reopen a saved area, use `api.area_catalog/items/{id}`.
+Check every page. Copy the full `id` from the chosen catalog item, including
+the type prefix. For example, `q=5677` can find `EEZ:5677`. A bare number is
+a search term. To reopen a saved area, use `api.area_catalog/items/{id}`.
+
+When `MPA` is listed, `q=2628&area_type=MPA` finds the Great Barrier Reef.
+`MPA:2628` selects every parcel of that WDPA site in the published release.
+A slick intersecting two parcels appears once, with one site association.
+Keep the version with a dated report. A saved search follows current membership.
 
 ```sh
-# Set area_ids to the selected Cerulean IDs, separated by commas.
+# Set area_ids to the selected catalog IDs, separated by commas.
 cerulean_get api.curated_slicks/items regional.geojson \
   --data-urlencode "area_id=${area_ids:?Choose IDs from areas.geojson}" --data-urlencode "datetime=$week" \
   --data-urlencode sortby=id --data-urlencode limit=1000
@@ -89,7 +107,19 @@ cerulean_get api.area_associations/items matches.geojson \
   --data-urlencode sortby=area_id --data-urlencode limit=1000
 ```
 
-The first query returns each slick once across all selected areas. The second returns one row per match. The type catalog lists `identifier_names`, `match_method` (intersection) and `buffer_m` (0). Slicks keep their full outlines. The curated `area_ids` object groups public catalog IDs by area type. Filter with `area_id`. Use `area_url` from the catalog to open the map with the past year selected. Save the area IDs, `area_version` and provider credit. Refresh matches when a version changes, independently of detection timestamps. Recheck an unavailable ID in the catalog. Missing matches cannot establish coverage. For a specific edition or coverage calculation, obtain the dated boundary separately.
+The first query returns each slick once across all selected areas. The second
+returns one row per slick and public area. An association ID such as
+`123:MPA:2628` combines `slick_id` and the full `area_id`. Use those fields
+directly. Check the type catalog for `identifier_names`, `match_method`,
+`buffer_m` and citation. Use `area_url` to open the map when provided.
+
+Slicks keep their full outlines. The `area_ids` object includes every published
+type. An empty list means no recorded match for that type. A missing type is
+unavailable. An unavailable ID rejects the entire filter with HTTP 422.
+Save area IDs, `area_version` and provider credit. Refresh matches when a type
+appears, disappears or changes version, independently of detection timestamps.
+For coverage calculations,
+obtain the dated boundary separately.
 
 **Find a source's candidate slicks in those areas.** On `api.curated_slicks/items`, supply `source_type` and `source_ext_id` together. Use a code from `api.source_type_catalog` and the exact text ID, including leading zeros. Omit `area_id` to search across all areas.
 

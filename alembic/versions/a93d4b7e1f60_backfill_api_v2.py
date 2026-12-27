@@ -69,8 +69,7 @@ def upgrade() -> None:
         # sentinel1_grd have statistics. Autovacuum skips the other tables, which
         # are too small, and they start many joins.
         op.execute("""
-            ANALYZE public.sentinel1_grd, public.cls, public.source_type, public.aoi_type,
-                    public.aoi_user, api_private.area_publication, api_private.area_identity
+            ANALYZE public.sentinel1_grd, public.cls, public.source_type
         """)
 
 

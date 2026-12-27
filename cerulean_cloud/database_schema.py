@@ -39,15 +39,7 @@ view_metadata = MetaData()
 
 class AoiType(Base):
     __tablename__ = "aoi_type"
-    __table_args__ = (
-        PrimaryKeyConstraint("id", name="aoi_type_pkey"),
-        Index(
-            "idx_api_area_type",
-            "short_name",
-            postgresql_where="(short_name = ANY (ARRAY['EEZ'::text, 'IHO'::text, 'MPA'::text]))",
-            unique=True,
-        ),
-    )
+    __table_args__ = (PrimaryKeyConstraint("id", name="aoi_type_pkey"),)
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     table_name: Mapped[str] = mapped_column(Text, nullable=False)

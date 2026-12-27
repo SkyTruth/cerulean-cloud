@@ -56,31 +56,6 @@ CREATE FUNCTION api_private.best_score(bigint) RETURNS double precision
 
 
 --
--- Name: publish_new_areas(); Type: FUNCTION; Schema: api_private; Owner: -
---
-
-CREATE FUNCTION api_private.publish_new_areas() RETURNS bigint
-    LANGUAGE sql
-    AS $$
-            WITH added AS (
-                INSERT INTO api_private.area_identity
-                SELECT id, area_type, id FROM api_private.unpublished_areas
-                RETURNING id, area_type
-            ), matched AS (
-                INSERT INTO public.slick_to_aoi (slick, aoi)
-                SELECT DISTINCT s.id, c.id FROM added
-                JOIN public.aoi_chunks c ON c.id = added.id
-                JOIN public.slick s ON ST_Intersects(s.geometry::geometry, c.geometry)
-                ON CONFLICT DO NOTHING
-            ), versioned AS (
-                UPDATE api_private.area_publication SET area_version = area_version::bigint + 1
-                WHERE area_type IN (SELECT area_type FROM added)
-            )
-            SELECT count(*) FROM added
-        $$;
-
-
---
 -- Name: touch_detection(); Type: FUNCTION; Schema: api_private; Owner: -
 --
 
@@ -556,6 +531,51 @@ CREATE FUNCTION public.sync_slick_to_source_active_for_source(p_source_ext_id te
 
 
 --
+-- Name: area_type_catalog; Type: VIEW; Schema: api; Owner: -
+--
+
+CREATE VIEW api.area_type_catalog AS
+ SELECT NULL::text AS id,
+    NULL::text AS name,
+    NULL::text AS citation,
+    NULL::text AS source_url,
+    NULL::text AS area_version,
+    NULL::text[] AS identifier_names,
+    NULL::text AS match_method,
+    NULL::double precision AS buffer_m
+  WHERE false;
+
+
+--
+-- Name: areas; Type: VIEW; Schema: api_private; Owner: -
+--
+
+CREATE VIEW api_private.areas AS
+ SELECT NULL::text AS id,
+    NULL::text AS name,
+    NULL::text AS area_type,
+    NULL::jsonb AS identifiers,
+    NULL::text AS area_url,
+    NULL::text[] AS search_names
+  WHERE false;
+
+
+--
+-- Name: area_catalog; Type: VIEW; Schema: api; Owner: -
+--
+
+CREATE VIEW api.area_catalog AS
+ SELECT a.id,
+    a.name,
+    a.area_type,
+    a.identifiers,
+    t.area_version,
+    a.area_url
+   FROM (api_private.areas a
+     JOIN api.area_type_catalog t ON ((t.id = a.area_type)));
+
+
+--
 -- Name: slick_to_source; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -873,133 +893,13 @@ CREATE VIEW api.raw_detections AS
 
 
 --
--- Name: area_identity; Type: TABLE; Schema: api_private; Owner: -
+-- Name: area_links; Type: VIEW; Schema: api_private; Owner: -
 --
 
-CREATE TABLE api_private.area_identity (
-    id bigint NOT NULL,
-    area_type text NOT NULL,
-    legacy_id bigint,
-    CONSTRAINT area_identity_area_type_check CHECK ((area_type <> 'USER'::text))
-);
-
-
---
--- Name: area_publication; Type: TABLE; Schema: api_private; Owner: -
---
-
-CREATE TABLE api_private.area_publication (
-    area_type text NOT NULL,
-    area_version text NOT NULL,
-    CONSTRAINT area_publication_area_type_check CHECK ((area_type <> 'USER'::text))
-);
-
-
---
--- Name: aoi; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.aoi (
-    id bigint NOT NULL,
-    type bigint NOT NULL,
-    name text NOT NULL,
-    geometry public.geography(MultiPolygon,4326) NOT NULL
-);
-
-
---
--- Name: aoi_eez; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.aoi_eez (
-    aoi_id bigint NOT NULL,
-    mrgid integer,
-    sovereigns text[]
-);
-
-
---
--- Name: aoi_iho; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.aoi_iho (
-    aoi_id bigint NOT NULL,
-    mrgid integer
-);
-
-
---
--- Name: aoi_mpa; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.aoi_mpa (
-    aoi_id bigint NOT NULL,
-    wdpaid integer,
-    desig text,
-    desig_type text,
-    status_yr integer,
-    mang_auth text,
-    parent_iso text
-);
-
-
---
--- Name: aoi_type; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.aoi_type (
-    id bigint NOT NULL,
-    table_name text NOT NULL,
-    long_name text,
-    short_name text,
-    source_url text,
-    citation text,
-    update_time timestamp without time zone DEFAULT now()
-);
-
-
---
--- Name: aoi_user; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.aoi_user (
-    aoi_id bigint NOT NULL,
-    "user" bigint,
-    create_time timestamp without time zone DEFAULT now()
-);
-
-
---
--- Name: areas; Type: VIEW; Schema: api_private; Owner: -
---
-
-CREATE VIEW api_private.areas AS
- SELECT i.id,
-    i.legacy_id,
-    a.name,
-    i.area_type,
-    jsonb_strip_nulls(jsonb_build_object('MRGID', (COALESCE(e.mrgid, h.mrgid))::text, 'WDPAID', (m.wdpaid)::text)) AS identifiers,
-    p.area_version
-   FROM ((((((api_private.area_identity i
-     JOIN api_private.area_publication p USING (area_type))
-     JOIN public.aoi a ON ((a.id = i.legacy_id)))
-     JOIN public.aoi_type t ON (((t.id = a.type) AND (t.short_name = i.area_type))))
-     LEFT JOIN public.aoi_eez e ON (((e.aoi_id = a.id) AND (i.area_type = 'EEZ'::text))))
-     LEFT JOIN public.aoi_iho h ON (((h.aoi_id = a.id) AND (i.area_type = 'IHO'::text))))
-     LEFT JOIN public.aoi_mpa m ON (((m.aoi_id = a.id) AND (i.area_type = 'MPA'::text))))
-  WHERE (NOT (EXISTS ( SELECT
-           FROM public.aoi_user
-          WHERE (aoi_user.aoi_id = a.id))));
-
-
---
--- Name: slick_to_aoi; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.slick_to_aoi (
-    slick bigint NOT NULL,
-    aoi bigint NOT NULL
-);
+CREATE VIEW api_private.area_links AS
+ SELECT NULL::bigint AS slick_id,
+    NULL::text AS area_id
+  WHERE false;
 
 
 --
@@ -1007,13 +907,15 @@ CREATE TABLE public.slick_to_aoi (
 --
 
 CREATE VIEW api_private.area_matches AS
- SELECT l.slick AS slick_id,
-    a.id AS area_id,
+ SELECT l.slick_id,
+    l.area_id,
     a.area_type,
     a.name AS area_name,
     a.area_version
-   FROM (public.slick_to_aoi l
-     JOIN api_private.areas a ON ((a.legacy_id = l.aoi)));
+   FROM (( SELECT DISTINCT area_links.slick_id,
+            area_links.area_id
+           FROM api_private.area_links) l
+     JOIN api.area_catalog a ON ((a.id = l.area_id)));
 
 
 --
@@ -1045,12 +947,13 @@ CREATE VIEW api.curated_slicks AS
     source_ids,
     slick_url,
     updated_at,
-    COALESCE(( SELECT jsonb_object_agg(grouped.area_type, grouped.ids) AS jsonb_object_agg
-           FROM ( SELECT area_matches.area_type,
+    ( SELECT jsonb_object_agg(t.id, COALESCE(m.ids, '[]'::jsonb)) AS jsonb_object_agg
+           FROM (api.area_type_catalog t
+             LEFT JOIN ( SELECT area_matches.area_type,
                     jsonb_agg(area_matches.area_id ORDER BY area_matches.area_id) AS ids
                    FROM api_private.area_matches
                   WHERE (area_matches.slick_id = s.id)
-                  GROUP BY area_matches.area_type) grouped), '{}'::jsonb) AS area_ids
+                  GROUP BY area_matches.area_type) m ON ((m.area_type = t.id)))) AS area_ids
    FROM api.raw_detections s
   WHERE (active AND is_curated);
 
@@ -1075,40 +978,6 @@ CREATE VIEW api.area_associations AS
            FROM api_private.area_matches
           ORDER BY area_matches.slick_id, area_matches.area_id) m
      JOIN api.curated_slicks s ON ((s.id = m.slick_id)));
-
-
---
--- Name: area_catalog; Type: VIEW; Schema: api; Owner: -
---
-
-CREATE VIEW api.area_catalog AS
- SELECT id,
-    name,
-    area_type,
-    identifiers,
-    area_version,
-    ((((((('https://cerulean.skytruth.org/?aoi='::text || legacy_id) || '&area=0_Infinity&classes=2_3_4_5_6_7_8&date_range='::text) || to_char(((now() AT TIME ZONE 'UTC'::text) - '1 year'::interval), 'YYYY-MM-DD'::text)) || '_'::text) || to_char((now() AT TIME ZONE 'UTC'::text), 'YYYY-MM-DD'::text)) || '&hitl_classes=2_3_4_5_6_7_8_9&hitl_review=0_1&min_confidence=0.7'::text) || '&slick_confidence=0.8&source_limit=3&source_score=0_Infinity&sources=1_2_3'::text) AS area_url
-   FROM api_private.areas;
-
-
---
--- Name: area_type_catalog; Type: VIEW; Schema: api; Owner: -
---
-
-CREATE VIEW api.area_type_catalog AS
- SELECT p.area_type AS id,
-    t.long_name AS name,
-    t.citation,
-    t.source_url,
-    p.area_version,
-        CASE
-            WHEN (p.area_type = 'MPA'::text) THEN ARRAY['WDPAID'::text]
-            ELSE ARRAY['MRGID'::text]
-        END AS identifier_names,
-    'intersection'::text AS match_method,
-    (0)::double precision AS buffer_m
-   FROM (api_private.area_publication p
-     JOIN public.aoi_type t ON ((t.short_name = p.area_type)));
 
 
 --
@@ -1217,29 +1086,9 @@ CREATE VIEW api.source_type_catalog AS
 --
 
 CREATE VIEW api_private.area_search_terms AS
- SELECT a.id,
-    unnest(e.sovereigns) AS name
-   FROM (api_private.areas a
-     JOIN public.aoi_eez e ON ((e.aoi_id = a.legacy_id)))
-  WHERE (a.area_type = 'EEZ'::text);
-
-
---
--- Name: unpublished_areas; Type: VIEW; Schema: api_private; Owner: -
---
-
-CREATE VIEW api_private.unpublished_areas AS
- SELECT a.id,
-    p.area_type,
-    a.name
-   FROM ((public.aoi a
-     JOIN public.aoi_type t ON ((t.id = a.type)))
-     JOIN api_private.area_publication p ON ((p.area_type = t.short_name)))
-  WHERE ((NOT (EXISTS ( SELECT
-           FROM public.aoi_user
-          WHERE (aoi_user.aoi_id = a.id)))) AND (NOT (EXISTS ( SELECT
-           FROM api_private.area_identity i
-          WHERE ((i.id = a.id) OR (i.legacy_id = a.id))))));
+ SELECT id,
+    unnest(search_names) AS name
+   FROM api_private.areas;
 
 
 --
@@ -1292,12 +1141,35 @@ CREATE TABLE public.alembic_version (
 
 
 --
+-- Name: aoi; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.aoi (
+    id bigint NOT NULL,
+    type bigint NOT NULL,
+    name text NOT NULL,
+    geometry public.geography(MultiPolygon,4326) NOT NULL
+);
+
+
+--
 -- Name: aoi_chunks; Type: TABLE; Schema: public; Owner: -
 --
 
 CREATE TABLE public.aoi_chunks (
     id bigint,
     geometry public.geometry(Polygon,4326) NOT NULL
+);
+
+
+--
+-- Name: aoi_eez; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.aoi_eez (
+    aoi_id bigint NOT NULL,
+    mrgid integer,
+    sovereigns text[]
 );
 
 
@@ -1341,6 +1213,46 @@ ALTER SEQUENCE public.aoi_id_seq OWNED BY public.aoi.id;
 
 
 --
+-- Name: aoi_iho; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.aoi_iho (
+    aoi_id bigint NOT NULL,
+    mrgid integer
+);
+
+
+--
+-- Name: aoi_mpa; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.aoi_mpa (
+    aoi_id bigint NOT NULL,
+    wdpaid integer,
+    desig text,
+    desig_type text,
+    status_yr integer,
+    mang_auth text,
+    parent_iso text
+);
+
+
+--
+-- Name: aoi_type; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.aoi_type (
+    id bigint NOT NULL,
+    table_name text NOT NULL,
+    long_name text,
+    short_name text,
+    source_url text,
+    citation text,
+    update_time timestamp without time zone DEFAULT now()
+);
+
+
+--
 -- Name: aoi_type_i18n; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1378,6 +1290,17 @@ CREATE SEQUENCE public.aoi_type_id_seq
 --
 
 ALTER SEQUENCE public.aoi_type_id_seq OWNED BY public.aoi_type.id;
+
+
+--
+-- Name: aoi_user; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.aoi_user (
+    aoi_id bigint NOT NULL,
+    "user" bigint,
+    create_time timestamp without time zone DEFAULT now()
+);
 
 
 --
@@ -1884,6 +1807,16 @@ CREATE SEQUENCE public.slick_id_seq
 --
 
 ALTER SEQUENCE public.slick_id_seq OWNED BY public.slick.id;
+
+
+--
+-- Name: slick_to_aoi; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.slick_to_aoi (
+    slick bigint NOT NULL,
+    aoi bigint NOT NULL
+);
 
 
 --
@@ -2522,30 +2455,6 @@ ALTER TABLE ONLY public.verifications ALTER COLUMN id SET DEFAULT nextval('publi
 
 
 --
--- Name: area_identity area_identity_legacy_id_key; Type: CONSTRAINT; Schema: api_private; Owner: -
---
-
-ALTER TABLE ONLY api_private.area_identity
-    ADD CONSTRAINT area_identity_legacy_id_key UNIQUE (legacy_id);
-
-
---
--- Name: area_identity area_identity_pkey; Type: CONSTRAINT; Schema: api_private; Owner: -
---
-
-ALTER TABLE ONLY api_private.area_identity
-    ADD CONSTRAINT area_identity_pkey PRIMARY KEY (id);
-
-
---
--- Name: area_publication area_publication_pkey; Type: CONSTRAINT; Schema: api_private; Owner: -
---
-
-ALTER TABLE ONLY api_private.area_publication
-    ADD CONSTRAINT area_publication_pkey PRIMARY KEY (area_type);
-
-
---
 -- Name: detection_version detection_version_pkey; Type: CONSTRAINT; Schema: api_private; Owner: -
 --
 
@@ -3025,13 +2934,6 @@ CREATE INDEX idx_aoi_i18n_locale_published ON public.aoi_i18n USING btree (local
 --
 
 CREATE INDEX idx_aoi_type_i18n_locale_published ON public.aoi_type_i18n USING btree (locale) WHERE (status = 'published'::text);
-
-
---
--- Name: idx_api_area_type; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX idx_api_area_type ON public.aoi_type USING btree (short_name) WHERE (short_name = ANY (ARRAY['EEZ'::text, 'IHO'::text, 'MPA'::text]));
 
 
 --
@@ -3519,14 +3421,6 @@ CREATE TRIGGER source_to_tag_sync_exc_state_delete AFTER DELETE ON public.source
 --
 
 CREATE TRIGGER source_to_tag_sync_exc_state_write AFTER INSERT OR UPDATE OF source_ext_id, source_type, tag ON public.source_to_tag FOR EACH ROW EXECUTE FUNCTION public.sync_exc_tag_to_slick_to_source();
-
-
---
--- Name: area_identity area_identity_legacy_id_fkey; Type: FK CONSTRAINT; Schema: api_private; Owner: -
---
-
-ALTER TABLE ONLY api_private.area_identity
-    ADD CONSTRAINT area_identity_legacy_id_fkey FOREIGN KEY (legacy_id) REFERENCES public.aoi(id) ON DELETE SET NULL;
 
 
 --

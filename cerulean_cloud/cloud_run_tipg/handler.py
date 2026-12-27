@@ -642,21 +642,21 @@ class _PagedCollection(PgCollection):
                 self._area_filter |= name | (V("id") == Func("ANY", extra))
         if "area_id" in params:
             parts = params["area_id"].split(",")
-            if (self.id == "api.area_associations" and len(parts) != 1) or any(
-                not re.fullmatch("[0-9]{1,19}", v) or not 0 < int(v) < 2**63
-                for v in parts
-            ):
-                raise HTTPException(
-                    422, "Use numeric area IDs. Lists work on api.curated_slicks only."
-                )
-            ids = sorted(set(map(int, parts)))
+            if self.id == "api.area_associations" and len(parts) != 1:
+                raise HTTPException(422, "Use one area ID on api.area_associations.")
+            # The published catalog defines valid IDs. Preserve case and leading zeros.
+            ids = sorted(set(parts))
             async with request.app.state.pool.acquire() as conn:
-                available = await conn.fetchval(
-                    "SELECT count(*) FROM api.area_catalog WHERE id = ANY($1)", ids
+                missing = await conn.fetchval(
+                    "SELECT id FROM unnest($1::text[]) requested(id) "
+                    "WHERE NOT EXISTS (SELECT FROM api.area_catalog a WHERE a.id = requested.id) LIMIT 1",
+                    ids,
                 )
-            if available != len(ids):
+            if missing is not None:
                 raise HTTPException(
-                    422, "Area unavailable. Choose a current ID from api.area_catalog."
+                    422,
+                    f"Area {json.dumps(missing[:80])} unavailable. "
+                    "Check api.area_type_catalog for published types and copy IDs from api.area_catalog.",
                 )
             if curated:
                 matches = clauses.Clauses(
@@ -676,16 +676,18 @@ class _PagedCollection(PgCollection):
             and ItemsOutputType(request, params.get("f")) == MediaType.csv
         )
         if "itemId" in request.path_params:
-            # The public pair ID is text. Use its indexed numeric keys for reads.
+            # Only the first colon separates the slick from the catalog ID.
             if self.id == "api.area_associations":
-                ids = request.path_params["itemId"].split(":")
-                if len(ids) != 2 or any(
-                    not re.fullmatch("[0-9]{1,19}", v) or int(v) >= 2**63 for v in ids
+                slick, _, area = request.path_params["itemId"].partition(":")
+                if (
+                    not area
+                    or not re.fullmatch("[0-9]{1,19}", slick)
+                    or int(slick) >= 2**63
                 ):
                     raise HTTPException(404, "Unknown area association.")
                 return await super().features(
                     request,
-                    properties_filter=[("slick_id", ids[0]), ("area_id", ids[1])],
+                    properties_filter=[("slick_id", slick), ("area_id", area)],
                     **kwargs,
                 )
             return await super().features(request, **kwargs)

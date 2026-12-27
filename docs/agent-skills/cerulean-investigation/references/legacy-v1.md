@@ -8,6 +8,10 @@ Use [API v2](api.md) for new work. This page maps saved v1 queries to v2 and doc
 
 ### Collections and functions
 
+Named areas become available separately. Check `api.area_type_catalog` first.
+Until your type appears, keep its existing v1 queries or use a v2 polygon search.
+Choose new IDs from the v2 catalog. A numeric v1 AOI key cannot identify a v2 area.
+
 | v1 | v2 |
 |---|---|
 | `public.slick_plus` | `api.curated_slicks` applies the [v2 screen](api.md#quality-screen) automatically. |
@@ -28,7 +32,7 @@ Use [API v2](api.md) for new work. This page maps saved v1 queries to v2 and doc
 | `slick_plus.slick_confidence` | `geometric_slick_potential` |
 | `slick_plus.max_source_collated_score` | `max_source_score`. It leaves out rejected matches and natural seeps. |
 | `slick_plus.hitl_cls`, `hitl_cls_name` | `classification`, a text code from `api.classification_catalog`, and `classification_name`. Both are null without a review. |
-| `slick_plus.aoi_type_1_ids`, `aoi_type_2_ids`, `aoi_type_3_ids` | `area_ids`, one object with the keys `EEZ`, `IHO` and `MPA`. Filter with `area_id`. |
+| `slick_plus.aoi_type_1_ids`, `aoi_type_2_ids`, `aoi_type_3_ids` | `area_ids` groups text IDs by published type and is null before any type is published. Filter with the full `area_id`. One MPA ID covers the entire WDPA site. |
 | `slick_plus.source_type_1_ids`, `source_type_2_ids`, `source_type_3_ids` | `source_ids`, one object with the keys `VESSEL`, `INFRA`, `DARK` and `NATURAL`. It lists public matches only. |
 | `source_plus.mmsi_or_structure_id` | `source_ext_id`, always together with `source_type`. Keep MMSIs as text. DARK IDs encode estimated length and can repeat, so filter DARK matches by type alone. |
 | `source_plus.source_collated_score` | `source_score` |
@@ -143,7 +147,7 @@ Replace the example IDs with the retrieved IDs. Page each batch using the same f
 curl -fsS --get --data-urlencode "utm_medium=$CERULEAN_UTM_MEDIUM" --data-urlencode "utm_source=$CERULEAN_UTM_SOURCE" "$API/public.aoi_eez/items" --data-urlencode 'mrgid=5682' -o aoi.geojson   # Italy: aoi_id 224
 ```
 
-Look up an IHO sea area in `public.aoi_iho` by `mrgid`, or an MPA in `public.aoi_mpa` by `wdpaid`. Query `slick_plus` for the period with the screen and `properties=id,aoi_type_N_ids`, where N is 1 for an EEZ, 2 for an IHO sea area or 3 for an MPA, adding a rough bbox around the area if you know one, to shrink the download. Keep the features whose `aoi_type_N_ids` contains the `aoi_id`. Membership is Cerulean's precomputed intersection.
+Look up an IHO sea area in `public.aoi_iho` by `mrgid`, or an MPA in `public.aoi_mpa` by `wdpaid`. A site may span several rows. For a whole-site query, collect all its verified `aoi_id` values across pages and count a slick once if any match. Query `slick_plus` for the period with the screen and `properties=id,aoi_type_N_ids`, where N is 1 for an EEZ, 2 for an IHO sea area or 3 for an MPA, adding a rough bbox around the area if you know one, to shrink the download. Keep the features whose `aoi_type_N_ids` contains the `aoi_id`. Membership is Cerulean's precomputed intersection.
 
 ## Coverage context
 

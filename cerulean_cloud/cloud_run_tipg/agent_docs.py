@@ -32,7 +32,7 @@ NOTEBOOK_URL = "https://colab.research.google.com/github/SkyTruth/cerulean-cloud
 V2_SEARCH_PARAMS = {
     "q": "Search api.area_catalog by name or exact provider ID.",
     "area_type": "Use one area type code on api.area_catalog or api.area_associations.",
-    "area_id": "Use a current area ID on api.area_associations or a comma-separated list on api.curated_slicks.",
+    "area_id": "Check api.area_type_catalog first. Use one published catalog ID on api.area_associations or a comma-separated list on api.curated_slicks.",
     "source_type": "Use one source type code. On api.curated_slicks, send it together with source_ext_id.",
     "source_ext_id": "Use the exact text ID of a vessel or structure, including leading zeros, together with source_type.",
     "classification": "Match human review codes and their subclasses, or list them on api.classification_catalog. Codes are case-insensitive and comma-separated. Use CQL2 equality for an exact code.",

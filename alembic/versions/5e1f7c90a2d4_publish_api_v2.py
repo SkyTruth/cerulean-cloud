@@ -8,7 +8,6 @@ branch_labels = None
 depends_on = None
 
 _SOURCE_TYPES = "('VESSEL', 'INFRA', 'DARK', 'NATURAL')"
-_AREA_TYPES = "ARRAY['EEZ', 'IHO', 'MPA']"
 
 # A match is public when it scores above zero or a person verified it.
 _PUBLIC_MATCH = """
@@ -42,7 +41,7 @@ _INDEXES = {
 # the same way up front makes the migration wait for writers, never deadlock.
 _WRITTEN_TABLES = """
     public.sentinel1_grd, public.slick, public.orchestrator_run, public.source,
-    public.slick_to_source, public.hitl_slick, public.aoi
+    public.slick_to_source, public.hitl_slick
 """
 
 
@@ -273,8 +272,6 @@ def _publish_catalogs() -> None:
         -- (ext_id, type) key this also makes infrastructure IDs unambiguous.
         CREATE UNIQUE INDEX idx_api_source_type ON public.source_type (short_name)
         WHERE short_name IN {_SOURCE_TYPES};
-        CREATE UNIQUE INDEX idx_api_area_type ON public.aoi_type (short_name)
-        WHERE short_name = ANY ({_AREA_TYPES});
 
         CREATE VIEW api.classification_catalog AS
         SELECT c.short_name AS id, c.long_name AS name, c.description,
@@ -302,94 +299,35 @@ def _publish_catalogs() -> None:
              'https://skytruth.org/cerulean/')
         ) ref(code, provider, dataset, source_url) ON ref.code = t.short_name;
 
-        -- Publish only approved types. Advance the version together with rebuilt matches.
-        CREATE TABLE api_private.area_publication (
-            area_type text PRIMARY KEY CHECK (area_type <> 'USER'),
-            area_version text NOT NULL
-        );
-        INSERT INTO api_private.area_publication
-        SELECT unnest({_AREA_TYPES}), '1';
-
-        -- Retain IDs when an old boundary is retired. Provider IDs need not be unique.
-        CREATE TABLE api_private.area_identity (
-            id bigint PRIMARY KEY,
-            area_type text NOT NULL CHECK (area_type <> 'USER'),
-            legacy_id bigint UNIQUE REFERENCES public.aoi(id) ON DELETE SET NULL
-        );
-
-        -- Public areas without an ID. Retired and replaced boundaries keep theirs.
-        CREATE VIEW api_private.unpublished_areas AS
-        SELECT a.id, p.area_type, a.name FROM public.aoi a
-        JOIN public.aoi_type t ON t.id = a.type
-        JOIN api_private.area_publication p ON p.area_type = t.short_name
-        WHERE NOT EXISTS (SELECT FROM public.aoi_user WHERE aoi_id = a.id)
-          AND NOT EXISTS (SELECT FROM api_private.area_identity i
-                          WHERE i.id = a.id OR i.legacy_id = a.id);
-        INSERT INTO api_private.area_identity
-        SELECT id, area_type, id FROM api_private.unpublished_areas;
-
-        -- Run after importing areas and their chunks. Match existing slicks and
-        -- advance the version together so no search sees a half-matched area.
-        CREATE FUNCTION api_private.publish_new_areas() RETURNS bigint
-        LANGUAGE sql AS $$
-            WITH added AS (
-                INSERT INTO api_private.area_identity
-                SELECT id, area_type, id FROM api_private.unpublished_areas
-                RETURNING id, area_type
-            ), matched AS (
-                INSERT INTO public.slick_to_aoi (slick, aoi)
-                SELECT DISTINCT s.id, c.id FROM added
-                JOIN public.aoi_chunks c ON c.id = added.id
-                JOIN public.slick s ON ST_Intersects(s.geometry::geometry, c.geometry)
-                ON CONFLICT DO NOTHING
-            ), versioned AS (
-                UPDATE api_private.area_publication SET area_version = area_version::bigint + 1
-                WHERE area_type IN (SELECT area_type FROM added)
-            )
-            SELECT count(*) FROM added
-        $$;
-        REVOKE ALL ON FUNCTION api_private.publish_new_areas() FROM PUBLIC;
-
+        -- The shared-datasets migration replaces these three empty inputs
+        -- together. Never publish legacy AOIs or mint interim numeric IDs.
         CREATE VIEW api.area_type_catalog AS
-        SELECT p.area_type AS id, t.long_name AS name, t.citation, t.source_url, p.area_version,
-               CASE WHEN p.area_type = 'MPA' THEN ARRAY['WDPAID'] ELSE ARRAY['MRGID'] END AS identifier_names,
-               'intersection'::text AS match_method, 0::float8 AS buffer_m
-        FROM api_private.area_publication p JOIN public.aoi_type t ON t.short_name = p.area_type;
+        SELECT NULL::text AS id, NULL::text AS name, NULL::text AS citation,
+               NULL::text AS source_url, NULL::text AS area_version,
+               NULL::text[] AS identifier_names, NULL::text AS match_method,
+               NULL::float8 AS buffer_m WHERE false;
 
         CREATE VIEW api_private.areas AS
-        SELECT i.id, i.legacy_id, a.name, i.area_type, jsonb_strip_nulls(jsonb_build_object(
-                   'MRGID', coalesce(e.mrgid, h.mrgid)::text, 'WDPAID', m.wdpaid::text
-               )) AS identifiers, p.area_version
-        FROM api_private.area_identity i
-        JOIN api_private.area_publication p USING (area_type)
-        JOIN public.aoi a ON a.id = i.legacy_id
-        JOIN public.aoi_type t ON t.id = a.type AND t.short_name = i.area_type
-        LEFT JOIN public.aoi_eez e ON e.aoi_id = a.id AND i.area_type = 'EEZ'
-        LEFT JOIN public.aoi_iho h ON h.aoi_id = a.id AND i.area_type = 'IHO'
-        LEFT JOIN public.aoi_mpa m ON m.aoi_id = a.id AND i.area_type = 'MPA'
-        WHERE NOT EXISTS (SELECT FROM public.aoi_user WHERE aoi_id = a.id);
+        SELECT NULL::text AS id, NULL::text AS name, NULL::text AS area_type,
+               NULL::jsonb AS identifiers, NULL::text AS area_url,
+               NULL::text[] AS search_names WHERE false;
 
-        -- The map currently needs explicit defaults when an AOI is provided.
+        CREATE VIEW api_private.area_links AS
+        SELECT NULL::bigint AS slick_id, NULL::text AS area_id WHERE false;
+
         CREATE VIEW api.area_catalog AS
-        SELECT id, name, area_type, identifiers, area_version,
-               'https://cerulean.skytruth.org/?aoi=' || legacy_id ||
-               '&area=0_Infinity&classes=2_3_4_5_6_7_8&date_range=' ||
-               to_char((now() AT TIME ZONE 'UTC') - interval '1 year', 'YYYY-MM-DD') ||
-               '_' || to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD') ||
-               '&hitl_classes=2_3_4_5_6_7_8_9&hitl_review=0_1&min_confidence=0.7' ||
-               '&slick_confidence=0.8&source_limit=3&source_score=0_Infinity&sources=1_2_3' AS area_url
-        FROM api_private.areas;
+        SELECT a.id, a.name, a.area_type, a.identifiers, t.area_version, a.area_url
+        FROM api_private.areas a JOIN api.area_type_catalog t ON t.id = a.area_type;
 
-        -- Search by each sovereign name without duplicating catalog rows.
         CREATE VIEW api_private.area_search_terms AS
-        SELECT a.id, unnest(e.sovereigns) AS name
-        FROM api_private.areas a JOIN public.aoi_eez e ON e.aoi_id = a.legacy_id
-        WHERE a.area_type = 'EEZ';
+        SELECT id, unnest(search_names) AS name FROM api_private.areas;
 
-        -- Both search directions use the same visibility rules and recorded intersections.
+        -- Several parcels can contribute the same public site. Use this
+        -- relation for both directions of lookup, summaries and counts.
         CREATE VIEW api_private.area_matches AS
-        SELECT l.slick AS slick_id, a.id AS area_id, a.area_type, a.name AS area_name, a.area_version
-        FROM public.slick_to_aoi l JOIN api_private.areas a ON a.legacy_id = l.aoi;
+        SELECT l.slick_id, l.area_id, a.area_type, a.name AS area_name, a.area_version
+        FROM (SELECT DISTINCT slick_id, area_id FROM api_private.area_links) l
+        JOIN api.area_catalog a ON a.id = l.area_id;
     """)
 
 
@@ -489,13 +427,13 @@ def _publish_detections() -> None:
                fill_factor, aspect_ratio_factor, geometric_slick_potential, classification,
                classification_name, reviewed_at, max_source_score, source_count,
                verified_source_count, source_ids, slick_url, updated_at,
-               COALESCE((
-                   SELECT jsonb_object_agg(area_type, ids)
-                   FROM (
-                       SELECT area_type, jsonb_agg(area_id ORDER BY area_id) AS ids
-                       FROM api_private.area_matches WHERE slick_id = s.id GROUP BY area_type
-                   ) grouped
-               ), '{{}}') AS area_ids
+               -- No types yields NULL. Each published type gets its own list.
+               (SELECT jsonb_object_agg(t.id, COALESCE(m.ids, '[]'::jsonb))
+                FROM api.area_type_catalog t
+                LEFT JOIN (
+                    SELECT area_type, jsonb_agg(area_id ORDER BY area_id) AS ids
+                    FROM api_private.area_matches WHERE slick_id = s.id GROUP BY area_type
+                ) m ON m.area_type = t.id) AS area_ids
         FROM api.raw_detections s WHERE active AND is_curated;
 
         CREATE VIEW api.source_associations AS
@@ -563,7 +501,7 @@ def downgrade() -> None:
         DROP TRIGGER slick_split_at_date_line ON public.slick;
         DROP FUNCTION public.split_slick_at_date_line();
         DROP INDEX {", ".join(f"public.{name}" for name in _INDEXES)},
-                   public.idx_api_source_type, public.idx_api_area_type;
+                   public.idx_api_source_type;
     """)
     op.execute("""
         CREATE OR REPLACE FUNCTION public.apply_exc_state_to_slick_to_source()

@@ -453,6 +453,13 @@ slicks at the date line and gives each existing detection its last known update 
 5,000 rows at a time. An interrupted upgrade resumes with `alembic upgrade head`
 and keeps edits made in the meantime.
 
+For TEST databases that ran an earlier v2 draft, restore a fresh pre-v2 snapshot
+before upgrading. A downgrade and re-upgrade can leave obsolete indexes behind.
+The numeric area draft used the same revision IDs. Alembic
+cannot detect the changed views on a database already stamped at that head.
+Verify the [area contract](docs/area-identifiers.md#for-maintainers) after upgrade.
+An empty area type catalog is expected until shared-datasets publication.
+
 The index builds wait for older transactions without blocking anyone. The schema change
 then waits for open writes, but not for reads. Each attempt gives up after three
 seconds so that ingestion keeps moving. The job tries again every 30 seconds, up to
@@ -478,25 +485,21 @@ holds an advisory lock until commit.
    The next deployment routes traffic to its own revision again.
 2. A tag from before v2 cannot be deployed while the v2 schema is in place. Its
    Alembic does not know the v2 revisions, so the job stops at the migration. Return
-   the schema first. Confirm the target database and back it up, including
-   `api_private.area_identity` and `api_private.area_publication`. From the v2
+   the schema first. Confirm the target database and back it up. From the v2
    checkout, run `alembic downgrade 9c73b5c1d2e4`, then deploy the older tag. The
    downgrade drops the v2 schemas and update times. Unlike the upgrade it
    also waits for reads. After a lock timeout nothing has changed, so
    wait for the long query to finish and run it again.
 3. Recheck the revision, v1 reads, ingestion and source attribution writes.
-   After a downgrade and re-upgrade, restore both area tables to keep the public
-   area IDs and versions. Take a fresh copy for incremental consumers and verify the
+   After a downgrade and re-upgrade, take a fresh copy for incremental consumers and verify the
    v2 catalog before resuming v2 traffic. Once PROD serves v2,
    [publish the Explorer](docs/agent-skills/README.md) from `main`.
 
-**Publishing public areas.** The v2 upgrade publishes the existing EEZ, IHO and MPA
-rows. Later areas stay unpublished until a maintainer runs
-`SELECT api_private.publish_new_areas();`. It assigns public IDs, matches existing
-slicks and raises the type's `area_version` in one transaction. Follow
-[the steps for adding or replacing an area](docs/area-identifiers.md#for-maintainers).
-Withdraw a type by removing its `api_private.area_publication` row. Rerun
-`scripts/branch_db/reader.sql` before building the next TEST snapshot.
+**Named areas can follow API v2.** The three area collections start empty.
+No shared-datasets import or historical backfill is required for deployment.
+The [area integration contract](docs/area-identifiers.md#for-maintainers)
+explains how to activate them together and preserve parcel-level evidence.
+Legacy v1 area queries continue to use the original AOI tables.
 
 During the deployment process with GitHub Actions, migrations will be automatically run when new revisions are included in the branch/commit.
 

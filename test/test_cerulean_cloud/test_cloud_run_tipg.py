@@ -232,7 +232,6 @@ async def test_curated_collections(postgresql, monkeypatch):
     check_reviewed_origins(postgresql)
     check_source_evidence(postgresql)
     check_date_line(postgresql)
-    check_new_areas(postgresql)
     check_update_signals(postgresql)
     check_source_lookup_plan(postgresql)
     monkeypatch.setenv("DATABASE_URL", url)
@@ -243,9 +242,9 @@ async def test_curated_collections(postgresql, monkeypatch):
     monkeypatch.setenv("TIPG_DB_DATETIME_EXTENT", "false")
     monkeypatch.setenv("TIPG_SORT_COLUMNS", "false")
     items = {
-        "area_catalog": 101,
+        "area_catalog": "EEZ:5677",
         "area_type_catalog": "EEZ",
-        "area_associations": "1:101",
+        "area_associations": "1:EEZ:5677",
         "curated_slicks": 1,
         "raw_detections": 6,
         "scene_inventory": 2,
@@ -300,6 +299,23 @@ async def test_curated_collections(postgresql, monkeypatch):
                 / "docs/agent-skills/cerulean-investigation-maintenance/expected_contract.json"
             ).read_text()
         )
+        # The legacy tables include public and private links on slick 1. None
+        # should be inferred from v1 before shared datasets are published.
+        for collection in ("area_type_catalog", "area_catalog", "area_associations"):
+            response = await client.get(f"api.{collection}/items?count=exact")
+            assert response.json()["numberMatched"] == 0
+        slick = (await client.get("api.curated_slicks/items/1")).json()
+        assert slick["properties"]["area_ids"] is None
+        for path in (
+            "curated_slicks/items?area_id=101",
+            "curated_slicks/items?area_id=MPA:2628",
+            "area_associations/items?area_id=MPA:2628",
+            "area_catalog/items?area_type=EEZ",
+        ):
+            unavailable = await client.get(f"api.{path}")
+            assert unavailable.status_code == 422
+            assert "area_type_catalog" in unavailable.json()["detail"]
+        publish_test_areas(postgresql)
         for name, key in items.items():
             queryables = await client.get(f"api.{name}/queryables")
             assert (
@@ -310,30 +326,35 @@ async def test_curated_collections(postgresql, monkeypatch):
             assert result.json()["id"] == key
         await check_areas(client)
         await check_curated_sources(client)
-        # A different backing ID and release must preserve saved public queries.
-        postgresql.execute("""
-            INSERT INTO aoi (id,type,name,geometry) SELECT 201,type,name,geometry FROM aoi WHERE id=101;
-            UPDATE aoi_eez SET aoi_id=201 WHERE aoi_id=101;
-            UPDATE slick_to_aoi SET aoi=201 WHERE aoi=101;
-            UPDATE api_private.area_identity SET legacy_id=201 WHERE id=101;
-            UPDATE api_private.area_publication SET area_version='2' WHERE area_type='EEZ';
-        """)
+        # A new boundary removes slick 3 from the site, but keeps the saved ID.
+        postgresql.execute("UPDATE api_private.test_types SET version='2'")
+        postgresql.execute("DELETE FROM api_private.test_links WHERE slick_id=3")
         postgresql.commit()
-        await check_areas(client, version="2")
-        postgresql.execute(
-            "DELETE FROM api_private.area_publication WHERE area_type='EEZ'"
-        )
+        matches = await client.get("api.curated_slicks/items?area_id=MPA:2628")
+        assert [f["id"] for f in matches.json()["features"]] == [1]
+        site = await client.get("api.area_associations/items/1:MPA:2628")
+        assert site.json()["properties"]["area_version"] == "2"
+        assert (
+            await client.get("api.area_associations/items/3:MPA:2628")
+        ).status_code == 404
+        slick = await client.get("api.curated_slicks/items/3")
+        assert slick.json()["properties"]["area_ids"] == {
+            "EEZ": [],
+            "IHO": [],
+            "MPA": [],
+        }
+        postgresql.execute("DELETE FROM api_private.test_types WHERE code='EEZ'")
         postgresql.commit()
-        assert (await client.get("api.area_catalog/items/101")).status_code == 404
+        assert (await client.get("api.area_catalog/items/EEZ:5677")).status_code == 404
         assert not (await client.get("api.area_catalog/items?q=france")).json()[
             "features"
         ]
         assert (
-            await client.get("api.area_associations/items/1:101")
+            await client.get("api.area_associations/items/1:EEZ:5677")
         ).status_code == 404
-        assert (
-            await client.get("api.curated_slicks/items?area_id=101")
-        ).status_code == 422
+        mixed = await client.get("api.curated_slicks/items?area_id=MPA:2628,EEZ:5677")
+        assert mixed.status_code == 422
+        assert "EEZ:5677" in mixed.json()["detail"]
         await check_pagination(client, handler, monkeypatch)
         await check_polygon_search(client)
         await check_query_errors(client, handler, monkeypatch)
@@ -352,7 +373,7 @@ async def test_curated_collections(postgresql, monkeypatch):
         )
         assert pair["slick_classification"] == "VESSEL"
         assert props["slick_url"] == "https://cerulean.skytruth.org/slicks/1"
-        assert props["area_ids"] == {"IHO": [102]}
+        assert props["area_ids"] == {"IHO": ["IHO:5677"], "MPA": ["MPA:2628"]}
         assert props["geometric_slick_potential"] == 0.9
         assert props["classification"] == "VESSEL"
         assert props["max_source_score"] == 0.4
@@ -624,39 +645,36 @@ def check_date_line(db):
     db.rollback()
 
 
-def check_new_areas(db):
-    """New areas stay hidden until one call publishes them with their matches."""
+def publish_test_areas(db):
+    """Exercise the three inputs the shared-datasets migration will replace."""
     db.execute("""
-        INSERT INTO aoi (id,type,name,geometry)
-        SELECT n, t.id, label, ST_Multi(ST_MakeEnvelope(0,0,2,2,4326)) FROM (VALUES
-            (110,'New zone'), (111,'Team area'), (112,'French EEZ v2')
-        ) v(n,label) JOIN aoi_type t ON t.short_name='EEZ';
-        INSERT INTO aoi_user (aoi_id) VALUES (111);
-        INSERT INTO aoi_eez (aoi_id,mrgid) VALUES (110,77), (112,5677);
-        INSERT INTO aoi_chunks SELECT id, ST_MakeEnvelope(0,0,2,2,4326) FROM aoi WHERE id>=110;
-        UPDATE api_private.area_identity SET legacy_id=112 WHERE id=101;
+        CREATE TABLE api_private.test_types (code text, version text DEFAULT '1');
+        INSERT INTO api_private.test_types (code) VALUES ('EEZ'), ('IHO'), ('MPA');
+        CREATE OR REPLACE VIEW api.area_type_catalog AS
+        SELECT code AS id, code AS name, 'Credit'::text AS citation, NULL::text AS source_url,
+               version AS area_version,
+               ARRAY[CASE WHEN code='MPA' THEN 'SITE_ID' ELSE 'MRGID' END] AS identifier_names,
+               'intersection'::text AS match_method, 0::float8 AS buffer_m
+        FROM api_private.test_types;
+        CREATE OR REPLACE VIEW api_private.areas AS
+        SELECT code || ':' || key AS id, label AS name, code AS area_type,
+               jsonb_build_object(CASE WHEN code='MPA' THEN 'SITE_ID' ELSE 'MRGID' END, key) AS identifiers,
+               NULL::text AS area_url, aliases AS search_names
+        FROM (VALUES
+            ('EEZ','5677','French EEZ',ARRAY['France']),
+            ('IHO','5677','Mediterranean Sea',NULL),
+            ('EEZ','14','Shared zone 205677',ARRAY['Monaco','France']),
+            ('MPA','2628','Great Barrier Reef',ARRAY['Reef parcel']),
+            ('MPA','007','French reserve',NULL)
+        ) t(code,key,label,aliases);
+        -- Slick 1 touches two reef parcels. Slick 3 touches only a third.
+        CREATE TABLE api_private.test_links (slick_id bigint, area_id text);
+        INSERT INTO api_private.test_links VALUES
+            (1,'EEZ:5677'), (1,'IHO:5677'), (3,'IHO:5677'), (6,'EEZ:5677'),
+            (1,'MPA:2628'), (1,'MPA:2628'), (3,'MPA:2628');
+        CREATE OR REPLACE VIEW api_private.area_links AS SELECT * FROM api_private.test_links;
     """)
-    pending = "SELECT id FROM api_private.unpublished_areas"
-    catalog = (
-        "SELECT id, name FROM api.area_catalog WHERE id>=110 OR id=101 ORDER BY id"
-    )
-    assert db.execute(pending).fetchall() == [(110,)]
-    assert db.execute(catalog).fetchall() == [(101, "French EEZ v2")]
-    publish = "SELECT api_private.publish_new_areas()"
-    assert db.execute(publish).fetchone() == (1,)
-    assert db.execute(pending).fetchall() == []
-    assert db.execute(catalog).fetchall() == [(101, "French EEZ v2"), (110, "New zone")]
-    assert db.execute("SELECT area_ids FROM api.curated_slicks WHERE id=1").fetchone()[
-        0
-    ] == {"EEZ": [110], "IHO": [102]}
-    versions = (
-        "SELECT area_type, area_version FROM api_private.area_publication ORDER BY 1"
-    )
-    expected = [("EEZ", "2"), ("IHO", "1"), ("MPA", "1")]
-    assert db.execute(versions).fetchall() == expected
-    assert db.execute(publish).fetchone() == (0,)
-    assert db.execute(versions).fetchall() == expected
-    db.rollback()
+    db.commit()
 
 
 def check_update_signals(db):
@@ -1169,7 +1187,7 @@ async def check_curated_sources(client):
     )
     vessel = "source_type=VESSEL&source_ext_id=001234567"
     # Slick 1 touches both areas. Slick 3 touches one but its vessel pair is inactive.
-    combined = f"{path}?{vessel}&area_id=101,102&limit=1"
+    combined = f"{path}?{vessel}&area_id=EEZ:5677,IHO:5677&limit=1"
     result = await client.get(combined + "&count=exact")
     assert result.json()["numberMatched"] == 1
     (slick,) = result.json()["features"]
@@ -1195,7 +1213,7 @@ async def check_curated_sources(client):
     infra = await client.get(f"{path}?source_type=INFRA&source_ext_id=p1")
     assert [f["id"] for f in infra.json()["features"]] == [1]
     for query in (
-        f"{vessel}&area_id=106",
+        f"{vessel}&area_id=EEZ:14",
         "source_type=VESSEL&source_ext_id=1234567",
         "source_type=VESSEL&source_ext_id=p1",
         "source_type=VESSEL&source_ext_id=rejected",
@@ -1209,7 +1227,7 @@ async def check_curated_sources(client):
         "source_type=VESSEL&source_ext_id=",
         f"{vessel}&source_type=INFRA",
         f"{vessel}&source_ext_id=1234567",
-        f"{vessel}&area_id=105",
+        f"{vessel}&area_id=EEZ:12",
     ):
         assert (await client.get(f"{path}?{query}")).status_code == 422, query
     assert (await client.get(f"{path}/1?{vessel}")).status_code == 422
@@ -1219,53 +1237,80 @@ async def check_curated_sources(client):
     ).status_code == 200
 
 
-async def check_areas(client, version="1"):
+async def check_areas(client):
     async def ids(path, **params):
         response = await client.get(f"api.{path}/items", params=params)
         assert response.status_code == 200, response.text
         return [f["id"] for f in response.json()["features"]]
 
     assert await ids("area_type_catalog") == ["EEZ", "IHO", "MPA"]
-    assert await ids("area_catalog") == [101, 102, 103, 106]
-    assert await ids("area_catalog", q="fRENch") == [101, 103]
-    assert await ids("area_catalog", q=" fRaNcE ") == [101, 106]
+    assert await ids("area_catalog") == [
+        "EEZ:14",
+        "EEZ:5677",
+        "IHO:5677",
+        "MPA:007",
+        "MPA:2628",
+    ]
+    assert await ids("area_catalog", q="fRENch") == ["EEZ:5677", "MPA:007"]
+    assert await ids("area_catalog", q=" fRaNcE ") == ["EEZ:14", "EEZ:5677"]
     assert await ids("area_catalog", q="fra", area_type="MPA") == []
-    assert await ids("area_catalog", q="monaco") == [106]
+    assert await ids("area_catalog", q="monaco") == ["EEZ:14"]
     assert await ids("area_catalog", q="205677") == []
-    assert await ids("area_catalog", q="zone 205677") == [106]
+    assert await ids("area_catalog", q="zone 205677") == ["EEZ:14"]
     assert await ids("area_catalog", q="101") == []
-    assert await ids("area_catalog", q="mediterranean", area_type="IHO") == [102]
-    assert await ids("area_catalog", q="5677") == [101, 102]
-    assert await ids("area_catalog", q="5677", area_type="EEZ") == [101]
-    assert await ids("area_catalog", q="765") == [103]
+    assert await ids("area_catalog", q="mediterranean", area_type="IHO") == ["IHO:5677"]
+    assert await ids("area_catalog", q="5677") == ["EEZ:5677", "IHO:5677"]
+    assert await ids("area_catalog", q="5677", area_type="EEZ") == ["EEZ:5677"]
+    assert await ids("area_catalog", q="007") == ["MPA:007"]
+    assert await ids("area_catalog", q="7") == []
+    for term in ("2628", "reef parcel"):
+        assert await ids("area_catalog", q=term) == ["MPA:2628"]
     for term in ("567", "05677", "%", "_", "O'Brien"):
         assert await ids("area_catalog", q=term) == []
-    area = (await client.get("api.area_catalog/items/101")).json()["properties"]
+    area = (await client.get("api.area_catalog/items/EEZ:5677")).json()["properties"]
     assert area["identifiers"] == {"MRGID": "5677"}
-    assert area["area_version"] == version
-    assert await ids("area_associations", slick_id=1) == ["1:101", "1:102"]
-    assert await ids("area_associations", limit=2) == ["1:101", "1:102"]
+    assert area["area_version"] == "1"
+    assert await ids("area_associations", slick_id=1) == [
+        "1:EEZ:5677",
+        "1:IHO:5677",
+        "1:MPA:2628",
+    ]
+    assert await ids("area_associations", limit=2) == ["1:EEZ:5677", "1:IHO:5677"]
     assert (await client.get("api.area_associations/items/unknown")).status_code == 404
-    assert await ids("area_associations", area_id=101) == ["1:101"]
-    match = (await client.get("api.area_associations/items/1:101")).json()["properties"]
-    assert match["area_version"] == version
+    assert await ids("area_associations", area_id="MPA:2628") == [
+        "1:MPA:2628",
+        "3:MPA:2628",
+    ]
+    assert await ids("curated_slicks", area_id="MPA:2628") == [1, 3]
+    assert await ids("curated_slicks", area_id="MPA:007") == []
+    match = (await client.get("api.area_associations/items/1:MPA:2628")).json()[
+        "properties"
+    ]
+    assert match["area_id"] == "MPA:2628"
+    assert match["area_version"] == "1"
     policy = (await client.get("api.area_type_catalog/items/EEZ")).json()["properties"]
     assert (policy["match_method"], policy["buffer_m"]) == ("intersection", 0)
     assert policy["identifier_names"] == ["MRGID"]
-    assert f"?aoi={101 if version == '1' else 201}&" in area["area_url"]
-    assert "&date_range=" in area["area_url"] and "&sources=1_2_3" in area["area_url"]
-    slick = (await client.get("api.curated_slicks/items?area_id=101")).json()[
+    slick = (await client.get("api.curated_slicks/items?area_id=EEZ:5677")).json()[
         "features"
     ][0]
-    assert slick["properties"]["area_ids"] == {"EEZ": [101], "IHO": [102]}
-    assert await ids("curated_slicks", area_id=101) == [1]
-    assert await ids("curated_slicks", area_id=106) == []
+    assert slick["properties"]["area_ids"] == {
+        "EEZ": ["EEZ:5677"],
+        "IHO": ["IHO:5677"],
+        "MPA": ["MPA:2628"],
+    }
+    assert await ids("curated_slicks", area_id="EEZ:5677") == [1]
+    assert await ids("curated_slicks", area_id="EEZ:14") == []
     assert (
-        await ids("curated_slicks", area_id=101, datetime="2025-05-02T00:00:00Z/..")
+        await ids(
+            "curated_slicks", area_id="EEZ:5677", datetime="2025-05-02T00:00:00Z/.."
+        )
         == []
     )
-    assert await ids("curated_slicks", area_id="101,102", bbox="5,5,6,6") == [3]
-    path = "api.curated_slicks/items?area_id=101,102&limit=1"
+    assert await ids("curated_slicks", area_id="EEZ:5677,IHO:5677", bbox="5,5,6,6") == [
+        3
+    ]
+    path = "api.curated_slicks/items?area_id=EEZ:5677,IHO:5677&limit=1"
     assert (await client.get(path + "&count=exact")).json()["numberMatched"] == 2
     page = await client.get(path)
     assert page.headers["cache-control"] == "no-cache"
@@ -1281,7 +1326,10 @@ async def check_areas(client, version="1"):
         "scne_id=42",
         "slick_id=1",
         "area_id=104",
-        "area_id=101,105",
+        "area_id=EEZ:5677,EEZ:12",
+        "area_id=MPA:7",
+        "area_id=MPA:2628,",
+        "area_id=eez:5677",
         "area_id=x",
         "area_id=1&area_id=2",
         "q=x",
@@ -1607,7 +1655,7 @@ async def check_csv_json(client):
         response = await client.get(f"api.curated_slicks/items{query}")
         (row,) = csv.DictReader(response.text.splitlines())
         assert json.loads(row["source_ids"]) == expected, query
-        assert json.loads(row["area_ids"]) == {}
+        assert row["area_ids"] == ""
     result = await client.get("api.curated_slicks/items?ids=2&f=json")
     assert result.json()[0]["source_ids"] == expected
 

@@ -64,7 +64,7 @@ async function checkSnapshot(browser, env) {
   await page.click("#enable")
   const failures = []
   const checked = new Set()
-  let scenes
+  let scenes, areaId
   for (const lab of await page.locator(".lab[data-examples]").all()) {
     const keys = (await lab.getAttribute("data-examples")).split(" ")
     const ui = name => lab.locator('[data-ui="' + name + '"]')
@@ -73,6 +73,13 @@ async function checkSnapshot(browser, env) {
         checked.add(key)
         if (await lab.isHidden()) await page.locator(`.lesson[data-examples="${key}"] summary`).first().press("Enter")
         if (keys.length > 1) await ui("choices").locator("select").selectOption(key)
+        if (key === "byArea") {
+          if (!areaId) {
+            assert.equal(await lab.getByLabel("Area IDs").inputValue(), "")
+            continue
+          }
+          await lab.getByLabel("Area IDs").fill(areaId)
+        }
         if (key === "inventory") {
           // Supply both required files, using the preceding live scene download.
           const boundary = await page.evaluate(() => box(sample().bounds))
@@ -89,6 +96,12 @@ async function checkSnapshot(browser, env) {
         await ui("views").selectOption("JSON")
         const data = JSON.parse(await ui("viewport").innerText())
         if (key === "observations") scenes = data
+        if (key === "places") areaId = data.features[0]?.id
+        // Named areas can be unpublished or have no matches in the sample week.
+        if (["areaTypes", "places", "byArea", "memberships"].includes(key)) {
+          assert(Array.isArray(data.features))
+          continue
+        }
         const count = key === "dark" ? data.reduce((sum, group) => sum + group.count, 0)
           : key === "notebook" ? data.scored + data.provisional
           : data.features?.length ?? data.length ?? data.total ?? data.selected ?? data.scenes_sampled_inside
@@ -108,7 +121,7 @@ async function checkSnapshot(browser, env) {
   }
   assert.equal(checked.size, 40)
   assert.deepEqual(failures, [])
-  console.log("All " + checked.size + " examples returned results on " + env.toUpperCase() + ".")
+  console.log("Checked " + checked.size + " examples on " + env.toUpperCase() + (areaId ? "." : " (no sample area to filter)."))
 }
 
 async function check(browser) {
@@ -223,11 +236,16 @@ async function check(browser) {
       await lab.locator(".example-input input").fill("")
       await ui(lab, "send").click()
       assert.equal(requests.length, before)
-      await lab.locator(".example-input input").fill(key === "byArea" ? "7,8" : "site-9")
+      if (key === "byArea") {
+        await lab.getByLabel("Area IDs").fill("326")
+        await ui(lab, "send").click()
+        assert.equal(requests.length, before)
+      }
+      await lab.locator(".example-input input").fill(key === "byArea" ? "EEZ:5677,MPA:2628" : "site-9")
     }
     if (key === "linked") {
       const editor = ui(lab, "code")
-      await editor.fill((await editor.inputValue()).replace('// area_id: "326"', 'area_id: "7,8"'))
+      await editor.fill((await editor.inputValue()).replace('// area_id: ""', 'area_id: "EEZ:5677,MPA:2628"'))
       await lab.getByLabel("Vessel MMSI").fill("000000013")
     }
     if (key === "origins" || key === "support") replies.push(reviewed, evidence)
@@ -280,13 +298,14 @@ async function check(browser) {
       assert.equal(requests[start + 1].searchParams.get("filter"), first.searchParams.get("filter"))
       assert.equal(await ui(lab, "urlSize").textContent(), Buffer.byteLength(first.href).toLocaleString("en-US"))
     }
-    if (key === "byArea") assert.equal(first.searchParams.get("area_id"), "7,8")
+    if (key === "areaTypes") assert.match(await ui(lab, "viewport").innerText(), /No named area types/)
+    if (key === "byArea") assert.equal(first.searchParams.get("area_id"), "EEZ:5677,MPA:2628")
     if (key === "review") assert.equal(first.searchParams.get("classification"), "ANTHRO")
     if (key === "linked") {
       assert.equal(first.pathname, "/collections/api.curated_slicks/items")
       assert.equal(first.searchParams.get("source_type"), "VESSEL")
       assert.equal(first.searchParams.get("source_ext_id"), "000000013")
-      assert.equal(first.searchParams.get("area_id"), "7,8")
+      assert.equal(first.searchParams.get("area_id"), "EEZ:5677,MPA:2628")
     }
     if (key === "structure") assert.equal(first.searchParams.get("source_ext_id"), "site-9")
     if (key === "screen") {
@@ -313,7 +332,7 @@ async function check(browser) {
       assert.equal(first.searchParams.get("limit"), "100")
       assert.equal(requests.length - start, 2)
       assert.equal(requests[start + 1].searchParams.get("cursor"), "100")
-      if (key === "byArea") assert.equal(requests[start + 1].searchParams.get("area_id"), "7,8")
+      if (key === "byArea") assert.equal(requests[start + 1].searchParams.get("area_id"), "EEZ:5677,MPA:2628")
       if (key === "export") assert.equal(output.features.at(-1).properties.area_km2, 0.1)
       assert.equal(output.features.length, 101)
       const saved = page.waitForEvent("download")

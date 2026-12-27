@@ -2404,7 +2404,7 @@
                   <tr><td><a href="#observations">Check for gaps in satellite coverage</a></td><td><code>api.scene_inventory</code></td>
                     <td>One radar image, when it was taken and whether processing succeeded.</td></tr>
                   <tr><td><a href="#areas">Find an area by name or provider ID</a></td><td><code>api.area_catalog</code></td>
-                    <td>One named area with a Cerulean ID to use in your slick search.</td></tr>
+                    <td>One published area with a text ID to use in your slick search.</td></tr>
                   <tr><td><a href="#example-memberships">See which areas a slick touches</a></td><td><code>api.area_associations</code></td>
                     <td>One recorded match between a curated detection and a public area.</td></tr>
                   <tr><td><a href="#example-areaTypes">Check available boundaries and credits</a></td><td><code>api.area_type_catalog</code></td>
@@ -2445,10 +2445,13 @@
           <section id="areas">
             <h2>Find slicks in a named area</h2>
             <p>
-              Which slicks touched a named area during the sample week? Start with its name.
-              Look at the names in the results and save the <code>id</code>
-              of each area you want to include. Open <code>area_url</code> for that area on the map.
+              Check which boundaries are available first. Named areas arrive separately from the rest
+              of API v2. If no types are listed, use a <a href="#boundaries">polygon</a> or a
+              <a href="#quickstart">bounding box</a>. An empty catalog says nothing about slick activity.
             </p>
+            <div class="lesson" data-examples="areaTypes"></div>
+            <p>Search by name or provider ID. Copy the full <code>id</code> of each area you want.
+              When provided, open <code>area_url</code> to inspect it on the map.</p>
             <div class="lab" data-examples="places"></div>
             <p>
               Try <code>french</code> to find names containing that word. Try <code>france</code>
@@ -2460,13 +2463,17 @@
             <p>
               Know a provider ID? Enter just the digits in <code>q</code>, for example <code>5677</code>.
               This searches only for that exact identifier. Several areas may share it.
-              Choose the rows you want and use their Cerulean <code>id</code> values below.
+              Use the full catalog ID, such as <code>EEZ:5677</code>, to filter slicks.
+            </p>
+            <p>
+              When <code>MPA</code> is available, search for <code>2628</code> to find the Great
+              Barrier Reef. Its site ID <code>MPA:2628</code> includes every WDPA parcel in the
+              published release. A slick crossing two parcels counts once.
             </p>
             <div class="lesson" data-examples="byArea"></div>
             <div class="lesson" data-examples="memberships"></div>
-            <div class="lesson" data-examples="areaTypes"></div>
             <p>
-              Save the <code>area_version</code> with your results. If it changes, repeat the area search
+              Save the <code>area_version</code> with your results. When a type appears, disappears or changes version, repeat the area search
               and refresh saved matches even when the slicks themselves haven’t changed. New public areas
               appear in the catalog when they are added. For a specific
               boundary edition or to measure satellite coverage, <a href="#boundaries">use your own outline</a>.
@@ -2972,7 +2979,7 @@
                   </tr>
                   <tr>
                     <td><code>area_id</code></td>
-                    <td>Use the numeric ID from <code>api.area_catalog</code>. On <code>api.curated_slicks</code>,
+                    <td>Copy the full text ID from <code>api.area_catalog</code>. On <code>api.curated_slicks</code>,
                       separate IDs with commas to match any of them. On <code>api.area_associations</code>, use one.</td>
                   </tr>
                   <tr>
@@ -3343,10 +3350,10 @@
       })
       const fields = {
         area_catalog: {
-          id: "Stable Cerulean ID. Use it as area_id to find slicks.",
+          id: "Type and provider ID. Copy the full value into area_id.",
           name: "Public name of the area.",
           area_type: "Code from area_type_catalog, such as EEZ.",
-          area_url: "Open this area on the map with a rolling year of data.",
+          area_url: "Map link, when available.",
           identifiers: "Provider IDs as text. A value may identify several areas.",
           area_version: "Published boundary version for this type of area.",
         },
@@ -3364,7 +3371,7 @@
           id: "ID of this slick and area pair.",
           slick_id: "Detection ID in curated_slicks.",
           slick_timestamp: "Acquisition time of the detection.",
-          area_id: "Cerulean ID in area_catalog.",
+          area_id: "Full text ID from area_catalog.",
           area_name: "Public name of the matched area.",
           area_type: "Code from area_type_catalog.",
           area_version: "Boundary version for this match.",
@@ -3440,7 +3447,7 @@
         source_count: "Total entries across all source_ids arrays. Null for excluded detections.",
         verified_source_count: "Verified public match count. Null for unreviewed slicks and excluded detections.",
       }
-      fields.curated_slicks.area_ids = "All public area IDs grouped by area type. Use area_id to filter."
+      fields.curated_slicks.area_ids = "One list per published type. An empty list means no recorded match. Null means no types are published."
       fields.scene_inventory = {
         id: "Numeric inventory ID.",
         scene_id: "Sentinel-1 scene identifier, shared across processing attempts.",
@@ -3709,14 +3716,14 @@ ${output}`)
       const standardSample = {
         bounds: sicily, datetime: "2025-05-01T00:00:00Z/2025-05-08T00:00:00Z",
         firstId: "4111397", secondId: "4112995", rawId: "3931628", sceneSlickId: "4111776",
-        place: "mediterranean", areaId: "326", mrgid: 5682, mmsi: "215371000", structureId: "362216",
+        place: "mediterranean", mrgid: 5682, mmsi: "215371000", structureId: "362216",
         watchBox: "-6,30,36.5,46",
       }
       const testSample = {
         bounds: [53, 24, 56.5, 27.5], datetime: "2026-08-14T00:00:00Z/2026-08-21T00:00:00Z",
         emptyWeek: "2021-08-01T00:00:00Z/2021-08-08T00:00:00Z",
         firstId: "5165418", secondId: "5165430", rawId: "5165413", sceneSlickId: "5165418",
-        place: "United Arab Emirates", areaId: "158", mrgid: 8360, mmsi: "756900000", structureId: "267238",
+        place: "United Arab Emirates", mrgid: 8360, mmsi: "756900000", structureId: "267238",
         refreshEnd: "2026-08-19T18:00:00Z",
       }
       const sample = () => environment.value === "test" ? testSample : standardSample
@@ -3788,8 +3795,8 @@ ${output}`)
       )
       example(
         "byArea", "Map slicks in one or more areas",
-        "Enter the Cerulean IDs from your search, separated by commas. A slick touching both areas appears once.",
-        allPages(slicks, `area_id: "{{areaId}}",
+        "Paste one or more full IDs from your search, separated by commas. Each slick appears once.",
+        allPages(slicks, `area_id: "",
   ${week},
   limit: 100`),
         "Even a small overlap counts. The map shows the entire slick.",
@@ -3820,9 +3827,9 @@ ${output}`)
       )
       example(
         "linked", "Map each linked slick once",
-        "To narrow the search, replace the example area ID with your choices from the area catalog and remove the // before area_id.",
+        "To narrow the search, paste full IDs from the area catalog between the empty quotes and remove the // before area_id.",
         allPages(slicks, `${vessel},
-  // area_id: "{{areaId}}",
+  // area_id: "",
   limit: 100`),
         "A slick touching several selected areas appears once. Its area_ids and source_ids still list all public identifiers.",
       )
@@ -4295,7 +4302,7 @@ const {id, shape, bbox} = await findArea(kind, externalId)`
   sortby: "aoi_id",
   limit: 2`)}
 ${fetchPage}
-if (data.features.length !== 1) throw Error("Check the area ID.")
+if (data.features.length !== 1) throw Error("Choose a provider ID that identifies one v1 area record.")
 const id = data.features[0].properties.aoi_id
 ${address("public.aoi", "ids: id", "areaURL")}
 const areas = await readPages(areaURL)
@@ -4304,7 +4311,7 @@ return {id, shape, bbox: bounds(shape).join(",")}`)
         example(
           "membership",
           "Select an EEZ, sea or MPA",
-          "To try another EEZ, sea or MPA, change the area type and its external ID together.",
+          "This v1 example needs a single area record. For a multi-parcel MPA, use the whole-site search in v2 when available.",
           paged(`${aoi}
 const key = {eez:"aoi_type_1_ids",iho:"aoi_type_2_ids",mpa:"aoi_type_3_ids"}[kind]
 ${address("public.slick_plus", `bbox, datetime,
@@ -4579,7 +4586,7 @@ console.log(data)`,
         ids: ["filters", "Record IDs", "Choose one record or a comma-separated list of IDs."],
         q: ["filters", "Name or ID", "Search an area name, EEZ sovereign or exact provider ID."],
         area_type: ["filters", "Area type", "Use a code from api.area_type_catalog."],
-        area_id: ["filters", "Area IDs", "Use Cerulean IDs from api.area_catalog."],
+        area_id: ["filters", "Area IDs", "Use full IDs from api.area_catalog, such as MPA:2628 when published."],
         classification: ["filters", "Review classes", "Include each code and all its subclasses. Separate codes with commas."],
         source_type: ["filters", "Source type", "Choose a type of source, such as a vessel or platform."],
         slick_classification: ["filters", "Slick review classes", "Match human slick review codes and subclasses."],
@@ -4737,7 +4744,7 @@ console.log(data)`,
         const controls = {
           area: date, observations: date, empty: date,
           places: ["Name or ID", "text", /^(\s*q:\s*")((?:[^"\\\x00-\x1f]|\\["\\])*)(?=")/m],
-          byArea: ["Area IDs", "text", /^(\s*area_id:\s*")([\d,]*)(?=")/m],
+          byArea: ["Area IDs", "text", /^(\s*area_id:\s*")([^"\\\s]*)(?=")/m],
           review: ["Class codes", "text", /^(\s*classification:\s*")([\w, ]*)(?=")/m],
           memberships: ["Detection ID", "text", /^(\s*slick_id:\s*")(\d+)(?=")/m],
           raw: detection, one: detection, scene: detection,
@@ -4761,7 +4768,7 @@ console.log(data)`,
           if (caption.hidden) return
           caption.firstChild.textContent = control[0]
           input.type = control[1]
-          input.pattern = id === "places" ? ".*" : id === "byArea" ? "[0-9]+(,[0-9]+)*" :
+          input.pattern = id === "places" ? ".*" : id === "byArea" ? "[^,:\\s]+:[^,\\s]+(,[^,:\\s]+:[^,\\s]+)*" :
             id === "review" ? "[A-Za-z0-9_]+(, *[A-Za-z0-9_]+)*" :
             control === detection || id === "memberships" ? "[0-9]+" : "[a-zA-Z0-9_.\\-]+"
           const value = id === "places" ? JSON.parse('"' + match[2] + '"') : match[2]
@@ -5138,6 +5145,10 @@ ${run.code}
             return
           }
           const list = records()
+          if (!list.length && active.key === "areaTypes")
+            return message("No named area types are published yet. Search slicks with a bounding box or polygon.")
+          if (!list.length && (active.key === "places" || active.key === "memberships"))
+            return message("No published areas matched. Check available boundary types before interpreting this result.")
           if (!list.length && view === 0 && run.boundary && result?.features) return map([])
           if (!list.length)
             return message(

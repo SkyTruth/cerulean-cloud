@@ -67,7 +67,7 @@ Use `test`, `staging` or `production` (the default). The script uses only the Py
 
 - the collection list and the fields of every v2 collection, `public.slick_plus` and `public.source_plus`;
 - the v1 screen query from the v1 guide;
-- one item from every v2 collection;
+- one item per populated v2 collection and the unpublished state of named areas;
 - cursor pages, offset pages of a sort with ties, a POST polygon search, a null filter, a timestamp filter and a rejected parameter;
 - catalogs, area matches, the screening rules, scene counts, source counts and lookup by source ID.
 
@@ -76,7 +76,8 @@ and IDs. STAGING and production use a fixed region and week. An empty sample or 
 If results change, verify the contract before updating the skill and `expected_contract.json` together.
 
 After deploying to TEST or replacing its snapshot, run the Explorer's live test with Chrome and `playwright-core` installed.
-It presses **Send** for each example, and an empty result fails the check. If the snapshot changes, check `testSample`
+It tests each example. Named areas can be unavailable or have no matches. The area filter runs only
+when the example search returns a catalog ID. If the snapshot changes, check `testSample`
 in the Explorer against the new records before changing the defaults.
 
 ```bash

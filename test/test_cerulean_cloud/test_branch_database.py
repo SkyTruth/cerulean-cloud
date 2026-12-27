@@ -83,7 +83,9 @@ def test_v2_lock_timeout_releases_writers_and_retries(
     monkeypatch.setenv("PGOPTIONS", "-c statement_timeout=15000")
     postgresql.autocommit = True
     with postgresql.transaction():
-        postgresql.execute("UPDATE public.aoi SET type=type WHERE false")
+        postgresql.execute(
+            "UPDATE public.orchestrator_run SET git_tag=git_tag WHERE false"
+        )
         with pytest.raises(OperationalError, match="lock timeout"):
             migrate(config, target)
         assert snapshot.revision(postgresql.cursor()) == start
@@ -398,7 +400,7 @@ def test_disposable_schema_permissions(
         )
         db.execute("SELECT * FROM api.source_associations LIMIT 1")
         db.execute("SELECT * FROM api.scene_inventory LIMIT 1")
-        assert db.execute("SELECT count(*) FROM api.area_catalog").fetchone() == (3,)
+        assert db.execute("SELECT count(*) FROM api.area_catalog").fetchone() == (0,)
         db.execute("SELECT * FROM api_private.area_search_terms LIMIT 1")
         # Both pre-v2 and already-migrated snapshots need a baseline built
         # from sanitized rows, without importing PROD's revision history.
